@@ -24132,8 +24132,16 @@ window.secuAgentSupprimer = function(uid) {
 // Admin : choix de la société
 window.secuAdmin = async function() {
   if (!SESSION || SESSION.role !== 'admin') return;
-  const socs = Array.from(new Set((D.client_accounts || []).filter(function(a){ return a.type === 'partner' && a.societe; }).map(function(a){ return a.societe.trim(); }))).sort(function(a, b){ return a.localeCompare(b, 'fr'); });
-  const ov = secuSousFenetre('🛡️ Agents sécurité — choisir le client', '<select id="secu-adm-soc" style="' + SECU_IN + '">' + socs.map(function(s){ return '<option value="' + E(s) + '">' + E(s) + '</option>'; }).join('') + '</select>' + (socs.length ? '' : '<div style="font-size:12px;color:var(--muted)">Aucun compte partenaire.</div>'));
+  // Tous les clients (fiche Clients) + les sociétés des comptes partenaires.
+  // Un client ajouté plus tard apparaît automatiquement dans la liste.
+  let cls = D.clients || [];
+  if (!cls.length) { try { cls = await fbGet('clients') || []; } catch (e) { cls = []; } }
+  const vus = {};
+  const socs = cls.map(function(c){ return String(c && c.nom || '').trim(); })
+    .concat((D.client_accounts || []).filter(function(a){ return a.type === 'partner' && a.societe; }).map(function(a){ return String(a.societe).trim(); }))
+    .filter(function(n){ const k = secuNorm(n); if (!n || vus[k]) return false; vus[k] = 1; return true; })
+    .sort(function(a, b){ return a.localeCompare(b, 'fr'); });
+  const ov = secuSousFenetre('🛡️ Agents sécurité — choisir le client', '<select id="secu-adm-soc" style="' + SECU_IN + '">' + socs.map(function(s){ return '<option value="' + E(s) + '">' + E(s) + '</option>'; }).join('') + '</select>' + (socs.length ? '' : '<div style="font-size:12px;color:var(--muted)">Aucun client : ajoutez-en dans Clients.</div>'));
   ov.querySelector('#secu-f-ok').textContent = 'Ouvrir';
   ov.querySelector('#secu-f-ok').onclick = function(){ const s = document.getElementById('secu-adm-soc').value; ov.remove(); if (s) secuGerer(s); };
 };
