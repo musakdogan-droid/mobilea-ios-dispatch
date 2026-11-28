@@ -35,7 +35,23 @@ const ADMIN_KEY = 'simplycab_session';
   ' body:not([data-driver-skin="premium"]) #btn-new{font-size:0!important;padding:8px 12px!important}',
   ' body:not([data-driver-skin="premium"]) #btn-new i{font-size:14px;margin:0}',
   '}',
-  '#page-rapports canvas{max-width:100%}'
+  '#page-rapports canvas{max-width:100%}',
+  // Toutes les pages (téléphone) : indicateurs 2 par ligne, blocs empilés,
+  // calendrier du planning sans débordement, graphiques à la largeur de l'écran.
+  '@media (max-width:768px){',
+  ' body:not([data-driver-skin=\"premium\"]) .page .sg{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:10px!important;margin-bottom:14px}',
+  ' body:not([data-driver-skin=\"premium\"]) .page .sg>.sc:last-child:nth-child(odd){grid-column:1/-1}',
+  ' body:not([data-driver-skin=\"premium\"]) .page .sc{padding:12px 13px;min-width:0}',
+  ' body:not([data-driver-skin=\"premium\"]) .page .sc-head{margin-bottom:6px}',
+  ' body:not([data-driver-skin=\"premium\"]) .page .sc-ico{width:30px;height:30px;font-size:13px}',
+  ' body:not([data-driver-skin=\"premium\"]) .page .sc-val{font-size:22px;line-height:1.15;white-space:nowrap;letter-spacing:-.3px}',
+  ' body:not([data-driver-skin=\"premium\"]) .page .sc-lbl{font-size:11.5px;line-height:1.35}',
+  ' #page-dashboard>[style*="grid-template-columns:2fr 1fr"],#page-dirigeant>[style*="grid-template-columns"]:not(.sg),#page-reservation>[style*="grid-template-columns:1fr 1fr"]{grid-template-columns:minmax(0,1fr)!important;gap:12px!important}',
+  ' #page-dirigeant>[style*="grid-template-columns"]>*,#page-reservation>[style*="grid-template-columns"]>*,#page-dashboard>[style*="grid-template-columns"]>*{min-width:0}',
+  ' #cal-wrap>div{grid-template-columns:repeat(7,minmax(0,1fr))!important}',
+  '}',
+  '.page canvas{max-width:100%}',
+  '#chart-dirigeant{width:100%;height:100%}'
 ].join('\n'); (document.head || document.documentElement).appendChild(st); } catch (e) {} })();
 // DEFAULT_PASS supprimé — connexion uniquement via Firebase Auth
 const TVA = 0.10; // TVA 10% transport de personnes
@@ -10379,6 +10395,7 @@ window.openClientModal = function(id) {
     document.getElementById('cl-notes').value = c.notes||'';
     document.getElementById('cl-sms-template').value = c.smsTemplate||'';
   }
+  try { clAlerteUI(id ? D.clients.find(x=>x._id===id) : null); } catch(e){}
   openMo('client');
 };
 
@@ -10444,7 +10461,9 @@ window.saveClient = async function() {  if(SESSION.role!=='admin'&&SESSION.role!
     smsTemplate: document.getElementById('cl-sms-template').value,
     updatedAt: new Date().toISOString()
   };
+  try { Object.assign(data, clAlerteLire()); } catch(e){}
   closeMo('client');
+  try { clAlerteEnregistrer(nom, data, ancienNom); } catch(e){}
   if(editId) {
     await fbUpdate('clients', editId, data);
     // ★ RENOMMAGE : propager partout (courses, couleurs, grille tarifaire, comptes)
@@ -23776,6 +23795,8 @@ async function sendGPS(pos) {
   // Alerte « arrivée imminente » au client partenaire (ex. Value Retail) X min avant.
   try { await checkArriveeClient(pos.coords.latitude, pos.coords.longitude); } catch(e){}
   try { await checkArriveeSecurite(pos.coords.latitude, pos.coords.longitude); } catch(e){}
+  // Alerte d'approche au client (option de la fiche client) : récupérer / déposer.
+  try { await checkApprocheClient(pos.coords.latitude, pos.coords.longitude); } catch(e){}
   // Historique de déplacement : enregistre un point (throttlé) pour rejouer le trajet.
   try { await enregistrerTrace(ch._id, pos.coords.latitude, pos.coords.longitude, { acc:_acc, vit:_vit, cap:h, veh: ch.vehImmatJour || '' }); } catch(e){}
   try { chPubMaj(ch, { lat:pos.coords.latitude, lng:pos.coords.longitude, acc:_acc, at:new Date().toISOString(), heading:h, speed:_vit }, true); } catch(e){}
@@ -23914,7 +23935,7 @@ async function checkArriveeClient(lat, lng) {
         window._arriveeSent[key] = now;
         const titre = '🚗 Arrivée imminente';
         const msg = (course.chauffeur||'Le chauffeur') + ' arrive à ' + (z.nom||'destination') + ' dans ~' + Math.max(1, Math.round(etaMin)) + ' min';
-        try { sendPushNotification(titre, msg, null, null, { key:'societe', value: soc.slice(0,40) }); } catch(e){}
+        try { if(!alerteCfgDe(course.client)) sendPushNotification(titre, msg, null, null, { key:'societe', value: soc.slice(0,40) }); } catch(e){}
         if(z.notifierDispatch !== false) { try { notifierStaff(titre, msg + ' (' + (course.client||'') + ')'); } catch(e){} }
       }
     }
@@ -24281,7 +24302,7 @@ function secuCarteHtml(c) {
   const e = SECU_ACTIFS.indexOf(c.statut) >= 0 ? secuEta(c) : null;
   const st = { nouvelle: ['#6b7280', 'Prévu'], attribuee: ['#2563eb', 'Chauffeur attribué'], acceptee: ['#2563eb', 'Confirmé'], en_route: ['#d97706', '🚗 En route'], sur_place: ['#d97706', '📍 Chauffeur sur place'], onboard: ['#16a34a', '👤 Passagers à bord'], depose: ['#16a34a', '🏁 Déposé'], terminee: ['#16a34a', '✔ Terminé'], facturee: ['#16a34a', '✔ Terminé'], payee: ['#16a34a', '✔ Terminé'], annulee: ['#6b7280', 'Annulé'], noshow: ['#dc2626', '👻 No-show'] }[c.statut] || ['#6b7280', c.statut || ''];
   const veh = secuVehicule(c);
-  return '<div style="border:1px solid var(--border2);border-radius:12px;padding:12px 14px;margin-bottom:10px;background:var(--card)">'
+  return '<div id="secu-c-' + E(c._id || '') + '" style="border:1px solid var(--border2);border-radius:12px;padding:12px 14px;margin-bottom:10px;background:var(--card);transition:box-shadow .3s">'
     + '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap"><div style="font-size:16px;font-weight:800">' + E((c.datetime || '').slice(11, 16)) + ' <span style="font-size:12px;font-weight:600;color:var(--muted)">' + (sens === 'depart' ? '🛫 Départ du site' : '🛬 Arrivée sur le site') + (SECU.vue === 'hist' ? ' · ' + E(new Date((c.datetime || '').slice(0, 10) + 'T12:00').toLocaleDateString('fr-FR')) : '') + '</span></div>'
     + '<span style="font-size:11px;font-weight:800;color:#fff;background:' + st[0] + ';border-radius:20px;padding:3px 10px">' + st[1] + '</span></div>'
     + (e ? '<div style="margin-top:6px;font-size:13px;font-weight:700;color:' + (e.min <= SECU_ETA_MIN ? '#dc2626' : '#d97706') + '">📍 Chauffeur à ' + e.km + ' km — arrivée estimée ~' + e.min + ' min</div>' : '')
@@ -24336,7 +24357,9 @@ async function checkArriveeSecurite(lat, lng) {
       const vient = (sens === 'depart' && ['attribuee', 'acceptee', 'en_route'].indexOf(c.statut) >= 0) || (sens === 'arrivee' && c.statut === 'onboard');
       if (!vient) continue;
       const d = distanceKm(lat, lng, s.lat, s.lng), eta = Math.max(1, Math.round(d * 1.3 / 35 * 60));
-      if (eta > SECU_ETA_MIN) continue;
+      try { await alerteCfgs(); } catch (e) {}
+      const cfgCl = alerteCfgDe(c.client);
+      if (eta > (cfgCl ? cfgCl.min : SECU_ETA_MIN)) continue;
       const cle = 'mobilea_secu_push_' + c._id + '_' + s._id + '_' + (sens === 'depart' ? 'p' : 'd');
       try { if (localStorage.getItem(cle)) continue; localStorage.setItem(cle, '1'); } catch (e) { if ((window._secuPush || {})[cle]) continue; }
       window._secuPush = window._secuPush || {}; window._secuPush[cle] = 1;
@@ -24344,11 +24367,164 @@ async function checkArriveeSecurite(lat, lng) {
       const moiCh = (D.chauffeurs || []).find(function(x){ return x._id === SESSION.chauffeurId; }) || {};
       const veh = c.vehImmat || moiCh.vehImmatJour || '';
       const msg = (c.chauffeur || moi || 'Le chauffeur') + (veh ? ' (' + veh + ')' : '') + (sens === 'depart' ? ' vient chercher ' : ' amène ') + (pax || 'les passagers') + ' — arrivée dans ~' + eta + ' min';
-      try { await sendPushNotification('🛡️ ' + (s.nom || 'Site') + ' — arrivée dans ~' + eta + ' min', msg, null, Object.keys(s.notif).map(function(k){ return s.notif[k]; }).filter(function(x){ return String(x).indexOf('@') > 0; }).slice(0, 20)); } catch (e) {}
+      try { await alerteChargerVeh(); } catch (e) {}
+      const tA = alerteTexte(c, sens === 'depart', eta);
+      try { await sendPushNotification('🛡️ ' + (s.nom || 'Site') + ' — ' + tA.titre.replace(/^🚗 /, ''), tA.msg, alerteLien(c._id), Object.keys(s.notif).map(function(k){ return s.notif[k]; }).filter(function(x){ return String(x).indexOf('@') > 0; }).slice(0, 20)); } catch (e) {}
     }
   }
 }
 window.checkArriveeSecurite = checkArriveeSecurite;
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  🔔 ALERTE D'APPROCHE CLIENT (28/11/2026)
+//  Option dans la fiche client : « Prévenir à l'approche du chauffeur » + délai
+//  (5 / 10 / 15 / 20 min). Quand le chauffeur roule vers le lieu de prise en
+//  charge (pour récupérer) ou vers la destination (pour déposer) et qu'il est à
+//  ce délai, l'app du chauffeur envoie une notification :
+//   • aux comptes du client partenaire (étiquette « societe ») ;
+//   • aux agents sécurité du site concerné (déjà en place, délai du client).
+//  Texte : « 🚗 Mustafa Akdogan arrive pour récupérer — ~10 min » + véhicule,
+//  immatriculation, lieu. Un appui sur la notification ouvre le transfert.
+//  Réglages lisibles par l'app chauffeur : /settings/alertes_approche/{CLÉ}
+//  = { client, actif, min } (écrits par l'administrateur avec la fiche client).
+// ═══════════════════════════════════════════════════════════════════════════
+const ALERTE_DELAIS = [5, 10, 15, 20];
+const ALERTE_SITE = 'https://mobilea-6tg.pages.dev/';
+function alerteCle(nom) { return secuNorm(nom).replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || '_'; }
+function alerteLien(id) { return ALERTE_SITE + '?course=' + encodeURIComponent(id); }
+async function alerteCfgs(force) {
+  const C = window._alerteCfg;
+  if (!force && C && Date.now() - C.t < 10 * 60 * 1000) return C.v;
+  let v = C ? C.v : null;
+  try { const tok = await getAuthToken(); const r = await fetch(FB_URL + '/settings/alertes_approche.json' + authParam(tok)); if (r.ok) v = (await r.json()) || {}; } catch (e) {}
+  window._alerteCfg = { t: Date.now(), v: v || {} };
+  return window._alerteCfg.v;
+}
+function alerteCfgDe(client) {
+  const v = window._alerteCfg && window._alerteCfg.v; if (!v) return null;
+  const c = v[alerteCle(client)];
+  return c && c.actif ? { min: ALERTE_DELAIS.indexOf(parseInt(c.min)) >= 0 ? parseInt(c.min) : 10 } : null;
+}
+// Texte commun (client et sécurité).
+function alerteTexte(c, recup, eta) {
+  const moiCh = (D.chauffeurs || []).find(function(x){ return x._id === SESSION.chauffeurId; }) || {};
+  const imm = String(c.vehImmat || moiCh.vehImmatJour || c.immat || '').trim().toUpperCase();
+  const vehs = (D.vehicules && D.vehicules.length) ? D.vehicules : (window._alerteVeh || []);
+  const v = imm ? vehs.find(function(x){ return String(x.immat || '').trim().toUpperCase() === imm; }) : null;
+  const vehNom = v ? [v.marque, v.modele].filter(Boolean).join(' ') : ({ berline: 'Berline', van: 'Van', sprinter: 'Sprinter', bus: 'Bus', pmr: 'Van PMR', limousine: 'Limousine', classes: 'Classe S' }[c.vehicule] || '');
+  const nom = c.chauffeur || SESSION.name || 'Le chauffeur';
+  const lieu = String(recup ? (c.depart || c.lieu || '') : (c.arrivee || '')).slice(0, 70);
+  const pax = (Array.isArray(c.passagers) ? c.passagers : []).filter(function(p){ return p && p.present !== false; }).map(function(p){ return ((p.prenom || '') + ' ' + (p.nom || '')).trim(); }).filter(Boolean).slice(0, 4).join(', ');
+  const titre = '🚗 ' + nom + ' arrive pour ' + (recup ? 'récupérer' : 'déposer') + ' — ~' + eta + ' min';
+  const msg = [ [vehNom, imm].filter(Boolean).join(' · '), lieu, pax ? (recup ? 'Passager(s) : ' : 'Avec : ') + pax : '' ].filter(Boolean).join(' — ');
+  return { titre: titre.slice(0, 120), msg: (msg || 'Appuyez pour voir le transfert').slice(0, 300) };
+}
+// Liste des véhicules (marque / modèle) chargée une fois pour l'app chauffeur.
+async function alerteChargerVeh() {
+  if ((D.vehicules && D.vehicules.length) || window._alerteVeh) return;
+  window._alerteVeh = [];
+  try { window._alerteVeh = await fbGet('vehicules') || []; } catch (e) {}
+}
+// Côté CHAUFFEUR : appelé à chaque position GPS.
+async function checkApprocheClient(lat, lng) {
+  if (!lat || !lng || !SESSION || SESSION.role !== 'chauffeur') return;
+  const moi = SESSION.name, uid = SESSION.uid || (window.fbAuth && window.fbAuth.currentUser ? window.fbAuth.currentUser.uid : null);
+  const actives = (D.courses || []).filter(function(c){ return c && c.creePar !== 'gerant' && (c.chauffeur === moi || (uid && c.chauffeurUid === uid) || (SESSION.chauffeurId && c.chauffeurId === SESSION.chauffeurId)) && ['attribuee', 'acceptee', 'en_route', 'onboard'].indexOf(c.statut) >= 0; });
+  if (!actives.length) return;
+  const cfgs = await alerteCfgs(); if (!cfgs || !Object.keys(cfgs).length) return;
+  for (const c of actives) {
+    const cfg = alerteCfgDe(c.client); if (!cfg) continue;
+    const recup = c.statut !== 'onboard';
+    const tLat = parseFloat(recup ? c.pickupLat : c.dropLat), tLng = parseFloat(recup ? c.pickupLng : c.dropLng);
+    if (!tLat || !tLng) continue;
+    const eta = Math.max(1, Math.round(distanceKm(lat, lng, tLat, tLng) * 1.3 / 35 * 60));
+    if (eta > cfg.min) continue;
+    const cle = 'mobilea_appr_' + c._id + '_' + (recup ? 'r' : 'd');
+    window._apprPush = window._apprPush || {};
+    if (window._apprPush[cle]) continue;
+    try { if (localStorage.getItem(cle)) continue; localStorage.setItem(cle, '1'); } catch (e) {}
+    window._apprPush[cle] = 1;
+    try { await alerteChargerVeh(); } catch (e) {}
+    const t = alerteTexte(c, recup, eta);
+    const soc = String(c.client || '').trim().toLowerCase().slice(0, 40);
+    if (soc) { try { await sendPushNotification(t.titre, t.msg, alerteLien(c._id), null, { key: 'societe', value: soc }, { courseId: c._id }); } catch (e) {} }
+  }
+}
+window.checkApprocheClient = checkApprocheClient;
+// Ouvre le transfert d'une notification (appui) : site web (?course=ID) ou app.
+window.mobileaOuvrirCourseNotif = function(id) {
+  id = String(id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64); if (!id) return;
+  window._courseNotif = id;
+  let n = 0;
+  const essai = function(){
+    if (window._courseNotif !== id) return;
+    n++;
+    try {
+      if (window.SESSION && SESSION.role) {
+        if (SESSION.role === 'client' && SESSION.isSecurite) {
+          const el = document.getElementById('secu-c-' + id);
+          if (el) { window._courseNotif = null; el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.style.boxShadow = '0 0 0 3px #d4a017'; setTimeout(function(){ el.style.boxShadow = ''; }, 5000); return; }
+          if (n === 2) { const b = document.querySelector('.dyn-nav[data-p="securite"]'); if (b && typeof secuOuvrirPage === 'function') secuOuvrirPage(b); }
+        } else {
+          const c = (D.courses || []).find(function(x){ return x && x._id === id; });
+          if (c) {
+            window._courseNotif = null;
+            if (SESSION.role === 'client' && typeof window.openClientCourseDetail === 'function') window.openClientCourseDetail(id);
+            else if (typeof window.viewCourseDetail === 'function') window.viewCourseDetail(id);
+            return;
+          }
+        }
+      }
+    } catch (e) {}
+    if (n < 45) setTimeout(essai, 1000);
+    else { window._courseNotif = null; try { showToast('Transfert introuvable (peut-être déjà terminé)', true); } catch (e) {} }
+  };
+  setTimeout(essai, 300);
+};
+(function(){
+  try {
+    const u = new URL(location.href); const id = u.searchParams.get('course');
+    if (id) { u.searchParams.delete('course'); try { history.replaceState(null, '', u.pathname + (u.search || '') + u.hash); } catch (e) {} window.mobileaOuvrirCourseNotif(id); }
+  } catch (e) {}
+  // Notifications web (OneSignal) : appui → ouvrir le transfert sans recharger.
+  try {
+    if (window.OneSignalDeferred) window.OneSignalDeferred.push(function(OS){
+      try { OS.Notifications.addEventListener('click', function(ev){ try { const n = ev && ev.notification || {}; const d = n.additionalData || {}; const m = String(n.launchURL || '').match(/[?&]course=([A-Za-z0-9_-]+)/); const id = d.courseId || (m && m[1]); if (id) window.mobileaOuvrirCourseNotif(id); } catch (e) {} }); } catch (e) {}
+    });
+  } catch (e) {}
+})();
+// Fiche client : case « Prévenir à l'approche du chauffeur » + délai.
+function clAlerteUI(c) {
+  let box = document.getElementById('cl-alerte-box');
+  if (!box) {
+    const ref = document.getElementById('cl-sms-template'); if (!ref) return;
+    const bloc = ref.closest('.fg') || ref.parentElement;
+    box = document.createElement('div'); box.id = 'cl-alerte-box';
+    box.style.cssText = 'margin:12px 0;padding:12px 14px;border:1px solid var(--border2);border-radius:10px;background:var(--dark)';
+    box.innerHTML = '<label style="display:flex;gap:10px;align-items:flex-start;cursor:pointer"><input type="checkbox" id="cl-alerte-on" style="margin-top:3px;width:18px;height:18px;flex-shrink:0">'
+      + '<span><b style="font-size:13px">🔔 Prévenir à l\'approche du chauffeur</b><br><span style="font-size:11.5px;color:var(--muted);line-height:1.5">Les comptes de ce client et ses agents sécurité reçoivent une notification « <i>Chauffeur … arrive pour récupérer / pour déposer</i> » avec le véhicule et l\'immatriculation. Un appui ouvre le transfert.</span></span></label>'
+      + '<div style="display:flex;gap:8px;align-items:center;margin-top:10px;padding-left:28px;font-size:12.5px">Prévenir <select id="cl-alerte-min" class="fsel" style="padding:6px 8px">' + ALERTE_DELAIS.map(function(m){ return '<option value="' + m + '">' + m + ' min</option>'; }).join('') + '</select> avant l\'arrivée</div>';
+    bloc.parentNode.insertBefore(box, bloc.nextSibling);
+  }
+  const on = document.getElementById('cl-alerte-on'), mn = document.getElementById('cl-alerte-min');
+  if (on) on.checked = !!(c && c.alerteApproche);
+  if (mn) mn.value = String(c && ALERTE_DELAIS.indexOf(parseInt(c.alerteApprocheMin)) >= 0 ? parseInt(c.alerteApprocheMin) : 10);
+}
+function clAlerteLire() {
+  const on = document.getElementById('cl-alerte-on'), mn = document.getElementById('cl-alerte-min');
+  return { alerteApproche: !!(on && on.checked), alerteApprocheMin: mn ? (parseInt(mn.value) || 10) : 10 };
+}
+async function clAlerteEnregistrer(nom, cfg, ancienNom) {
+  try {
+    const tok = await getAuthToken();
+    if (ancienNom && alerteCle(ancienNom) !== alerteCle(nom)) { try { await fetch(FB_URL + '/settings/alertes_approche/' + alerteCle(ancienNom) + '.json' + authParam(tok), { method: 'DELETE' }); } catch (e) {} }
+    const r = await fetch(FB_URL + '/settings/alertes_approche/' + alerteCle(nom) + '.json' + authParam(tok), cfg.alerteApproche
+      ? { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client: nom, actif: true, min: cfg.alerteApprocheMin, at: new Date().toISOString() }) }
+      : { method: 'DELETE' });
+    if (!r.ok && cfg.alerteApproche) showToast('Alerte d\'approche non enregistrée (droits administrateur requis)', true);
+    window._alerteCfg = null;
+  } catch (e) {}
+}
 
 // ── SUIVI GPS CENTRALISÉ (watchPosition) ────────────────────────────────────
 // UNE SEULE activation : l'iPhone demande l'autorisation une fois, puis pousse
