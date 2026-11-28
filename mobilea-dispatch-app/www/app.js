@@ -31537,7 +31537,7 @@ window.rgOuvrir = async function(onglet, focus) {
   ov.innerHTML = '<div style="background:var(--card);border:1px solid var(--border2);border-radius:14px;width:1100px;max-width:100%;max-height:94vh;display:flex;flex-direction:column;overflow:hidden">'
     + '<div style="padding:12px 16px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:8px">'
     +   '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><div style="font-size:16px;font-weight:800">💼 Gestion, paie & rentabilité' + (ctx.mode === 'gerant' ? ' — ' + E(ctx.soc) : '') + '</div><button class="btn btn-ghost btn-sm" onclick="document.getElementById(\'rg-ov\').remove()" aria-label="Fermer"><i class="fas fa-times"></i></button></div>'
-    +   '<div id="rg-onglets" style="display:flex;gap:6px;overflow-x:auto;padding-bottom:2px">' + ong.map(function(o){ return '<button class="btn btn-' + (o[0] === RG.onglet ? 's' : 'ghost') + ' btn-sm" data-o="' + o[0] + '" onclick="rgOnglet(\'' + o[0] + '\')" style="white-space:nowrap">' + o[1] + '</button>'; }).join('') + '</div>'
+    +   '<div id="rg-onglets" style="display:flex;gap:6px;flex-wrap:wrap;padding-bottom:2px">' + ong.map(function(o){ return '<button class="btn btn-' + (o[0] === RG.onglet ? 's' : 'ghost') + ' btn-sm" data-o="' + o[0] + '" onclick="rgOnglet(\'' + o[0] + '\')" style="white-space:nowrap">' + o[1] + '</button>'; }).join('') + '</div>'
     +   '<div id="rg-filtres" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"></div>'
     + '</div>'
     + '<div id="rg-corps" style="padding:14px 16px;overflow:auto">Chargement…</div>'
@@ -31830,13 +31830,15 @@ window.rgFraisVoir = function(id) {
   const ov = rgSous('🧾 ' + (RG_FRAIS_CAT[x.categorie] || 'Frais') + ' — ' + rgEur(x.montant),
     rgLigneRes('Date', new Date(x.date + 'T12:00:00').toLocaleDateString('fr-FR')) + rgLigneRes('Chauffeur', E(x.chauffeurNom || '—')) + rgLigneRes('Véhicule', v ? E(rgVehNom(v)) : '—') + (x.energie ? rgLigneRes('Énergie', E(x.energie)) : '') + (x.km ? rgLigneRes('Kilométrage', rgNum(x.km).toLocaleString('fr-FR') + ' km') : '') + (x.courseRef ? rgLigneRes('Mission', E(x.courseRef)) : '') + rgLigneRes('Payé par', x.payePar === 'chauffeur' ? 'avancé par le chauffeur (à rembourser)' : 'carte de la société') + (x.note ? rgLigneRes('Note', E(x.note)) : '')
     + (x.justificatif ? (/\.pdf|application%2Fpdf/i.test(x.justificatif) ? '<a href="' + E(x.justificatif) + '" target="_blank" rel="noopener" class="btn btn-ghost btn-sm" style="margin-top:8px">📎 Ouvrir le justificatif (PDF)</a>' : '<a href="' + E(x.justificatif) + '" target="_blank" rel="noopener"><img src="' + E(x.justificatif) + '" alt="Justificatif" style="max-width:100%;max-height:340px;border-radius:8px;margin-top:8px;display:block"></a>') : '<div style="color:#d97706;font-size:12px;margin-top:8px">⚠️ Pas de justificatif.</div>')
-    + '<div style="font-size:11px;color:var(--muted);margin-top:8px">Statut : ' + (x.statut === 'valide' ? 'validé' : x.statut === 'refuse' ? 'refusé' : 'à valider') + (x.validePar ? ' par ' + E(x.validePar) : '') + '</div>', x.statut !== 'valide' ? '✔ Valider' : null);
+    + '<div style="font-size:11px;color:var(--muted);margin-top:8px">Statut : ' + (x.statut === 'valide' ? 'validé' : x.statut === 'refuse' ? 'refusé' : 'à valider') + (x.validePar ? ' par ' + E(x.validePar) : '') + '</div>'
+    + '<div style="font-size:11px;color:var(--muted);margin-top:3px">' + (x.mailEnvoyeLe ? '📧 Envoyé par e-mail à ' + E(x.mailA || '') + ' le ' + new Date(x.mailEnvoyeLe).toLocaleString('fr-FR') : '📧 Pas encore envoyé par e-mail') + '</div>', x.statut !== 'valide' ? '✔ Valider' : null);
   const btns = ov.querySelector('#rg-f-btns');
-  btns.insertAdjacentHTML('afterbegin', '<button class="btn btn-ghost btn-sm" id="rg-fr-edit">✏️ Modifier</button>' + (x.statut !== 'refuse' ? '<button class="btn btn-ghost btn-sm" id="rg-fr-ref" style="color:#dc2626">Refuser</button>' : ''));
+  btns.insertAdjacentHTML('afterbegin', (x.mailEnvoyeLe ? '' : '<button class="btn btn-ghost btn-sm" id="rg-fr-mail">📧 Envoyer par e-mail</button>') + '<button class="btn btn-ghost btn-sm" id="rg-fr-edit">✏️ Modifier</button>' + (x.statut !== 'refuse' ? '<button class="btn btn-ghost btn-sm" id="rg-fr-ref" style="color:#dc2626">Refuser</button>' : ''));
   const maj = async function(data, msg){ await rgPatch('frais', id, data); Object.assign(x, data); ov.remove(); showToast(msg); rgDessiner(); };
   if (x.statut !== 'valide') ov.querySelector('#rg-f-ok').onclick = function(){ maj({ statut: 'valide', validePar: SESSION.name || '', valideAt: new Date().toISOString() }, '✔ Frais validé'); };
   const ref = ov.querySelector('#rg-fr-ref'); if (ref) ref.onclick = function(){ maj({ statut: 'refuse', validePar: SESSION.name || '', valideAt: new Date().toISOString() }, 'Frais refusé'); };
   ov.querySelector('#rg-fr-edit').onclick = function(){ ov.remove(); rgFraisForm(x); };
+  const bm = ov.querySelector('#rg-fr-mail'); if (bm) bm.onclick = async function(){ bm.disabled = true; bm.textContent = 'Envoi…'; const ok = await rgFraisMailGestion(RG.ctx.base, id); if (ok) { ov.remove(); rgDessiner(); } else { bm.disabled = false; bm.textContent = '📧 Envoyer par e-mail'; } };
 };
 // Formulaire de dépense (chauffeur, admin ou gérant).
 function rgFraisFormHtml(x, vehs, courses, chs) {
@@ -31885,14 +31887,16 @@ window.rgFraisForm = function(x) {
   rgFraisCat();
   ov.querySelector('#rg-f-ok').onclick = async function(){
     const err = document.getElementById('rg-f-err'); this.disabled = true; err.style.color = 'var(--muted)'; err.textContent = 'Enregistrement…';
+    let nouveau = '';
     try {
       const chId = (document.getElementById('rg-fr-ch') || {}).value || '';
       const ch = d.ch.find(function(c){ return c._id === chId; });
       const data = await rgFraisLireForm(x, { chauffeurId: chId, chauffeurNom: ch ? rgNomCh(ch) : '' });
       if (x) await rgPatch('frais', x._id, data);
-      else { Object.assign(data, { statut: 'valide', validePar: SESSION.name || '', valideAt: new Date().toISOString(), creePar: SESSION.name || '', creeAt: new Date().toISOString(), chauffeurUid: ch && ch.uid || '' }); const k = await fbPush(RG.ctx.base + 'frais', data); d.frais.push(Object.assign({ _id: k }, data)); }
+      else { Object.assign(data, { statut: 'valide', validePar: SESSION.name || '', valideAt: new Date().toISOString(), creePar: SESSION.name || '', creeAt: new Date().toISOString(), chauffeurUid: ch && ch.uid || '' }); const k = await fbPush(RG.ctx.base + 'frais', data); d.frais.push(Object.assign({ _id: k }, data)); if (k) nouveau = k; }
       if (x) Object.assign(x, data);
       ov.remove(); showToast('Dépense enregistrée ✓'); rgDessiner();
+      if (nouveau) rgFraisMailGestion(RG.ctx.base, nouveau);
     } catch (e) { this.disabled = false; err.style.color = '#dc2626'; err.textContent = e.message || 'Erreur'; }
   };
 };
@@ -31947,6 +31951,30 @@ async function rgFraisMail(base, id, essai) {
     const r = await fetch(RG_MAIL_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok }, body: JSON.stringify({ base: base || '', id: id }) });
     if (r.status >= 500 || r.status === 429) differer();
   } catch (e) { differer(); }
+}
+// Envoi depuis la gestion (admin ou gérant) : même service, avec un message
+// clair sur le résultat. Hors connexion : mis en file comme pour le chauffeur.
+async function rgFraisMailGestion(base, id) {
+  if (navigator.onLine === false) { rgFraisMail(base, id); showToast('📧 Pas de réseau : l\'e-mail partira au retour de la connexion'); return false; }
+  let r = null, j = {};
+  try {
+    const tok = await getAuthToken();
+    r = await fetch(RG_MAIL_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok }, body: JSON.stringify({ base: base || '', id: id }) });
+    j = await r.json().catch(function(){ return {}; });
+  } catch (e) { rgFraisMail(base, id); showToast('📧 Envoi impossible pour le moment, nouvel essai automatique', true); return false; }
+  const x = (RG.d && RG.d.frais || []).find(function(f){ return f._id === id; });
+  if (r.ok && j.ok && !j.sansAdresse) {
+    if (x) { x.mailEnvoyeLe = x.mailEnvoyeLe || new Date().toISOString(); x.mailA = j.mailA || x.mailA || ''; }
+    showToast(j.deja ? '📧 Déjà envoyé' : '📧 Envoyé par e-mail' + (j.mailA ? ' à ' + j.mailA : ''));
+    return true;
+  }
+  if (j.sansAdresse) { showToast('📧 Aucune adresse dans Paramètres → Réception des frais par e-mail : rien n\'a été envoyé', true); return false; }
+  if (j.adresseInvalide) { showToast('📧 Adresse de réception invalide (Paramètres)', true); return false; }
+  if (r.status === 422) { showToast('📧 E-mail refusé par le service d\'envoi (Resend)' + (j.detail ? ' : ' + String(j.detail).slice(0, 160) : ''), true); return false; }
+  if (r.status === 403) { showToast('📧 Envoi refusé : dépense d\'un autre espace', true); return false; }
+  if (r.status >= 500 || r.status === 429) rgFraisMail(base, id);
+  showToast('📧 Envoi impossible (code ' + r.status + ')' + (j.erreur ? ' : ' + j.erreur : ''), true);
+  return false;
 }
 window.rgEditRegles = function() {
   const r = RG.d.regles;
@@ -32086,7 +32114,7 @@ window.rgMesFrais = async function() {
   const st = function(x){ return x.statut === 'valide' ? '<span style="color:#16a34a">✔ validé</span>' : x.statut === 'refuse' ? '<span style="color:#dc2626">refusé</span>' : '<span style="color:#d97706">en attente</span>'; };
   ov.innerHTML = '<div style="background:var(--card);border:1px solid var(--border2);border-radius:14px;width:560px;max-width:100%;max-height:92vh;display:flex;flex-direction:column;overflow:hidden">'
     + '<div style="padding:12px 16px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center"><div style="font-size:16px;font-weight:800">🧾 Mes frais</div><button class="btn btn-ghost btn-sm" onclick="document.getElementById(\'rg-ov\').remove()" aria-label="Fermer"><i class="fas fa-times"></i></button></div>'
-    + '<div style="padding:14px 16px;overflow:auto"><div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin-bottom:12px"><button class="btn btn-p" onclick="rgFraisChauffeur(\'carburant\')">⛽ Carburant / recharge</button><button class="btn btn-s" onclick="rgFraisChauffeur(\'peage\')">＋ Autre dépense</button></div>'
+    + '<div style="padding:14px 16px;overflow:auto">' + (rgContexte() && rgContexte().mode === 'gerant' ? '<div style="font-size:12.5px;line-height:1.5;background:var(--dark);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:12px">📧 <b>Vous êtes gérant</b> : les frais de votre équipe arrivent à l\'adresse e-mail de <b>votre</b> société.<div style="margin-top:7px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-s btn-sm" onclick="rgOuvrir(\'param\')">⚙️ Régler l\'adresse e-mail</button><button class="btn btn-ghost btn-sm" onclick="rgOuvrir(\'frais\')">🧾 Frais de l\'équipe</button></div></div>' : '') + '<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin-bottom:12px"><button class="btn btn-p" onclick="rgFraisChauffeur(\'carburant\')">⛽ Carburant / recharge</button><button class="btn btn-s" onclick="rgFraisChauffeur(\'peage\')">＋ Autre dépense</button></div>'
     + (mes.length ? mes.slice(0, 100).map(function(x){ return '<div style="display:flex;justify-content:space-between;gap:8px;padding:9px 0;border-bottom:1px solid var(--border);font-size:13px"><div style="min-width:0"><div style="font-weight:700">' + (RG_FRAIS_CAT[x.categorie] || E(x.categorie || '')) + ' · ' + rgEur(x.montant) + '</div><div style="font-size:11.5px;color:var(--muted)">' + new Date(x.date + 'T12:00:00').toLocaleDateString('fr-FR') + (x.justificatif ? ' · 📎' : ' · ⚠️ sans justificatif') + (x.payePar === 'chauffeur' ? ' · à rembourser' : ' · carte société') + '</div></div><div style="font-size:12px;white-space:nowrap">' + st(x) + '</div></div>'; }).join('') : '<div style="color:var(--muted);font-size:13px;text-align:center;padding:16px">Aucune dépense déclarée.</div>')
     + '</div></div>';
   document.body.appendChild(ov);
