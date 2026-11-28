@@ -3,6 +3,10 @@
 // ═══════════════════════════════════════════════════
 const FB_URL = 'https://simplycab-58808-default-rtdb.europe-west1.firebasedatabase.app';
 const ADMIN_KEY = 'simplycab_session';
+// Menu « Transferts gérants » masqué (demande de Mustafa, 28/11/2026) : les
+// gérants travaillent dans leur espace privé. Page et données conservées ;
+// pour le réafficher, supprimer ces lignes.
+(function(){ try { var st = document.createElement('style'); st.textContent = '.ni[data-p="transfertsgerants"]{display:none!important}'; (document.head || document.documentElement).appendChild(st); } catch (e) {} })();
 // DEFAULT_PASS supprimé — connexion uniquement via Firebase Auth
 const TVA = 0.10; // TVA 10% transport de personnes
 let curMonth = new Date(); // mois affiché dans le planning
