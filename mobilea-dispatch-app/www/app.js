@@ -7,6 +7,36 @@ const ADMIN_KEY = 'simplycab_session';
 // gérants travaillent dans leur espace privé. Page et données conservées ;
 // pour le réafficher, supprimer ces lignes.
 (function(){ try { var st = document.createElement('style'); st.textContent = '.ni[data-p="transfertsgerants"]{display:none!important}'; (document.head || document.documentElement).appendChild(st); } catch (e) {} })();
+// Mise en page téléphone (28/11/2026) : barre du haut qui ne déborde plus et
+// page Rapports lisible (indicateurs sur 2 colonnes, blocs empilés, chiffres
+// entiers). Uniquement de la présentation : aucun calcul n'est modifié.
+(function(){ try { var st = document.createElement('style'); st.id = 'mob-ux-css'; st.textContent = [
+  '@media (max-width:768px){',
+  ' .topbar{gap:8px}',
+  ' .topbar .tbl{min-width:0;flex:1 1 auto}',
+  ' .topbar .tb-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}',
+  ' .topbar .tbr{gap:8px;flex:0 0 auto}',
+  ' #page-rapports .sg{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:10px!important;margin-bottom:14px}',
+  ' #page-rapports .sg>.sc:last-child:nth-child(odd){grid-column:1/-1}',
+  ' #page-rapports [style*="grid-template-columns:1fr 1fr"]{grid-template-columns:minmax(0,1fr)!important;gap:12px!important}',
+  ' #page-rapports .sec{min-width:0}',
+  ' #page-rapports .sc{padding:12px 13px;min-width:0}',
+  ' #page-rapports .sc-head{margin-bottom:6px}',
+  ' #page-rapports .sc-ico{width:30px;height:30px;font-size:13px}',
+  ' #page-rapports .sc-val{font-size:22px;line-height:1.15;white-space:nowrap;letter-spacing:-.3px}',
+  ' #page-rapports .sc-lbl{font-size:11.5px;line-height:1.35}',
+  ' #page-rapports .sec-h{flex-wrap:wrap;gap:8px}',
+  ' #page-rapports select.fsel,#page-rapports input.fsel{color:#111;max-width:100%}',
+  ' #page-rapports #rap-periode{flex:1 1 170px;min-width:0}',
+  ' #page-rapports input[type=date].fsel{flex:1 1 120px;min-width:0}',
+  '}',
+  '@media (max-width:560px){',
+  ' #clock{display:none}',
+  ' #btn-new{font-size:0!important;padding:8px 12px!important}',
+  ' #btn-new i{font-size:14px;margin:0}',
+  '}',
+  '#page-rapports canvas{max-width:100%}'
+].join('\n'); (document.head || document.documentElement).appendChild(st); } catch (e) {} })();
 // DEFAULT_PASS supprimé — connexion uniquement via Firebase Auth
 const TVA = 0.10; // TVA 10% transport de personnes
 let curMonth = new Date(); // mois affiché dans le planning
@@ -25627,7 +25657,13 @@ function drawBarChart() {
     const canvas=document.getElementById(id);
     if(!canvas||!canvas.getContext)return;
     const ctx=canvas.getContext('2d');
-    canvas.width=canvas.offsetWidth||400;canvas.height=canvas.offsetHeight||200;
+    // Le graphique prend la largeur réelle de son bloc (avant : 400 px fixes,
+    // coupés sur téléphone) et reste net sur les écrans Retina.
+    if(!canvas.style.width){canvas.style.width='100%';canvas.style.height='100%';}
+    if(!canvas.offsetWidth) return;              // page cachée : redessiné à l'ouverture
+    const dpr=Math.min(window.devicePixelRatio||1,3);
+    canvas.width=Math.round(canvas.offsetWidth*dpr);canvas.height=Math.round((canvas.offsetHeight||200)*dpr);
+    ctx.setTransform(dpr,0,0,dpr,0,0);
     ctx.clearRect(0,0,canvas.width,canvas.height);
     // Les libelles etaient figes sur Jan-Jun : ils ne correspondaient pas aux
     // mois reellement calcules. On les derive maintenant de la date du jour.
@@ -25646,19 +25682,21 @@ function drawBarChart() {
         return !isNaN(dd.getTime()) && dd.getMonth()===mm && dd.getFullYear()===y;
       }).reduce((s,c)=>s+(parseFloat(c.prix)||0),0));
     }
-    const w=canvas.width,h=canvas.height;
-    const pad={t:16,r:14,b:34,l:44};const cw=w-pad.l-pad.r,ch=h-pad.t-pad.b;
+    const w=canvas.width/dpr,h=canvas.height/dpr;
+    const pad={t:18,r:10,b:28,l:44};const cw=w-pad.l-pad.r,ch=h-pad.t-pad.b;
     const max=Math.max(...data,1);const bw=cw/mois.length*0.55;const gap=cw/mois.length;
     ctx.strokeStyle='rgba(255,255,255,0.05)';ctx.lineWidth=1;
-    for(let i=0;i<=4;i++){const y=pad.t+ch-(ch/4)*i;ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(pad.l+cw,y);ctx.stroke();ctx.fillStyle='rgba(90,93,101,0.7)';ctx.font='9px Inter';ctx.textAlign='right';ctx.fillText(Math.round(max/4*i)+'€',pad.l-4,y+3);}
+    for(let i=0;i<=4;i++){const y=pad.t+ch-(ch/4)*i;ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(pad.l+cw,y);ctx.stroke();ctx.fillStyle='rgba(90,93,101,0.7)';ctx.font='10px Inter';ctx.textAlign='right';ctx.fillText(Math.round(max/4*i)+'€',pad.l-4,y+3);}
     mois.forEach((lbl,i)=>{const x=pad.l+gap*i+gap/2-bw/2;const bh=(data[i]/max)*ch;const y=pad.t+ch-bh;
       const grad=ctx.createLinearGradient(0,y,0,y+bh);grad.addColorStop(0,'rgba(201,168,76,0.9)');grad.addColorStop(1,'rgba(201,168,76,0.2)');
       ctx.fillStyle=grad;ctx.fillRect(x,y,bw,bh);
-      ctx.fillStyle='rgba(90,93,101,0.8)';ctx.font='9px Inter';ctx.textAlign='center';ctx.fillText(lbl,pad.l+gap*i+gap/2,h-pad.b+12);
-      if(data[i]>0){ctx.fillStyle='rgba(201,168,76,0.9)';ctx.font='bold 9px Inter';ctx.fillText(data[i].toFixed(0)+'€',x+bw/2,y-4);}
+      ctx.fillStyle='rgba(90,93,101,0.8)';ctx.font='10px Inter';ctx.textAlign='center';ctx.fillText(lbl,pad.l+gap*i+gap/2,h-pad.b+12);
+      if(data[i]>0){ctx.fillStyle='rgba(201,168,76,0.9)';ctx.font='bold 10px Inter';ctx.fillText(data[i].toFixed(0)+'€',x+bw/2,y-4);}
     });
   });
 }
+
+window.addEventListener('resize',function(){clearTimeout(window._dbcT);window._dbcT=setTimeout(function(){try{drawBarChart();}catch(e){}},250);});
 
 // ── CLOCK ──
 function startClock(){const u=()=>{const el=document.getElementById('clock');if(el)el.textContent=new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Paris'});};u();setInterval(u,1000);}
