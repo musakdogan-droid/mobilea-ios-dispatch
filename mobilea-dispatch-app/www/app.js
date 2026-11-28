@@ -31,9 +31,9 @@ const ADMIN_KEY = 'simplycab_session';
   ' #page-rapports input[type=date].fsel{flex:1 1 120px;min-width:0}',
   '}',
   '@media (max-width:560px){',
-  ' #clock{display:none}',
-  ' #btn-new{font-size:0!important;padding:8px 12px!important}',
-  ' #btn-new i{font-size:14px;margin:0}',
+  ' body:not([data-driver-skin="premium"]) #clock{display:none}',
+  ' body:not([data-driver-skin="premium"]) #btn-new{font-size:0!important;padding:8px 12px!important}',
+  ' body:not([data-driver-skin="premium"]) #btn-new i{font-size:14px;margin:0}',
   '}',
   '#page-rapports canvas{max-width:100%}'
 ].join('\n'); (document.head || document.documentElement).appendChild(st); } catch (e) {} })();
