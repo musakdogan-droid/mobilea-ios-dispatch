@@ -5514,6 +5514,7 @@ window.geSetPay = function(mode) {
 window.editCourseGoogle = function(id) {
   const c = D.courses.find(x=>x._id===id);
   if(!c) return;
+  window._gePaxSel = { id: id, sel: {} };
   const old = document.getElementById('course-detail-ov');
   if(old) old.remove();
   const color = getClientColor(c.client, c);
@@ -5647,20 +5648,10 @@ window.editCourseGoogle = function(id) {
       <!-- Liste visuelle des passagers avec ✅/❌ (cliquer pour basculer present/absent) -->
       ${(c.passagers && c.passagers.length) ? `
       <div style="padding:14px 0;border-bottom:1px solid #f0f0f0">
-        <label style="display:block;font-size:11px;color:#5f6368;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:10px">🧳 PASSAGERS (appuyer sur ✅/❌ pour basculer)</label>
-        <div id="ge-pax-presence-list">
-          ${c.passagers.map((p, i) => {
-            const isPresent = p.present !== false;
-            const nom = ((p.prenom||'')+' '+(p.nom||'')).trim() || ('Passager '+(i+1));
-            return `<div onclick="geTogglePaxPresence('${c._id}',${i})" style="display:flex;align-items:center;gap:12px;padding:10px 4px;cursor:pointer;border-bottom:1px solid #f5f5f5">
-              <span style="font-size:24px;flex-shrink:0;line-height:1">${isPresent?'✅':'❌'}</span>
-              <div style="flex:1;min-width:0">
-                <div style="font-size:17px;font-weight:600;color:${isPresent?'#1a1a1a':'#999'};${isPresent?'':'text-decoration:line-through'}">${E(nom)}</div>
-                ${p.tel?`<div style="font-size:13px;color:#888">${E(p.tel)}</div>`:''}
-              </div>
-            </div>`;
-          }).join('')}
-        </div>
+        <label style="display:block;font-size:11px;color:#5f6368;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:4px">🧳 PASSAGERS</label>
+        <div style="font-size:12px;color:#888;margin-bottom:8px">✅/❌ = présent ou absent · ☐ = cocher pour déplacer ou copier vers un autre transfert</div>
+        <div id="ge-pax-presence-list">${gePaxListeHtml(c)}</div>
+        <div id="ge-pax-sel-bar"></div>
       </div>` : ''}
 
       <div style="display:flex;align-items:flex-start;gap:16px;padding:18px 0;border-bottom:1px solid #f0f0f0">
@@ -5733,24 +5724,225 @@ window.geTogglePaxPresence = async function(courseId, paxIndex) {
   window._gePresenceOverride[courseId][paxIndex] = newPresent;
   // Rafraichit la liste visuelle seule
   const list = document.getElementById('ge-pax-presence-list');
-  if(list) {
-    list.innerHTML = c.passagers.map((p, i) => {
-      const isPresent = p.present !== false;
-      const nom = ((p.prenom||'')+' '+(p.nom||'')).trim() || ('Passager '+(i+1));
-      return '<div onclick="geTogglePaxPresence(\''+courseId+'\','+i+')" style="display:flex;align-items:center;gap:12px;padding:10px 4px;cursor:pointer;border-bottom:1px solid #f5f5f5">'
-        + '<span style="font-size:24px;flex-shrink:0;line-height:1">'+(isPresent?'✅':'❌')+'</span>'
-        + '<div style="flex:1;min-width:0">'
-        +   '<div style="font-size:17px;font-weight:600;color:'+(isPresent?'#1a1a1a':'#999')+';'+(isPresent?'':'text-decoration:line-through')+'">'+E(nom)+'</div>'
-        +   (p.tel?'<div style="font-size:13px;color:#888">'+E(p.tel)+'</div>':'')
-        + '</div>'
-        + '</div>';
-    }).join('');
-  }
+  if(list) list.innerHTML = gePaxListeHtml(c);
   // Ecrit en Firebase pour que le changement soit visible ailleurs
   try {
     await fbUpdate('courses', courseId, { passagers: c.passagers, updatedAt: new Date().toISOString() });
   } catch(e){ console.warn('geTogglePaxPresence fbUpdate:', e); }
 };
+
+// ── Passagers : cocher → déplacer ou copier vers un autre transfert ──
+// (29/11/2026) Dans « Modifier » : une case ☐ par passager. Une fois cochés,
+// « Déplacer » ou « Copier » ouvre une recherche de transferts (même jour en
+// premier). Déplacer = ajoutés à l'autre transfert et laissés ici en ❌.
+// Copier = ajoutés à l'autre transfert, rien ne change ici.
+function gePaxSel(courseId) {
+  if (!window._gePaxSel || window._gePaxSel.id !== courseId) window._gePaxSel = { id: courseId, sel: {} };
+  return window._gePaxSel.sel;
+}
+function gePaxListeHtml(c) {
+  const sel = gePaxSel(c._id);
+  return (c.passagers || []).map(function(p, i) {
+    const isPresent = p.present !== false;
+    const nom = ((p.prenom || '') + ' ' + (p.nom || '')).trim() || ('Passager ' + (i + 1));
+    const coche = !!sel[i];
+    const info = [p.vol, p.terminal, p.tel].filter(Boolean).join(' · ');
+    return '<div style="display:flex;align-items:center;gap:10px;padding:8px 2px;border-bottom:1px solid #f5f5f5">'
+      + '<button type="button" aria-label="Sélectionner ' + E(nom) + '" onclick="gePaxCocher(\'' + c._id + '\',' + i + ')" style="width:30px;height:30px;flex-shrink:0;border-radius:8px;border:2px solid ' + (coche ? '#1a73e8' : '#c4c9d0') + ';background:' + (coche ? '#1a73e8' : '#fff') + ';color:#fff;font-size:18px;font-weight:800;line-height:1;cursor:pointer;padding:0">' + (coche ? '✓' : '') + '</button>'
+      + '<div onclick="geTogglePaxPresence(\'' + c._id + '\',' + i + ')" style="display:flex;align-items:center;gap:10px;flex:1;min-width:0;cursor:pointer">'
+      +   '<span style="font-size:24px;flex-shrink:0;line-height:1">' + (isPresent ? '✅' : '❌') + '</span>'
+      +   '<div style="flex:1;min-width:0">'
+      +     '<div style="font-size:17px;font-weight:600;color:' + (isPresent ? '#1a1a1a' : '#999') + ';' + (isPresent ? '' : 'text-decoration:line-through') + '">' + E(nom) + '</div>'
+      +     (info ? '<div style="font-size:13px;color:#888">' + E(info) + '</div>' : '')
+      +   '</div>'
+      + '</div>'
+      + '</div>';
+  }).join('');
+}
+function gePaxMajBarre(courseId) {
+  const bar = document.getElementById('ge-pax-sel-bar');
+  if (!bar) return;
+  const n = Object.keys(gePaxSel(courseId)).length;
+  if (!n) { bar.innerHTML = ''; return; }
+  bar.innerHTML = '<div style="margin-top:10px;padding:10px;background:#eef4ff;border:1px solid #cfe0ff;border-radius:12px">'
+    + '<div style="font-size:13px;font-weight:700;color:#1a56b0;margin-bottom:8px">' + n + ' passager' + (n > 1 ? 's' : '') + ' sélectionné' + (n > 1 ? 's' : '') + '</div>'
+    + '<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px">'
+    + '<button type="button" onclick="gePaxChoisirCible(\'' + courseId + '\',\'deplacer\')" style="padding:12px 6px;border:none;border-radius:10px;background:#1a73e8;color:#fff;font-size:14px;font-weight:700;cursor:pointer">🔀 Déplacer vers…</button>'
+    + '<button type="button" onclick="gePaxChoisirCible(\'' + courseId + '\',\'copier\')" style="padding:12px 6px;border:1px solid #1a73e8;border-radius:10px;background:#fff;color:#1a73e8;font-size:14px;font-weight:700;cursor:pointer">📋 Copier vers…</button>'
+    + '</div>'
+    + '<button type="button" onclick="gePaxToutDecocher(\'' + courseId + '\')" style="margin-top:8px;width:100%;padding:8px;border:none;background:none;color:#666;font-size:13px;cursor:pointer">Tout décocher</button>'
+    + '</div>';
+}
+window.gePaxCocher = function(courseId, i) {
+  const sel = gePaxSel(courseId);
+  if (sel[i]) delete sel[i]; else sel[i] = true;
+  const c = D.courses.find(function(x){ return x._id === courseId; });
+  const list = document.getElementById('ge-pax-presence-list');
+  if (c && list) list.innerHTML = gePaxListeHtml(c);
+  gePaxMajBarre(courseId);
+};
+window.gePaxToutDecocher = function(courseId) {
+  window._gePaxSel = { id: courseId, sel: {} };
+  const c = D.courses.find(function(x){ return x._id === courseId; });
+  const list = document.getElementById('ge-pax-presence-list');
+  if (c && list) list.innerHTML = gePaxListeHtml(c);
+  gePaxMajBarre(courseId);
+};
+function gePaxNorm(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); }
+function gePaxLigneCourse(x, memeJour) {
+  const dt = x.datetime || '';
+  const heure = dt.slice(11, 16) || '--:--';
+  const jour = dt ? dt.slice(8, 10) + '/' + dt.slice(5, 7) : '';
+  const nbPax = (x.passagers && x.passagers.length) || x.pax || 1;
+  const vols = [...new Set((x.passagers || []).map(function(p){ return p.vol; }).filter(Boolean))].join(', ');
+  return '<div onclick="gePaxConfirmer(\'' + x._id + '\')" style="padding:12px 14px;border-bottom:1px solid #eee;cursor:pointer">'
+    + '<div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap">'
+    +   '<span style="font-size:16px;font-weight:800;color:#111">' + E(heure) + '</span>'
+    +   (memeJour ? '' : '<span style="font-size:12px;font-weight:700;color:#b45309;background:#fef3c7;border-radius:6px;padding:1px 6px">' + E(jour) + '</span>')
+    +   '<span style="font-size:15px;font-weight:600;color:#1a1a1a;min-width:0;overflow:hidden;text-overflow:ellipsis">' + E(x.client || '—') + '</span>'
+    + '</div>'
+    + '<div style="font-size:13px;color:#555;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + E((x.depart || '?') + ' → ' + (x.arrivee || '?')) + '</div>'
+    + '<div style="font-size:12px;color:#888;margin-top:2px">👥 ' + nbPax + ' pax' + (vols ? ' · ✈️ ' + E(vols) : '') + ' · ' + (x.chauffeur ? '👤 ' + E(x.chauffeur) : '<span style="color:#d97706">sans chauffeur</span>') + '</div>'
+    + '</div>';
+}
+window.gePaxChoisirCible = function(courseId, action) {
+  const c = D.courses.find(function(x){ return x._id === courseId; });
+  if (!c) return;
+  const n = Object.keys(gePaxSel(courseId)).length;
+  if (!n) return;
+  window._gePaxAction = { source: courseId, action: action };
+  const old = document.getElementById('ge-pax-cible-ov'); if (old) old.remove();
+  const ov = document.createElement('div');
+  ov.id = 'ge-pax-cible-ov';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:700;background:#fff;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top,0px)';
+  ov.innerHTML = '<div style="display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid #eee">'
+    + '<button type="button" onclick="document.getElementById(\'ge-pax-cible-ov\').remove()" style="background:none;border:none;font-size:17px;color:#1a73e8;cursor:pointer;padding:6px 4px">Annuler</button>'
+    + '<div style="flex:1;text-align:center;font-size:16px;font-weight:700;color:#111">' + (action === 'copier' ? '📋 Copier' : '🔀 Déplacer') + ' ' + n + ' passager' + (n > 1 ? 's' : '') + '</div>'
+    + '<span style="width:60px"></span></div>'
+    + '<div style="padding:10px 14px;border-bottom:1px solid #eee"><input id="ge-pax-q" type="search" placeholder="Rechercher : client, chauffeur, vol, nom, ville…" autocomplete="off" style="width:100%;box-sizing:border-box;padding:12px 14px;border:1px solid #d1d5db;border-radius:12px;font-size:16px;background:#f8f9fa;color:#111"></div>'
+    + '<div id="ge-pax-res" style="flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:env(safe-area-inset-bottom,0px)"></div>';
+  document.body.appendChild(ov);
+  const inp = ov.querySelector('#ge-pax-q');
+  inp.oninput = function(){ gePaxChercher(courseId, inp.value); };
+  gePaxChercher(courseId, '');
+  setTimeout(function(){ try { inp.focus(); } catch (e) {} }, 50);
+};
+function gePaxChercher(courseId, q) {
+  const box = document.getElementById('ge-pax-res');
+  if (!box) return;
+  const c = D.courses.find(function(x){ return x._id === courseId; }) || {};
+  const jourSrc = (c.datetime || '').slice(0, 10);
+  const tSrc = c.datetime ? new Date(c.datetime).getTime() : Date.now();
+  const mots = gePaxNorm(q).split(/\s+/).filter(Boolean);
+  const liste = (D.courses || []).filter(function(x){
+    if (!x || x._id === courseId || x.statut === 'annulee' || x._deleted) return false;
+    if (!mots.length) return (x.datetime || '').slice(0, 10) === jourSrc;
+    const txt = gePaxNorm([x.client, x.chauffeur, x.depart, x.arrivee, x.ref, x.codeFact, x.datetime ? fdt(x.datetime) : '',
+      (x.passagers || []).map(function(p){ return [p.prenom, p.nom, p.vol, p.refClient, p.tel].join(' '); }).join(' ')].join(' '));
+    return mots.every(function(m){ return txt.indexOf(m) >= 0; });
+  }).sort(function(a, b){
+    const ja = (a.datetime || '').slice(0, 10) === jourSrc ? 0 : 1, jb = (b.datetime || '').slice(0, 10) === jourSrc ? 0 : 1;
+    if (ja !== jb) return ja - jb;
+    if (!ja) return String(a.datetime || '').localeCompare(String(b.datetime || ''));
+    return Math.abs(new Date(a.datetime || 0) - tSrc) - Math.abs(new Date(b.datetime || 0) - tSrc);
+  }).slice(0, 40);
+  if (!liste.length) {
+    box.innerHTML = '<div style="padding:30px 16px;text-align:center;color:#888;font-size:14px">' + (mots.length ? 'Aucun transfert trouvé.' : 'Aucun autre transfert ce jour-là. Tapez un nom, un vol ou un client pour chercher les autres jours.') + '</div>';
+    return;
+  }
+  const nbJour = liste.filter(function(x){ return (x.datetime || '').slice(0, 10) === jourSrc; }).length;
+  let h = '';
+  if (nbJour) h += '<div style="padding:8px 14px;font-size:11px;font-weight:700;color:#5f6368;text-transform:uppercase;letter-spacing:.5px;background:#f8f9fa">Même jour' + (c.datetime ? ' — ' + E(jourSrc.split('-').reverse().join('/')) : '') + '</div>';
+  liste.forEach(function(x, k){
+    const mj = (x.datetime || '').slice(0, 10) === jourSrc;
+    if (!mj && (k === 0 || (liste[k - 1].datetime || '').slice(0, 10) === jourSrc)) h += '<div style="padding:8px 14px;font-size:11px;font-weight:700;color:#5f6368;text-transform:uppercase;letter-spacing:.5px;background:#f8f9fa">Autres jours</div>';
+    h += gePaxLigneCourse(x, mj);
+  });
+  box.innerHTML = h;
+}
+window.gePaxConfirmer = function(cibleId) {
+  const a = window._gePaxAction; if (!a) return;
+  const src = D.courses.find(function(x){ return x._id === a.source; });
+  const cible = D.courses.find(function(x){ return x._id === cibleId; });
+  if (!src || !cible) return;
+  const idx = Object.keys(gePaxSel(a.source)).map(Number).sort(function(x, y){ return x - y; });
+  const noms = idx.map(function(i){ const p = (src.passagers || [])[i] || {}; return ((p.prenom || '') + ' ' + (p.nom || '')).trim() || ('Passager ' + (i + 1)); });
+  const ov = document.getElementById('ge-pax-cible-ov'); if (!ov) return;
+  const old = document.getElementById('ge-pax-conf'); if (old) old.remove();
+  const d = document.createElement('div');
+  d.id = 'ge-pax-conf';
+  d.style.cssText = 'position:absolute;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center';
+  d.innerHTML = '<div style="width:100%;max-width:520px;background:#fff;border-radius:18px 18px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom,0px))">'
+    + '<div style="font-size:17px;font-weight:800;color:#111;margin-bottom:8px">' + (a.action === 'copier' ? '📋 Copier' : '🔀 Déplacer') + ' vers ce transfert ?</div>'
+    + '<div style="font-size:14px;color:#333;line-height:1.5"><b>' + noms.map(E).join(', ') + '</b></div>'
+    + '<div style="font-size:13px;color:#555;margin-top:8px;padding:10px;background:#f8f9fa;border-radius:10px">→ ' + E(fdt(cible.datetime || '')) + ' · ' + E(cible.client || '—') + '<br>' + E((cible.depart || '?') + ' → ' + (cible.arrivee || '?')) + (cible.chauffeur ? '<br>👤 ' + E(cible.chauffeur) : '') + '</div>'
+    + '<div style="font-size:12px;color:#888;margin-top:8px">' + (a.action === 'copier' ? 'Les passagers restent aussi dans ce transfert-ci.' : 'Ils seront ajoutés à l\'autre transfert et resteront ici en ❌ (absents).') + ' Les prix ne sont pas modifiés.</div>'
+    + '<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin-top:14px">'
+    + '<button type="button" id="ge-pax-non" style="padding:13px;border:1px solid #d1d5db;border-radius:12px;background:#fff;font-size:15px;cursor:pointer">Retour</button>'
+    + '<button type="button" id="ge-pax-oui" style="padding:13px;border:none;border-radius:12px;background:#1a73e8;color:#fff;font-size:15px;font-weight:700;cursor:pointer">Confirmer</button>'
+    + '</div></div>';
+  ov.appendChild(d);
+  d.querySelector('#ge-pax-non').onclick = function(){ d.remove(); };
+  d.querySelector('#ge-pax-oui').onclick = async function(){
+    this.disabled = true; this.textContent = '…';
+    const ok = await gePaxTransferer(a.source, cibleId, idx, a.action);
+    if (ok) ov.remove(); else { this.disabled = false; this.textContent = 'Confirmer'; }
+  };
+};
+async function gePaxTransferer(srcId, cibleId, idx, action) {
+  const src = D.courses.find(function(x){ return x._id === srcId; });
+  const cible = D.courses.find(function(x){ return x._id === cibleId; });
+  if (!src || !cible || !idx.length) return false;
+  const now = new Date().toISOString();
+  const cle = function(p){ return gePaxNorm(((p.prenom || '') + ' ' + (p.nom || '')).trim()) + '|' + String(p.tel || '').replace(/\D/g, '').slice(-9); };
+  // Copie dans le transfert choisi (présents), sans doublon
+  const pCible = (cible.passagers || []).map(function(p){ return Object.assign({}, p); });
+  const deja = {}; pCible.forEach(function(p){ deja[cle(p)] = true; });
+  let ajoutes = 0;
+  idx.forEach(function(i){
+    const p = (src.passagers || [])[i]; if (!p) return;
+    const k = cle(p); if (deja[k]) return; deja[k] = true;
+    pCible.push({ harrivee: p.harrivee || '', vol: p.vol || '', terminal: p.terminal || '', refClient: p.refClient || '', prenom: p.prenom || '', nom: p.nom || '', tel: p.tel || '', present: true });
+    ajoutes++;
+  });
+  const terminaux = [...new Set(pCible.map(function(p){ return (p.terminal || '').trim(); }).filter(Boolean))].join('-');
+  const majCible = { passagers: pCible, pax: pCible.length || 1, terminaux: terminaux || cible.terminaux || '', updatedAt: now };
+  try { await fbUpdate('courses', cibleId, majCible); }
+  catch (e) { showToast('Enregistrement impossible : réessayez', true); return false; }
+  Object.assign(cible, majCible);
+  // Déplacer : on les laisse dans ce transfert, marqués ❌
+  if (action === 'deplacer') {
+    const pSrc = (src.passagers || []).map(function(p, i){ return idx.indexOf(i) >= 0 ? Object.assign({}, p, { present: false }) : p; });
+    try { await fbUpdate('courses', srcId, { passagers: pSrc, updatedAt: now }); } catch (e) {}
+    src.passagers = pSrc;
+    if (!window._gePresenceOverride) window._gePresenceOverride = {};
+    if (!window._gePresenceOverride[srcId]) window._gePresenceOverride[srcId] = {};
+    idx.forEach(function(i){ window._gePresenceOverride[srcId][i] = false; });
+  }
+  const noms = idx.map(function(i){ const p = (src.passagers || [])[i] || {}; return ((p.prenom || '') + ' ' + (p.nom || '')).trim(); }).filter(Boolean).join(', ');
+  try { await addLog((action === 'copier' ? '📋 Passager(s) copié(s) : ' : '🔀 Passager(s) déplacé(s) : ') + noms + ' — de « ' + (src.client || '') + ' ' + fdt(src.datetime || '') + ' » vers « ' + (cible.client || '') + ' ' + fdt(cible.datetime || '') + ' »'); } catch (e) {}
+  // LogiPax : mise à jour seulement si le transfert y est déjà (jamais de création)
+  try { if (cible.logipaxNumBon && !cible.noLogipax && typeof syncToLogipax === 'function') syncToLogipax(Object.assign({}, cible, { _id: cibleId }), 'update'); } catch (e) {}
+  // Prévenir les chauffeurs concernés
+  try {
+    const prevenir = async function(course, titre){
+      if (!course.chauffeur) return;
+      const did = getChauffeurIdByName(course.chauffeur); if (!did) return;
+      await sendPushNotification(titre + ' — ' + course.chauffeur, (course.client || '') + ' | ' + fdt(course.datetime || '') + ' | ' + noms, 'https://mobilea-6tg.pages.dev/?course=' + course._id, [did]);
+    };
+    if (ajoutes) await prevenir(cible, '👥 Passager ajouté');
+    if (action === 'deplacer' && src.chauffeur !== cible.chauffeur) await prevenir(src, '🔀 Passager retiré');
+  } catch (e) {}
+  // Écran « Modifier » : on décoche et on rafraîchit la liste
+  window._gePaxSel = { id: srcId, sel: {} };
+  const list = document.getElementById('ge-pax-presence-list');
+  if (list) list.innerHTML = gePaxListeHtml(src);
+  gePaxMajBarre(srcId);
+  try { renderAll(); } catch (e) {}
+  showToast((action === 'copier' ? '📋 ' : '🔀 ') + (ajoutes ? ajoutes + ' passager' + (ajoutes > 1 ? 's' : '') + (action === 'copier' ? ' copié' : ' déplacé') + (ajoutes > 1 ? 's' : '') + ' vers ' + (cible.client || 'l\'autre transfert') : 'Déjà présent(s) dans l\'autre transfert') + (action === 'deplacer' ? ' (❌ ici)' : ''));
+  return true;
+}
+window.gePaxChercher = gePaxChercher;
 
 window.saveCourseGoogle = async function(id) {
   // Départ et Arrivée lus depuis leurs champs séparés (plus de découpage de titre)
