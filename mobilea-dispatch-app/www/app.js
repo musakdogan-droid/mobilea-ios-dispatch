@@ -8119,7 +8119,7 @@ window.inviteChauffeurByEmail = async function() {
       await secApp.delete();
     }
     // Envoyer l'email de définition du mot de passe
-    await window.fbAuth.sendPasswordResetEmail(email);
+    await mdpEnvoyerVia(window.fbAuth, email);
     showToast('✓ Invitation envoyée à '+email);
   } catch(ex) {
     showToast('Erreur. Réessayez.', true);
@@ -12788,7 +12788,7 @@ window.gerantResetMdpChauffeur = async function(id) {
   const ch = (g.mesChauffeurs||[]).find(x => x._id === id);
   if(!ch || !ch.email) { showToast('Ce chauffeur n\'a pas d\'email de connexion', true); return; }
   if(!confirm('Envoyer à ' + ch.email + ' un lien pour changer son mot de passe ?')) return;
-  try { await window.fbAuth.sendPasswordResetEmail(String(ch.email).trim()); showToast('📧 Email envoyé à ' + ch.email); }
+  try { await mdpEnvoyerVia(window.fbAuth, String(ch.email).trim()); showToast('📧 Email envoyé à ' + ch.email); }
   catch(e) { showToast('Envoi impossible — vérifiez l\'email', true); }
 };
 
@@ -24005,7 +24005,7 @@ async function secuCreerAgent(o) {
     // Mot de passe aléatoire jamais affiché : l'agent choisit le sien via l'e-mail reçu.
     const cred = await app2.auth().createUserWithEmailAndPassword(email, secuMdpAleatoire());
     uid = cred && cred.user && cred.user.uid;
-    try { await app2.auth().sendPasswordResetEmail(email); } catch (e) {}
+    try { await mdpEnvoyerVia(app2.auth(), email); } catch (e) {}
     await app2.auth().signOut();
   } catch (e) {
     try { await app2.delete(); } catch (_) {}
@@ -24526,10 +24526,23 @@ async function mdpEnvoyerLien(email) {
   let tries = 0;
   while (!window.fbAuth && tries < 25) { await new Promise(function(r){ setTimeout(r, 200); }); tries++; }
   if (!window.fbAuth) throw new Error('indisponible');
-  await window.fbAuth.sendPasswordResetEmail(email);
+  await mdpEnvoyerVia(window.fbAuth, email);
   window._mdpEnvois[email] = Date.now();
 }
 window.mdpEnvoyerLien = mdpEnvoyerLien;
+// E-mail Firebase en français et lien qui ouvre directement la page MOBILEA
+// ci-dessous (les modèles d'e-mail ne sont pas modifiables sur ce projet).
+// Si Firebase refuse ces réglages, envoi classique.
+const MDP_ACS = { url: 'https://mobilea-6tg.pages.dev/', handleCodeInApp: true };
+async function mdpEnvoyerVia(auth, email) {
+  try { auth.languageCode = 'fr'; } catch (e) {}
+  try { await auth.sendPasswordResetEmail(email, MDP_ACS); }
+  catch (e) {
+    if (e && /user-not-found|invalid-email|too-many-requests|network/.test(e.code || '')) throw e;
+    await auth.sendPasswordResetEmail(email);
+  }
+}
+window.mdpEnvoyerVia = mdpEnvoyerVia;
 const MDP_TXT_ENVOI = ' — ouvrez le lien du DERNIER e-mail reçu (pensez aux spams). Les liens plus anciens ne fonctionnent plus.';
 (function(){
   let p;
