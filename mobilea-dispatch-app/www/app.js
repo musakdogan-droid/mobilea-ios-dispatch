@@ -301,7 +301,7 @@ async function getAuthToken(forceRefresh) {
       try {
         localStorage.removeItem(ADMIN_KEY);
         if(typeof showToast === 'function') showToast('Session expirée — veuillez vous reconnecter', true);
-        setTimeout(function(){ location.reload(); }, 1500);
+        if(!window._mdpActif) setTimeout(function(){ location.reload(); }, 1500);
       } catch(e) {}
     }
   } catch(e) {
@@ -24547,8 +24547,16 @@ const MDP_TXT_ENVOI = ' — ouvrez le lien du DERNIER e-mail reçu (pensez aux s
 (function(){
   let p;
   try { p = new URLSearchParams(location.search); } catch (e) { return; }
-  const mode = p.get('mode'), code = p.get('oobCode');
-  if (!mode || !code || ['resetPassword', 'verifyEmail', 'recoverEmail', 'verifyAndChangeEmail'].indexOf(mode) < 0) return;
+  const MODES = ['resetPassword', 'verifyEmail', 'recoverEmail', 'verifyAndChangeEmail'], SS = 'mobilea_action';
+  let mode = p.get('mode'), code = p.get('oobCode');
+  // Le lien est gardé pour l'onglet (sessionStorage) : si la page se recharge
+  // toute seule au démarrage (mise à jour de l'app, nettoyage du cache…), la
+  // page « mot de passe » revient au lieu de disparaître.
+  if (mode && code && MODES.indexOf(mode) >= 0) { try { sessionStorage.setItem(SS, JSON.stringify({ mode: mode, code: code, t: Date.now() })); } catch (e) {} }
+  else { mode = code = null; try { const s = JSON.parse(sessionStorage.getItem(SS) || 'null'); if (s && s.mode && s.code && Date.now() - (s.t || 0) < 30 * 60000) { mode = s.mode; code = s.code; } else sessionStorage.removeItem(SS); } catch (e) {} }
+  if (!mode || !code || MODES.indexOf(mode) < 0) return;
+  window._mdpActif = true;
+  const oublier = function(){ try { sessionStorage.removeItem(SS); } catch (e) {} };
   // Retire le code de l'adresse (historique, partage d'écran).
   try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
   const esc = function(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
@@ -24564,10 +24572,12 @@ const MDP_TXT_ENVOI = ' — ouvrez le lien du DERNIER e-mail reçu (pensez aux s
   const BTN = 'width:100%;padding:13px;border:none;border-radius:10px;background:#c9a227;color:#fff;font-size:15px;font-weight:700;margin-top:16px;cursor:pointer';
   const tete = '<div style="font-size:22px;font-weight:800;letter-spacing:-.3px;color:#b8860b">MOBILEA</div>';
   const afficher = function(html){ carte.innerHTML = tete + html; };
-  const fermer = function(email){ try { if (email) localStorage.setItem('mobilea_dernier_email', email); } catch (e) {} ov.remove(); };
+  const fermer = function(email){ try { if (email) localStorage.setItem('mobilea_dernier_email', email); } catch (e) {} oublier(); window._mdpActif = false; ov.remove(); };
   afficher('<div style="margin-top:18px;color:#6b7280">Vérification du lien…</div>');
   const auth = async function(){ let t = 0; while (!window.fbAuth && t < 50) { await new Promise(function(r){ setTimeout(r, 200); }); t++; } return window.fbAuth; };
   const lienPerime = function(texte){
+    // Code inutilisable : on ne le garde que 2 minutes (au cas où la page se recharge).
+    try { sessionStorage.setItem(SS, JSON.stringify({ mode: mode, code: code, t: Date.now() - 28 * 60000 })); } catch (e) {}
     afficher('<h2 style="font-size:19px;margin:16px 0 8px">Ce lien n\'est plus valable</h2>'
       + '<p style="font-size:14px;line-height:1.55;color:#4b5563;margin:0">' + esc(texte) + '</p>'
       + '<label style="display:block;font-size:13px;font-weight:600;margin-top:18px">Votre adresse e-mail<input id="mdp-mail" type="email" autocomplete="email" inputmode="email" style="' + IN + '"></label>'
@@ -24608,6 +24618,7 @@ const MDP_TXT_ENVOI = ' — ouvrez le lien du DERNIER e-mail reçu (pensez aux s
         b.disabled = true; msg.style.color = '#6b7280'; msg.textContent = 'Enregistrement…';
         try {
           await A.confirmPasswordReset(code, m1);
+          oublier();
           afficher('<h2 style="font-size:19px;margin:16px 0 8px">✓ Mot de passe enregistré</h2><p style="font-size:14px;color:#4b5563;line-height:1.55;margin:0">Vous pouvez maintenant vous connecter avec <b>' + esc(email) + '</b> et votre nouveau mot de passe.</p><button id="mdp-co" style="' + BTN + '">Se connecter</button>');
           carte.querySelector('#mdp-co').onclick = function(){ fermer(email); };
         } catch (e) {
@@ -24622,6 +24633,7 @@ const MDP_TXT_ENVOI = ' — ouvrez le lien du DERNIER e-mail reçu (pensez aux s
     // Validation / récupération d'adresse e-mail
     try {
       await A.applyActionCode(code);
+      oublier();
       afficher('<h2 style="font-size:19px;margin:16px 0 8px">✓ C\'est fait</h2><p style="font-size:14px;color:#4b5563;margin:0">' + (mode === 'recoverEmail' ? 'Votre adresse e-mail précédente a été rétablie.' : 'Votre adresse e-mail est confirmée.') + '</p><button id="mdp-co" style="' + BTN + '">Continuer</button>');
       carte.querySelector('#mdp-co').onclick = function(){ fermer(); };
     } catch (e) {
@@ -27836,6 +27848,7 @@ window.importExcel = async function(input) {
     let _reloadingForSW = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if(_estDansAppNative) return;   // pas de reload auto dans l'app
+      if(window._mdpActif) return;    // page « mot de passe » ouverte : ne pas la couper
       if(_reloadingForSW) return;
       _reloadingForSW = true;
       window.location.reload();
