@@ -1064,10 +1064,29 @@ function stopChauffeursListener() {
 // ═══════════════════════════════════════════════════════════════════════════
 const MC_CHAMPS = { datetime: 'Heure', depart: 'Départ', arrivee: 'Arrivée', vol: 'Vol / train', pax: 'Passagers', vehicule: 'Véhicule' };
 function mcEtat(c) {
-  const noms = Array.isArray(c.passagers) ? c.passagers.filter(Boolean).map(function(p){ return ((p.prenom || '') + ' ' + (p.nom || '')).trim(); }).filter(Boolean).join(', ') : (c.passager || '');
-  return { datetime: c.datetime || '', depart: c.depart || c.lieu || '', arrivee: c.arrivee || '', vol: c.vol || '', pax: noms + (c.pax ? ' (' + c.pax + ')' : ''), vehicule: c.vehicule || '', statut: c.statut || '', nom: (function(){ try { return nomPassagerChauffeur(c); } catch(e) { return c.client || ''; } })() };
+  // Calculé sur une COPIE « réparée » des passagers : l'affichage répare les
+  // anciennes saisies (nom rangé dans « réf. client ») directement dans les
+  // données en mémoire ; comparer tantôt la version réparée, tantôt la version
+  // brute reçue de Firebase déclenchait de faux « ✏️ Transfert modifié ».
+  let L = c.passagers;
+  if (L && !Array.isArray(L) && typeof L === 'object') L = Object.keys(L).sort(function(a, b){ return a - b; }).map(function(k){ return L[k]; });
+  const copie = Object.assign({}, c, { passagers: Array.isArray(L) ? L.map(function(p){ return p && typeof p === 'object' ? Object.assign({}, p) : p; }) : L });
+  try { healCoursePax(copie); } catch (e) {}
+  const liste = Array.isArray(copie.passagers) ? copie.passagers.filter(function(p){ return p && typeof p === 'object'; }).map(function(p){ return ((p.prenom || '') + ' ' + (p.nom || '')).trim(); }).filter(Boolean) : [];
+  const noms = liste.length ? liste.join(', ') : (c.passager || '');
+  const cle = liste.map(function(n){ return n.toLowerCase().replace(/\s+/g, ' '); }).sort().join('|');
+  return { datetime: c.datetime || '', depart: c.depart || c.lieu || '', arrivee: c.arrivee || '', vol: c.vol || '', pax: noms + (c.pax ? ' (' + c.pax + ')' : ''), paxCle: cle + '#' + (c.pax || ''), paxNb: c.pax || '', vehicule: c.vehicule || '', statut: c.statut || '', nom: (function(){ try { return nomPassagerChauffeur(copie); } catch(e) { return c.client || ''; } })() };
 }
-function mcModifsMemoriser(mine) { window._mcEtats = {}; mine.forEach(function(c){ window._mcEtats[c._id] = mcEtat(c); }); }
+function mcPaxIncomplet(a, e) { return !!(a && e && a.paxCle && e.paxCle && !e.paxCle.split('#')[0] && a.paxCle.split('#')[0] && a.paxNb === e.paxNb); }
+function mcModifsMemoriser(mine) {
+  const avant = window._mcEtats || {};
+  window._mcEtats = {};
+  mine.forEach(function(c){
+    const e = mcEtat(c), a = avant[c._id];
+    if (mcPaxIncomplet(a, e)) { e.pax = a.pax; e.paxCle = a.paxCle; }   // on garde les noms connus
+    window._mcEtats[c._id] = e;
+  });
+}
 function mcFmt(k, v) {
   if (k === 'datetime' && v) { const d = new Date(v); if (!isNaN(d)) return d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' }) + ' ' + String(v).slice(11, 16); }
   return v || '—';
@@ -1078,7 +1097,15 @@ function mcModifsDetecter(toutes, mine) {
   mine.forEach(function(c){
     const a = avant[c._id]; if (!a) return;
     const e = mcEtat(c), diffs = [];
-    Object.keys(MC_CHAMPS).forEach(function(k){ if (a[k] !== e[k]) diffs.push(MC_CHAMPS[k] + ' : ' + mcFmt(k, a[k]) + ' → ' + mcFmt(k, e[k])); });
+    Object.keys(MC_CHAMPS).forEach(function(k){
+      if (k === 'pax') {
+        // Passagers : seulement si la liste ou le nombre change vraiment (pas l'ordre).
+        if (a.paxCle === undefined ? a.pax === e.pax : a.paxCle === e.paxCle) return;
+        // Noms momentanément absents mais même nombre : données incomplètes, pas une modification.
+        if (mcPaxIncomplet(a, e)) return;
+      } else if (a[k] === e[k]) return;
+      diffs.push(MC_CHAMPS[k] + ' : ' + mcFmt(k, a[k]) + ' → ' + mcFmt(k, e[k]));
+    });
     if (diffs.length) out.push({ id: c._id, nom: e.nom, diffs: diffs });
   });
   Object.keys(avant).forEach(function(id){
