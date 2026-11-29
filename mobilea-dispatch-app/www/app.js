@@ -2547,12 +2547,13 @@ window.resetAdminPassword = async function() {
   if(!email) { err.textContent = 'Saisissez votre email d\'abord'; return; }
   if(!window.fbAuth) { err.textContent = 'Service non disponible'; return; }
   try {
-    await window.fbAuth.sendPasswordResetEmail(email);
+    await mdpEnvoyerLien(email);
+    try { localStorage.setItem('mobilea_dernier_email', email); } catch(_) {}
     err.style.color = 'var(--green)';
-    err.textContent = '✓ Email de réinitialisation envoyé à ' + email;
+    err.textContent = '✓ Email envoyé à ' + email + MDP_TXT_ENVOI;
   } catch(e) {
     err.style.color = '';
-    err.textContent = 'Erreur de connexion';
+    err.textContent = e && e.code === 'mobilea/cooldown' ? 'Un e-mail vient déjà de partir : attendez 1 minute et vérifiez vos spams.' : 'Erreur de connexion';
   }
 };
 
@@ -2813,12 +2814,13 @@ window.resetChauffeurPassword = async function() {
   while(!window.fbAuth && tries < 15) { await new Promise(r=>setTimeout(r,200)); tries++; }
   if(!window.fbAuth) { err.textContent = 'Service indisponible'; return; }
   try {
-    await window.fbAuth.sendPasswordResetEmail(email);
+    await mdpEnvoyerLien(email);
+    try { localStorage.setItem('mobilea_dernier_email', email); } catch(_) {}
     err.style.color = 'var(--green)';
-    err.textContent = '✓ Email de réinitialisation envoyé à ' + email;
+    err.textContent = '✓ Email envoyé à ' + email + MDP_TXT_ENVOI;
   } catch(ex) {
     err.style.color = '';
-    err.textContent = 'Erreur de connexion. Vérifiez vos identifiants.';
+    err.textContent = ex && ex.code === 'mobilea/cooldown' ? 'Un e-mail vient déjà de partir : attendez 1 minute et vérifiez vos spams.' : 'Erreur de connexion. Vérifiez vos identifiants.';
   }
 };
 
@@ -17401,12 +17403,13 @@ window.resetClientPassword = async function() {
   while(!window.fbAuth && tries < 15) { await new Promise(r=>setTimeout(r,200)); tries++; }
   if(!window.fbAuth){err.textContent='Service indisponible';return;}
   try {
-    await window.fbAuth.sendPasswordResetEmail(email);
+    await mdpEnvoyerLien(email);
+    try { localStorage.setItem('mobilea_dernier_email', email); } catch(_) {}
     err.style.color='var(--green)';
-    err.textContent='✓ Email de réinitialisation envoyé à '+email;
+    err.textContent='✓ Email envoyé à '+email+MDP_TXT_ENVOI;
   } catch(e) {
     err.style.color='';
-    err.textContent='Erreur de connexion. Vérifiez vos identifiants.';
+    err.textContent= e && e.code === 'mobilea/cooldown' ? 'Un e-mail vient déjà de partir : attendez 1 minute et vérifiez vos spams.' : 'Erreur de connexion. Vérifiez vos identifiants.';
   }
 };
 
@@ -24500,6 +24503,119 @@ window.mobileaOuvrirCourseNotif = function(id) {
       try { OS.Notifications.addEventListener('click', function(ev){ try { const n = ev && ev.notification || {}; const d = n.additionalData || {}; const m = String(n.launchURL || '').match(/[?&]course=([A-Za-z0-9_-]+)/); const id = d.courseId || (m && m[1]); if (id) window.mobileaOuvrirCourseNotif(id); } catch (e) {} }); } catch (e) {}
     });
   } catch (e) {}
+})();
+// ═══════════════════════════════════════════════════════════════════════════
+//  🔑 PAGE « NOUVEAU MOT DE PASSE » (29/11/2026)
+//  Les liens des e-mails Firebase (mot de passe oublié, invitation chauffeur /
+//  agent sécurité / client, validation d'adresse) peuvent pointer vers le site :
+//  https://mobilea-6tg.pages.dev/?mode=resetPassword&oobCode=…
+//  (réglage Firebase → Authentication → Modèles → « URL d'action »).
+//  Ici : formulaire en français. Si le lien n'est plus valable (déjà utilisé,
+//  remplacé par un e-mail plus récent ou expiré après 1 h), la personne saisit
+//  son e-mail et reçoit tout de suite un nouveau lien.
+// ═══════════════════════════════════════════════════════════════════════════
+const MDP_COOLDOWN_MS = 60 * 1000;
+// Envoi d'un lien « nouveau mot de passe » avec anti-double envoi : chaque
+// nouvel e-mail annule le lien du précédent.
+async function mdpEnvoyerLien(email) {
+  email = String(email || '').trim().toLowerCase();
+  if (!email) throw new Error('email');
+  window._mdpEnvois = window._mdpEnvois || {};
+  const dernier = window._mdpEnvois[email] || 0;
+  if (Date.now() - dernier < MDP_COOLDOWN_MS) { const e = new Error('cooldown'); e.code = 'mobilea/cooldown'; throw e; }
+  let tries = 0;
+  while (!window.fbAuth && tries < 25) { await new Promise(function(r){ setTimeout(r, 200); }); tries++; }
+  if (!window.fbAuth) throw new Error('indisponible');
+  await window.fbAuth.sendPasswordResetEmail(email);
+  window._mdpEnvois[email] = Date.now();
+}
+window.mdpEnvoyerLien = mdpEnvoyerLien;
+const MDP_TXT_ENVOI = ' — ouvrez le lien du DERNIER e-mail reçu (pensez aux spams). Les liens plus anciens ne fonctionnent plus.';
+(function(){
+  let p;
+  try { p = new URLSearchParams(location.search); } catch (e) { return; }
+  const mode = p.get('mode'), code = p.get('oobCode');
+  if (!mode || !code || ['resetPassword', 'verifyEmail', 'recoverEmail', 'verifyAndChangeEmail'].indexOf(mode) < 0) return;
+  // Retire le code de l'adresse (historique, partage d'écran).
+  try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
+  const esc = function(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  const ov = document.createElement('div');
+  ov.id = 'mdp-ov';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:#f4f5f7;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:max(24px,env(safe-area-inset-top)) 16px 24px;font-family:Inter,-apple-system,Segoe UI,Roboto,sans-serif;color:#111';
+  const carte = document.createElement('div');
+  carte.style.cssText = 'width:100%;max-width:420px;background:#fff;border:1px solid #e5e7eb;border-radius:16px;padding:24px 20px;box-shadow:0 10px 30px rgba(0,0,0,.08);margin-top:6vh';
+  ov.appendChild(carte);
+  const monter = function(){ if (!document.body) { setTimeout(monter, 30); return; } document.body.appendChild(ov); };
+  monter();
+  const IN = 'width:100%;box-sizing:border-box;padding:12px 14px;border:1px solid #d1d5db;border-radius:10px;font-size:16px;margin-top:6px;background:#fff;color:#111';
+  const BTN = 'width:100%;padding:13px;border:none;border-radius:10px;background:#c9a227;color:#fff;font-size:15px;font-weight:700;margin-top:16px;cursor:pointer';
+  const tete = '<div style="font-size:22px;font-weight:800;letter-spacing:-.3px;color:#b8860b">MOBILEA</div>';
+  const afficher = function(html){ carte.innerHTML = tete + html; };
+  const fermer = function(email){ try { if (email) localStorage.setItem('mobilea_dernier_email', email); } catch (e) {} ov.remove(); };
+  afficher('<div style="margin-top:18px;color:#6b7280">Vérification du lien…</div>');
+  const auth = async function(){ let t = 0; while (!window.fbAuth && t < 50) { await new Promise(function(r){ setTimeout(r, 200); }); t++; } return window.fbAuth; };
+  const lienPerime = function(texte){
+    afficher('<h2 style="font-size:19px;margin:16px 0 8px">Ce lien n\'est plus valable</h2>'
+      + '<p style="font-size:14px;line-height:1.55;color:#4b5563;margin:0">' + esc(texte) + '</p>'
+      + '<label style="display:block;font-size:13px;font-weight:600;margin-top:18px">Votre adresse e-mail<input id="mdp-mail" type="email" autocomplete="email" inputmode="email" style="' + IN + '"></label>'
+      + '<button id="mdp-renvoi" style="' + BTN + '">Recevoir un nouveau lien</button>'
+      + '<div id="mdp-msg" style="font-size:13px;margin-top:12px;line-height:1.5"></div>'
+      + '<button id="mdp-fermer" style="width:100%;padding:11px;border:1px solid #d1d5db;border-radius:10px;background:#fff;font-size:14px;margin-top:10px;cursor:pointer">Retour à la connexion</button>');
+    try { const d = localStorage.getItem('mobilea_dernier_email'); if (d) carte.querySelector('#mdp-mail').value = d; } catch (e) {}
+    carte.querySelector('#mdp-fermer').onclick = function(){ fermer(); };
+    carte.querySelector('#mdp-renvoi').onclick = async function(){
+      const b = this, msg = carte.querySelector('#mdp-msg'), mail = carte.querySelector('#mdp-mail').value.trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(mail)) { msg.style.color = '#dc2626'; msg.textContent = 'Adresse e-mail invalide'; return; }
+      b.disabled = true; msg.style.color = '#6b7280'; msg.textContent = 'Envoi…';
+      try { await mdpEnvoyerLien(mail); msg.style.color = '#15803d'; msg.textContent = '✓ Nouveau lien envoyé à ' + mail + MDP_TXT_ENVOI; }
+      catch (e) { b.disabled = false; msg.style.color = '#dc2626'; msg.textContent = e && e.code === 'mobilea/cooldown' ? 'Un e-mail vient déjà de partir : attendez 1 minute et vérifiez vos spams.' : 'Envoi impossible pour le moment. Réessayez dans un instant.'; }
+    };
+  };
+  (async function(){
+    const A = await auth();
+    if (!A) { lienPerime('Service momentanément indisponible. Réessayez dans un instant.'); return; }
+    if (mode === 'resetPassword') {
+      let email = '';
+      try { email = await A.verifyPasswordResetCode(code); }
+      catch (e) { lienPerime(e && e.code === 'auth/expired-action-code' ? 'Le lien a expiré (validité : 1 heure).' : 'Il a déjà été utilisé, ou un e-mail plus récent l\'a remplacé (seul le dernier lien reçu fonctionne).'); return; }
+      afficher('<h2 style="font-size:19px;margin:16px 0 6px">Choisissez votre mot de passe</h2>'
+        + '<div style="font-size:13.5px;color:#4b5563">Compte : <b>' + esc(email) + '</b></div>'
+        + '<label style="display:block;font-size:13px;font-weight:600;margin-top:16px">Nouveau mot de passe<input id="mdp-1" type="password" autocomplete="new-password" style="' + IN + '"></label>'
+        + '<label style="display:block;font-size:13px;font-weight:600;margin-top:12px">Confirmer le mot de passe<input id="mdp-2" type="password" autocomplete="new-password" style="' + IN + '"></label>'
+        + '<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-top:10px;color:#4b5563"><input id="mdp-voir" type="checkbox"> Afficher</label>'
+        + '<div style="font-size:12px;color:#6b7280;margin-top:8px">8 caractères minimum.</div>'
+        + '<button id="mdp-ok" style="' + BTN + '">Enregistrer le mot de passe</button>'
+        + '<div id="mdp-msg" style="font-size:13px;margin-top:12px;line-height:1.5"></div>');
+      carte.querySelector('#mdp-voir').onchange = function(){ const t = this.checked ? 'text' : 'password'; carte.querySelector('#mdp-1').type = t; carte.querySelector('#mdp-2').type = t; };
+      carte.querySelector('#mdp-ok').onclick = async function(){
+        const b = this, msg = carte.querySelector('#mdp-msg'), m1 = carte.querySelector('#mdp-1').value, m2 = carte.querySelector('#mdp-2').value;
+        msg.style.color = '#dc2626';
+        if (m1.length < 8) { msg.textContent = 'Le mot de passe doit faire au moins 8 caractères.'; return; }
+        if (m1 !== m2) { msg.textContent = 'Les deux mots de passe ne sont pas identiques.'; return; }
+        b.disabled = true; msg.style.color = '#6b7280'; msg.textContent = 'Enregistrement…';
+        try {
+          await A.confirmPasswordReset(code, m1);
+          afficher('<h2 style="font-size:19px;margin:16px 0 8px">✓ Mot de passe enregistré</h2><p style="font-size:14px;color:#4b5563;line-height:1.55;margin:0">Vous pouvez maintenant vous connecter avec <b>' + esc(email) + '</b> et votre nouveau mot de passe.</p><button id="mdp-co" style="' + BTN + '">Se connecter</button>');
+          carte.querySelector('#mdp-co').onclick = function(){ fermer(email); };
+        } catch (e) {
+          b.disabled = false;
+          if (e && e.code === 'auth/weak-password') { msg.style.color = '#dc2626'; msg.textContent = 'Mot de passe trop faible : ajoutez des chiffres ou des lettres.'; }
+          else if (e && /expired|invalid-action/.test(e.code || '')) lienPerime('Le lien n\'est plus valable. Demandez-en un nouveau ci-dessous.');
+          else { msg.style.color = '#dc2626'; msg.textContent = 'Enregistrement impossible. Vérifiez votre connexion et réessayez.'; }
+        }
+      };
+      return;
+    }
+    // Validation / récupération d'adresse e-mail
+    try {
+      await A.applyActionCode(code);
+      afficher('<h2 style="font-size:19px;margin:16px 0 8px">✓ C\'est fait</h2><p style="font-size:14px;color:#4b5563;margin:0">' + (mode === 'recoverEmail' ? 'Votre adresse e-mail précédente a été rétablie.' : 'Votre adresse e-mail est confirmée.') + '</p><button id="mdp-co" style="' + BTN + '">Continuer</button>');
+      carte.querySelector('#mdp-co').onclick = function(){ fermer(); };
+    } catch (e) {
+      afficher('<h2 style="font-size:19px;margin:16px 0 8px">Ce lien n\'est plus valable</h2><p style="font-size:14px;color:#4b5563;margin:0">Il a déjà été utilisé ou a expiré.</p><button id="mdp-co" style="' + BTN + '">Continuer</button>');
+      carte.querySelector('#mdp-co').onclick = function(){ fermer(); };
+    }
+  })();
 })();
 // Fiche client : case « Prévenir à l'approche du chauffeur » + délai.
 function clAlerteUI(c) {
