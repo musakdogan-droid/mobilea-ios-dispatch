@@ -43,6 +43,53 @@ jobs:
           npx cap sync ios || true
 
       # ═══════════════════════════════════════════════════════════════
+      # Icone + ecran de demarrage MOBILEA (02/12/2026)
+      # Sans cette etape, `cap add ios` garde l'icone par defaut de
+      # Capacitor (croix bleue) : c'est elle qui s'affichait sur l'App Store.
+      # Source : www/icons/<role>-512.png, sinon android-icon.b64.
+      # Apple refuse la transparence -> fond blanc, 1024 x 1024.
+      # ═══════════════════════════════════════════════════════════════
+      - name: Icone et ecran de demarrage MOBILEA
+        run: |
+          cd "$PROJ_DIR"
+          SRC=""
+          for f in www/icons/dispatch-512.png www/icons/dispatch-384.png android-icon.b64; do
+            if [ -f "$f" ]; then SRC="$f"; break; fi
+          done
+          if [ -z "$SRC" ]; then echo "::error::Icone source introuvable (www/icons/dispatch-512.png ou android-icon.b64)"; exit 1; fi
+          echo "Icone source : $SRC"
+          python3 -m pip install --quiet --break-system-packages pillow 2>/dev/null || python3 -m pip install --quiet --user pillow
+          python3 - "$SRC" <<'PY'
+          import sys, os, io, json, base64
+          from PIL import Image
+          src = sys.argv[1]
+          data = open(src, 'rb').read()
+          if src.endswith('.b64'):
+              data = base64.b64decode(b''.join(data.split()))
+          im = Image.open(io.BytesIO(data)).convert('RGBA')
+          fond = Image.new('RGBA', im.size, (255, 255, 255, 255))
+          fond.alpha_composite(im)
+          logo = fond.convert('RGB')
+          d = 'ios/App/App/Assets.xcassets/AppIcon.appiconset'
+          os.makedirs(d, exist_ok=True)
+          for f in os.listdir(d):
+              if f.lower().endswith('.png'):
+                  os.remove(os.path.join(d, f))
+          logo.resize((1024, 1024), Image.LANCZOS).save(os.path.join(d, 'AppIcon-1024.png'))
+          json.dump({'images': [{'filename': 'AppIcon-1024.png', 'idiom': 'universal', 'platform': 'ios', 'size': '1024x1024'}],
+                     'info': {'author': 'xcode', 'version': 1}}, open(os.path.join(d, 'Contents.json'), 'w'), indent=2)
+          s = 'ios/App/App/Assets.xcassets/Splash.imageset'
+          if os.path.isdir(s):
+              ecran = Image.new('RGB', (2732, 2732), (255, 255, 255))
+              ecran.paste(logo.resize((700, 700), Image.LANCZOS), ((2732 - 700) // 2, (2732 - 700) // 2))
+              for f in os.listdir(s):
+                  if f.lower().endswith('.png'):
+                      ecran.save(os.path.join(s, f))
+          print('Icone MOBILEA installee depuis', src, im.size)
+          PY
+          ls -la ios/App/App/Assets.xcassets/AppIcon.appiconset
+
+      # ═══════════════════════════════════════════════════════════════
       # Patch AppDelegate.swift pour push notifications
       # OneSignal Cordova continue de fonctionner via son propre swizzling.
       # Ces methodes explicites coexistent avec lui et prepare un fallback
