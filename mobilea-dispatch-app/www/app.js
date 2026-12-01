@@ -24288,6 +24288,10 @@ async function checkArriveeClient(lat, lng) {
 // ═══════════════════════════════════════════════════════════════════════════
 const SECU_ETA_MIN = 10;
 const SECU_ACTIFS = ['attribuee', 'acceptee', 'en_route', 'sur_place', 'onboard'];
+// Zone de surveillance autour du site (sortie / retour des chauffeurs, carte).
+const SECU_ZONE_KM = 5;
+const SECU_FINI = ['depose', 'terminee', 'facturee', 'payee'];
+const SECU_EXCLU = ['annulee', 'noshow', 'refusee'];
 function secuNorm(s) { return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toUpperCase(); }
 function secuP2(n) { return String(n).padStart(2, '0'); }
 function secuIso(d) { return d.getFullYear() + '-' + secuP2(d.getMonth() + 1) + '-' + secuP2(d.getDate()); }
@@ -24539,9 +24543,9 @@ async function secuOuvrirPage(btn) {
     +   '<span id="secu-hist-dates" style="display:none;gap:6px;align-items:center"><input type="date" id="secu-du" value="' + secuIso(new Date(Date.now() - 7 * 86400000)) + '" onchange="secuChargerHist()" style="background:var(--dark);border:1px solid var(--border2);border-radius:8px;padding:6px;color:var(--white)"> → <input type="date" id="secu-au" value="' + auj + '" onchange="secuChargerHist()" style="background:var(--dark);border:1px solid var(--border2);border-radius:8px;padding:6px;color:var(--white)"></span>'
     + '</div></div>'
     + '<div id="secu-alerte"></div>'
-    + '<div id="secu-carte" style="height:260px;border-radius:12px;border:1px solid var(--border2);margin-bottom:12px;background:var(--dark)"></div>'
+    + '<div id="secu-carte" style="height:min(60vh,560px);min-height:340px;border-radius:12px;border:1px solid var(--border2);margin-bottom:12px;background:var(--dark)"></div>'
     + '<div id="secu-liste"></div>'
-    + '<div style="font-size:11px;color:var(--muted);margin-top:10px">Consultation seule. Alerte automatique quand un chauffeur est à ~' + SECU_ETA_MIN + ' min du site. Les positions des chauffeurs sont visibles uniquement pendant leurs transferts vers / depuis votre site.</div>';
+    + '<div style="font-size:11px;color:var(--muted);margin-top:10px">Consultation seule. Alerte automatique quand un chauffeur est à ~' + SECU_ETA_MIN + ' min du site. Une arrivée disparaît dès la dépose ; un départ dès que le chauffeur a quitté la zone de ' + SECU_ZONE_KM + ' km avec les passagers. Les positions des chauffeurs sont visibles uniquement pendant leurs transferts vers / depuis votre site.</div>';
   try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(function(){}); } catch (e) {}
   secuCarteInit();
   secuEcouter();
@@ -24616,9 +24620,12 @@ function secuCarteInit() {
   const el = document.getElementById('secu-carte'); if (!el) return;
   try {
     if (!(window.google && google.maps)) { el.innerHTML = '<div style="padding:20px;text-align:center;color:var(--muted);font-size:12px">Carte indisponible</div>'; return; }
-    SECU.map = new google.maps.Map(el, { center: { lat: SECU.site.lat, lng: SECU.site.lng }, zoom: 13, disableDefaultUI: true, zoomControl: true });
+    SECU.map = new google.maps.Map(el, { center: { lat: SECU.site.lat, lng: SECU.site.lng }, zoom: 12, disableDefaultUI: true, zoomControl: true, fullscreenControl: true, gestureHandling: 'greedy' });
     new google.maps.Marker({ map: SECU.map, position: { lat: SECU.site.lat, lng: SECU.site.lng }, title: SECU.site.nom, label: '🛡️' });
     new google.maps.Circle({ map: SECU.map, center: { lat: SECU.site.lat, lng: SECU.site.lng }, radius: (parseFloat(SECU.site.rayonKm) || 0.5) * 1000, strokeOpacity: 0.4, fillOpacity: 0.06 });
+    // Zone de surveillance (5 km) : un départ sort de la liste quand le chauffeur la quitte.
+    new google.maps.Circle({ map: SECU.map, center: { lat: SECU.site.lat, lng: SECU.site.lng }, radius: SECU_ZONE_KM * 1000, strokeColor: '#2563eb', strokeOpacity: 0.5, strokeWeight: 2, fillColor: '#2563eb', fillOpacity: 0.04, clickable: false });
+    SECU.iw = new google.maps.InfoWindow();
     SECU.marq = {};
   } catch (e) {}
 }
@@ -24626,13 +24633,44 @@ function secuCarteMaj(actifs) {
   if (!SECU.map) return;
   const vus = {};
   actifs.forEach(function(c){
-    const g = SECU.ch[c._id]; if (!g) return; vus[c._id] = 1;
+    const g = SECU.ch[c._id]; if (!g || !secuVisible(c)) return; vus[c._id] = 1;
     const pos = { lat: g.lat, lng: g.lng };
-    if (SECU.marq[c._id]) SECU.marq[c._id].setPosition(pos);
-    else SECU.marq[c._id] = new google.maps.Marker({ map: SECU.map, position: pos, title: c.chauffeur || '', label: '🚗' });
+    const veh = secuVehicule(c), titre = (c.chauffeur || 'Chauffeur') + (veh ? ' · ' + veh : '');
+    if (SECU.marq[c._id]) { SECU.marq[c._id].setPosition(pos); SECU.marq[c._id].setTitle(titre); }
+    else {
+      const m = new google.maps.Marker({ map: SECU.map, position: pos, title: titre, label: '🚗' });
+      m.addListener('click', function(){ secuInfoChauffeur(c._id); });
+      SECU.marq[c._id] = m;
+    }
+    SECU.marq[c._id]._cid = c._id;
   });
   Object.keys(SECU.marq).forEach(function(k){ if (!vus[k]) { SECU.marq[k].setMap(null); delete SECU.marq[k]; } });
 }
+// Le chauffeur est-il dans la zone de 5 km ? (null = position inconnue)
+function secuDansZone(c) {
+  const g = SECU.ch[c._id]; if (!g || !g.lat || !SECU.site) return null;
+  return distanceKm(g.lat, g.lng, SECU.site.lat, SECU.site.lng) <= SECU_ZONE_KM;
+}
+// Arrivée : visible jusqu'à la dépose sur le site. Départ : visible jusqu'à la
+// prise en charge, puis tant que le chauffeur est encore dans la zone (il
+// réapparaît s'il y revient).
+function secuVisible(c) {
+  const sens = secuSens(c, SECU.site); if (!sens || SECU_EXCLU.indexOf(c.statut) >= 0 || SECU_FINI.indexOf(c.statut) >= 0) return false;
+  if (sens === 'depart' && c.statut === 'onboard') return secuDansZone(c) !== false;
+  return true;
+}
+// Bulle sur la carte : nom du chauffeur et immatriculation.
+function secuInfoChauffeur(id) {
+  const c = SECU.L.find(function(x){ return x._id === id; }), m = SECU.marq && SECU.marq[id];
+  if (!c || !m || !SECU.iw) return;
+  const e = secuEta(c), sens = secuSens(c, SECU.site), veh = secuVehicule(c);
+  SECU.iw.setContent('<div style="font:13px/1.45 system-ui,sans-serif;color:#101828;min-width:170px">'
+    + '<div style="font-weight:800;font-size:14px">🚗 ' + E(c.chauffeur || 'Chauffeur') + '</div>'
+    + '<div style="font-weight:800;letter-spacing:1px;margin-top:2px">' + E(veh || 'Immatriculation non renseignée') + '</div>'
+    + '<div style="color:#475467;margin-top:4px">' + (sens === 'depart' ? '🛫 Départ' : '🛬 Arrivée') + ' ' + E((c.datetime || '').slice(11, 16)) + (e ? ' · à ' + e.km + ' km' : '') + '</div></div>');
+  SECU.iw.open({ map: SECU.map, anchor: m });
+}
+window.secuInfoChauffeur = secuInfoChauffeur;
 function secuVehicule(c) {
   const imm = c.vehImmat || c._vehJour || c.immat || '';
   return imm ? imm : (c.numveh || '');
@@ -24640,13 +24678,16 @@ function secuVehicule(c) {
 function secuCarteHtml(c) {
   const sens = secuSens(c, SECU.site);
   const pax = Array.isArray(c.passagers) && c.passagers.length ? c.passagers : (c.passager ? [{ prenom: c.passager, present: c.statut !== 'noshow' }] : []);
-  const e = SECU_ACTIFS.indexOf(c.statut) >= 0 ? secuEta(c) : null;
-  const st = { nouvelle: ['#6b7280', 'Prévu'], attribuee: ['#2563eb', 'Chauffeur attribué'], acceptee: ['#2563eb', 'Confirmé'], en_route: ['#d97706', '🚗 En route'], sur_place: ['#d97706', '📍 Chauffeur sur place'], onboard: ['#16a34a', '👤 Passagers à bord'], depose: ['#16a34a', '🏁 Déposé'], terminee: ['#16a34a', '✔ Terminé'], facturee: ['#16a34a', '✔ Terminé'], payee: ['#16a34a', '✔ Terminé'], annulee: ['#6b7280', 'Annulé'], noshow: ['#dc2626', '👻 No-show'] }[c.statut] || ['#6b7280', c.statut || ''];
+  // Distance au site seulement quand le chauffeur vient vers le site.
+  const vient = (sens === 'depart' && ['attribuee', 'acceptee', 'en_route'].indexOf(c.statut) >= 0) || (sens === 'arrivee' && c.statut === 'onboard');
+  const e = vient ? secuEta(c) : null, parti = sens === 'depart' && c.statut === 'onboard' ? secuEta(c) : null;
+  const st = { nouvelle: ['#6b7280', 'Prévu'], offre_ouverte: ['#6b7280', 'Prévu'], offre_prioritaire: ['#6b7280', 'Prévu'], attribuee: ['#2563eb', 'Chauffeur attribué'], acceptee: ['#2563eb', 'Confirmé'], en_route: ['#d97706', '🚗 En route'], sur_place: ['#d97706', '📍 Chauffeur sur place'], onboard: ['#16a34a', '👤 Passagers à bord'], depose: ['#16a34a', '🏁 Déposé'], terminee: ['#16a34a', '✔ Terminé'], facturee: ['#16a34a', '✔ Terminé'], payee: ['#16a34a', '✔ Terminé'], annulee: ['#6b7280', 'Annulé'], noshow: ['#dc2626', '👻 No-show'] }[c.statut] || ['#6b7280', c.statut || ''];
   const veh = secuVehicule(c);
   return '<div id="secu-c-' + E(c._id || '') + '" style="border:1px solid var(--border2);border-radius:12px;padding:12px 14px;margin-bottom:10px;background:var(--card);transition:box-shadow .3s">'
     + '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap"><div style="font-size:16px;font-weight:800">' + E((c.datetime || '').slice(11, 16)) + ' <span style="font-size:12px;font-weight:600;color:var(--muted)">' + (sens === 'depart' ? '🛫 Départ du site' : '🛬 Arrivée sur le site') + (SECU.vue === 'hist' ? ' · ' + E(new Date((c.datetime || '').slice(0, 10) + 'T12:00').toLocaleDateString('fr-FR')) : '') + '</span></div>'
     + '<span style="font-size:11px;font-weight:800;color:#fff;background:' + st[0] + ';border-radius:20px;padding:3px 10px">' + st[1] + '</span></div>'
     + (e ? '<div style="margin-top:6px;font-size:13px;font-weight:700;color:' + (e.min <= SECU_ETA_MIN ? '#dc2626' : '#d97706') + '">📍 Chauffeur à ' + e.km + ' km — arrivée estimée ~' + e.min + ' min</div>' : '')
+    + (parti ? '<div style="margin-top:6px;font-size:13px;font-weight:700;color:#16a34a">🚗 Parti avec les passagers — à ' + parti.km + ' km du site</div>' : '')
     + '<div style="font-size:13px;margin-top:6px">' + E(c.depart || c.lieu || '') + ' <span style="color:var(--muted)">→</span> ' + E(c.arrivee || '') + '</div>'
     + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-top:10px;font-size:12px">'
     +   '<div><div style="color:var(--muted)">Chauffeur</div><div style="font-weight:700">' + E(c.chauffeur || 'Non attribué') + '</div>' + (c.chauffeurTel ? '<div>' + E(c.chauffeurTel) + '</div>' : '') + '</div>'
@@ -24661,12 +24702,27 @@ function secuCarteHtml(c) {
 function secuDessiner() {
   const box = document.getElementById('secu-liste'); if (!box || !SECU.site || SECU.vue !== 'jour') return;
   const auj = secuIso(new Date());
-  const L = SECU.L.filter(function(c){ return String(c.datetime || '').slice(0, 10) === auj && c.creePar !== 'gerant' && secuSens(c, SECU.site); })
-    .sort(function(a, b){ return String(a.datetime).localeCompare(String(b.datetime)); });
-  const enCours = L.filter(function(c){ return SECU_ACTIFS.indexOf(c.statut) >= 0; }), autres = L.filter(function(c){ return SECU_ACTIFS.indexOf(c.statut) < 0; });
-  box.innerHTML = (L.length ? '' : '<div style="padding:24px;text-align:center;color:var(--muted)">Aucun transfert aujourd\'hui pour ce site.</div>')
-    + (enCours.length ? '<div style="font-size:13px;font-weight:800;margin:6px 0">En cours / à venir (' + enCours.length + ')</div>' + enCours.map(secuCarteHtml).join('') : '')
-    + (autres.length ? '<div style="font-size:13px;font-weight:800;margin:14px 0 6px">Autres transferts du jour (' + autres.length + ')</div>' + autres.map(secuCarteHtml).join('') : '');
+  // Tous les transferts à venir (et ceux en cours, même commencés la veille).
+  const L = SECU.L.filter(function(c){
+    if (c.creePar === 'gerant' || !secuVisible(c)) return false;
+    return String(c.datetime || '').slice(0, 10) >= auj || ['en_route', 'sur_place', 'onboard'].indexOf(c.statut) >= 0;
+  }).sort(function(a, b){ return String(a.datetime).localeCompare(String(b.datetime)); });
+  const colonne = function(titre, ico, l, vide){
+    let h = '<div style="min-width:0"><div style="font-size:15px;font-weight:800;margin:4px 0 8px;display:flex;align-items:center;gap:8px">' + ico + ' ' + titre + ' <span style="font-size:12px;font-weight:800;background:var(--dark);border:1px solid var(--border2);border-radius:20px;padding:1px 9px">' + l.length + '</span></div>';
+    if (!l.length) return h + '<div style="padding:18px;text-align:center;color:var(--muted);border:1px dashed var(--border2);border-radius:12px;font-size:13px">' + vide + '</div></div>';
+    let jour = '';
+    l.forEach(function(c){
+      const j = String(c.datetime || '').slice(0, 10);
+      if (j !== jour) { jour = j; h += '<div style="font-size:12px;font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin:10px 0 6px">' + (j === auj ? 'Aujourd\'hui' : E(new Date(j + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }))) + '</div>'; }
+      h += secuCarteHtml(c);
+    });
+    return h + '</div>';
+  };
+  const arr = L.filter(function(c){ return secuSens(c, SECU.site) === 'arrivee'; }), dep = L.filter(function(c){ return secuSens(c, SECU.site) === 'depart'; });
+  box.innerHTML = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px;align-items:start">'
+    + colonne('Arrivées sur le site', '🛬', arr, 'Aucune arrivée à venir.')
+    + colonne('Départs du site', '🛫', dep, 'Aucun départ à venir.')
+    + '</div>';
 }
 window.secuChargerHist = async function() {
   const box = document.getElementById('secu-liste'); if (!box) return;
