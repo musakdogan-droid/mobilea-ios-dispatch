@@ -24311,7 +24311,11 @@ function secuSens(c, s) {
     if (parseFloat(lat) && parseFloat(lng) && s.lat && s.lng) return distanceKm(parseFloat(lat), parseFloat(lng), s.lat, s.lng) <= r;
     const t = secuNorm(txt); if (!t) return false;
     const n = secuNorm(s.nom), a = secuNorm((s.adresse || '').split(',')[0]);
-    return (n.length >= 4 && t.indexOf(n) >= 0) || (a.length >= 6 && t.indexOf(a) >= 0);
+    // Rue sans le numéro (« 20 Rue du Cochet » → « RUE DU COCHET ») et code de
+    // la société (LogiPax écrit souvent le lieu « DUEMEA » au lieu de l'adresse).
+    const rue = a.replace(/^\d+\s*(BIS|TER)?\s*,?\s*/, ''), soc = secuNorm(s.soc);
+    return (n.length >= 4 && t.indexOf(n) >= 0) || (a.length >= 6 && t.indexOf(a) >= 0)
+      || (rue.length >= 8 && t.indexOf(rue) >= 0) || (soc.length >= 4 && t.indexOf(soc) >= 0);
   };
   if (pres(c.pickupLat, c.pickupLng, c.depart || c.lieu)) return 'depart';
   if (pres(c.dropLat, c.dropLng, c.arrivee)) return 'arrivee';
