@@ -161,13 +161,28 @@ jobs:
       - name: Signature (cle d'envoi Google Play)
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           cd "$PROJ_DIR/android"
           if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "::warning::Cle de signature absente : l'AAB n'est pas signe (APK de test signe en mode debug)"
             exit 0
           fi
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/upload.jks
+          # Retire espaces / retours a la ligne ajoutes par le copier-coller
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d ' \r\n\t' > /tmp/ks.b64
+          echo "Longueur de la cle (base64) : $(wc -c < /tmp/ks.b64) caracteres (attendu : environ 3000 a 4000)"
+          if ! base64 --decode /tmp/ks.b64 > app/upload.jks 2>/dev/null; then
+            echo "::error::Le secret ANDROID_KEYSTORE_BASE64 ne contient pas la cle copiee. Recopie la cle (commande PowerShell) et remplace ce secret."
+            exit 1
+          fi
+          rm -f /tmp/ks.b64
+          if keytool -list -keystore app/upload.jks -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null 2>&1; then
+            echo "Cle, mot de passe et alias : OK"
+          else
+            echo "::error::La cle est lue mais le mot de passe (ANDROID_KEYSTORE_PASSWORD) ou l alias (ANDROID_KEY_ALIAS = mobilea) ne correspond pas."
+            exit 1
+          fi
           python3 - <<'PY'
           p = 'app/build.gradle'
           s = open(p, encoding='utf-8').read()
