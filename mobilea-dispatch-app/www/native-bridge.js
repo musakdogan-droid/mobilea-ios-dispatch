@@ -211,7 +211,9 @@
           diagShow("Plugin OneSignal introuvable apres 10s. APIs testees : window.OneSignal, Capacitor.Plugins.OneSignal, cordova.plugins.OneSignal");
           // Repli push-notifications standard
           var Push = (cap.Plugins && cap.Plugins.PushNotifications) || null;
-          if (Push && typeof Push.register === "function") {
+          // Android sans Firebase (google-services.json) : register() fermerait l'app.
+          var _androidSansFirebase = cap.getPlatform && cap.getPlatform() === "android" && !window.MOBILEA_PUSH_ANDROID;
+          if (Push && typeof Push.register === "function" && !_androidSansFirebase) {
             Push.requestPermissions().then(function (res) {
               if (res && res.receive === "granted") { Push.register(); }
             }).catch(function () {});
