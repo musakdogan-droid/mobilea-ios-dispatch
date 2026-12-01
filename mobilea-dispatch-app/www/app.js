@@ -22135,6 +22135,68 @@ function htArrets(pts) {
   }
   return stops;
 }
+// Trajets de la journée : le parcours est coupé à chaque arrêt (≥ 3 min) et à
+// chaque changement de véhicule. Pour chacun : heures, km, durée, vitesse
+// moyenne et maximale, véhicule et transfert(s) effectué(s).
+function htTrajets(pts, stops) {
+  const bornes = []; let deb = 0;
+  (stops || []).slice().sort(function(a, b){ return a.i0 - b.i0; }).forEach(function(s){ if (s.i0 > deb) bornes.push([deb, s.i0]); deb = Math.max(deb, s.i1); });
+  if (deb < pts.length - 1) bornes.push([deb, pts.length - 1]);
+  const morceaux = [];
+  bornes.forEach(function(b){
+    let k0 = b[0];
+    for (let k = b[0] + 1; k <= b[1]; k++) {
+      if (pts[k].v && pts[k - 1].v && pts[k].v !== pts[k - 1].v) { morceaux.push([k0, k - 1]); k0 = k; }
+    }
+    morceaux.push([k0, b[1]]);
+  });
+  const out = [];
+  morceaux.forEach(function(m){
+    if (m[1] <= m[0]) return;
+    let km = 0, trou = 0, vmax = 0; const cs = [], vehs = {};
+    for (let k = m[0]; k <= m[1]; k++) {
+      const p = pts[k]; if (p.v) vehs[p.v] = (vehs[p.v] || 0) + 1;
+      if (p.c && cs.indexOf(p.c) < 0) cs.push(p.c);
+      if (p.s != null && p.s <= 200 && p.s > vmax) vmax = p.s;
+      if (k > m[0]) { const a = pts[k - 1]; if (htTrou(a, p)) trou += p.t - a.t; else km += distanceKm(a.lat, a.lng, p.lat, p.lng); }
+    }
+    if (km < 0.3) return;
+    const dureeMin = (pts[m[1]].t - pts[m[0]].t) / 60000, rouleH = Math.max(1 / 60, (pts[m[1]].t - pts[m[0]].t - trou) / 3600000);
+    const veh = Object.keys(vehs).sort(function(a, b){ return vehs[b] - vehs[a]; })[0] || '';
+    out.push({ i0: m[0], i1: m[1], debut: pts[m[0]].t, fin: pts[m[1]].t, km: km, dureeMin: dureeMin, vmoy: km / rouleH, vmax: Math.round(vmax), veh: veh, courses: cs });
+  });
+  return out;
+}
+window.htVoirTrajet = function(n) {
+  const tr = HT.trajets && HT.trajets[n]; if (!tr || !ccMap || !window.L) return;
+  try { if (HT.trHl) ccMap.removeLayer(HT.trHl); } catch (e) {}
+  const ll = HT.pts.slice(tr.i0, tr.i1 + 1).map(function(p){ return [p.lat, p.lng]; });
+  HT.trHl = window.L.polyline(ll, { color: '#f43f5e', weight: 9, opacity: 0.75, lineCap: 'round' }).addTo(ccMap);
+  HT.layers.push(HT.trHl);
+  try { ccMap.fitBounds(HT.trHl.getBounds(), { padding: [50, 50], maxZoom: 16 }); } catch (e) {}
+  document.querySelectorAll('.ht-tr').forEach(function(el){ el.style.background = el.dataset.n === String(n) ? 'rgba(244,63,94,.10)' : ''; });
+  try { document.getElementById('cc-map-container').scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+  htAller(tr.debut);
+};
+function htTrajetsHtml(trs) {
+  if (!trs.length) return '';
+  const vehs = []; trs.forEach(function(t){ if (vehs.indexOf(t.veh) < 0) vehs.push(t.veh); });
+  const plusieurs = vehs.length > 1;
+  const nomCourse = function(id){ const c = (D.courses || []).find(function(x){ return x._id === id; }); return c ? (c.client || 'Transfert') + (c.datetime ? ' ' + String(c.datetime).slice(11, 16) : '') : 'Transfert'; };
+  let h = '<div style="padding:12px 14px;border-bottom:1px solid var(--border)"><div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;margin-bottom:6px">🛣️ Trajets (' + trs.length + ')' + (plusieurs ? ' · ' + vehs.length + ' véhicules' : '') + ' — touchez un trajet pour le voir sur la carte</div>';
+  vehs.forEach(function(v){
+    if (plusieurs) h += '<div style="margin:8px 0 2px;font-size:12px;font-weight:800;color:var(--white)">🚘 ' + E(v || 'Véhicule non renseigné') + '</div>';
+    trs.forEach(function(t, n){
+      if (t.veh !== v) return;
+      h += '<div class="ht-tr" data-n="' + n + '" onclick="htVoirTrajet(' + n + ')" style="padding:8px 6px;border-top:1px solid var(--border2);cursor:pointer;font-size:12.5px;color:var(--white);border-radius:8px">'
+        + '<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>Trajet ' + (n + 1) + ' · ' + htH(t.debut) + ' → ' + htH(t.fin) + '</b><span style="font-weight:800">' + t.km.toFixed(1).replace('.', ',') + ' km</span></div>'
+        + '<div style="color:var(--muted);font-size:11.5px;margin-top:2px">' + htDur(t.dureeMin) + ' · moyenne ' + Math.round(t.vmoy) + ' km/h' + (t.vmax ? ' · <b style="color:' + (t.vmax > 130 ? '#dc2626' : t.vmax > 90 ? '#d97706' : 'inherit') + '">max ' + t.vmax + ' km/h</b>' : '') + (!plusieurs && t.veh ? ' · 🚘 ' + E(t.veh) : '') + '</div>'
+        + (t.courses.length ? '<div style="font-size:11.5px;margin-top:2px;color:#2563eb">🚗 ' + t.courses.map(function(id){ return E(nomCourse(id)); }).join(', ') + '</div>' : '')
+        + '</div>';
+    });
+  });
+  return h + '</div>';
+}
 // Trou de signal : plus de 5 min sans point ET le véhicule a bougé de plus de 250 m.
 function htTrou(a, b) { return (b.t - a.t) >= 300000 && distanceKm(a.lat, a.lng, b.lat, b.lng) > 0.25; }
 async function htAdresse(lat, lng) {
@@ -22161,7 +22223,7 @@ function htIdxA(t) { let best = 0; for (let k = 0; k < HT.pts.length; k++) { if 
 window.effacerTraceChauffeur = function(){
   try { if (HT.timer) { clearInterval(HT.timer); HT.timer = null; } } catch(e){}
   try { if (ccMap) { HT.layers.forEach(function(l){ ccMap.removeLayer(l); }); if (HT.mk) ccMap.removeLayer(HT.mk); } } catch(e){}
-  HT.layers = []; HT.mk = null; HT.pts = []; HT.stops = []; HT.courses = [];
+  HT.layers = []; HT.mk = null; HT.pts = []; HT.stops = []; HT.courses = []; HT.trajets = []; HT.trHl = null;
   window._ccTrace = null;
   const info = document.getElementById('cc-hist-info'); if (info) info.textContent = '';
   const pn = document.getElementById('cc-hist-panel'); if (pn) pn.remove();
@@ -22586,6 +22648,10 @@ function hvLimite(tags) {
   if (tags.highway === 'trunk' && tags.motorroad === 'yes') return 110;
   return null;
 }
+// Couleur selon la vitesse seule (limitations OpenStreetMap indisponibles ou en cours de chargement).
+function hvCouleurVit(v) { return v > 130 ? '#dc2626' : v > 90 ? '#f59e0b' : v > 50 ? '#2563eb' : '#60a5fa'; }
+function hvLegendeVit() { const pt = function(c){ return '<span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:' + c + ';border:1px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.25);vertical-align:-1px"></span>'; };
+  return pt('#60a5fa') + ' &lt; 50 · ' + pt('#2563eb') + ' 50–90 · ' + pt('#f59e0b') + ' 90–130 · ' + pt('#dc2626') + ' &gt; 130 km/h'; }
 function hvCouleur(v, L) {
   if (!L) return '#9ca3af';
   if (v > L + HV_TOL) return '#dc2626';
@@ -22671,7 +22737,7 @@ async function hvDessiner(pts, id, date) {
   if (!sel.length) { info('Pas de point de vitesse (véhicule à l\'arrêt ou historique sans vitesse).'); return; }
   HV.calque = [];
   const marques = sel.map(function(o){
-    const m = L.circleMarker([o.p.lat, o.p.lng], { renderer: HV.rendu, radius: 5, color: '#fff', weight: 1, fillColor: '#9ca3af', fillOpacity: 0.95 });
+    const m = L.circleMarker([o.p.lat, o.p.lng], { renderer: HV.rendu, radius: 6, color: '#fff', weight: 1.5, fillColor: hvCouleurVit(o.v), fillOpacity: 0.95 });
     if (HV.visible) m.addTo(ccMap);
     HV.calque.push(m); HT.layers.push(m); o.m = m; return m;
   });
@@ -22681,7 +22747,7 @@ async function hvDessiner(pts, id, date) {
   let R = null;
   try { R = await hvRoutes(pts, id + '|' + date); } catch (e) { R = null; }
   if (gen !== HV.gen) return;
-  if (!R) { info('⚠️ Limitations indisponibles pour le moment (OpenStreetMap ne répond pas) — points en gris.'); return; }
+  if (!R) { info(sel.length + ' points · vitesse max ' + Math.max.apply(null, sel.map(function(o){ return o.v; })) + ' km/h · touchez un point pour voir sa vitesse.<br>⚠️ Limitations de la route indisponibles (OpenStreetMap ne répond pas) — couleurs selon la vitesse : ' + hvLegendeVit()); return; }
   const n = { r: 0, v: 0, j: 0, g: 0 };
   sel.forEach(function(o){
     const s = hvRouteDe(R, o.p, o.cap);
@@ -22718,6 +22784,7 @@ window.voirTraceChauffeur = async function(){
   HT.pts = pts; HT.jour = date; HT.sim = pts[0].t;
   HT.nom = (sel.options[sel.selectedIndex] || {}).text || '';
   HT.stops = htArrets(pts);
+  HT.trajets = htTrajets(pts, HT.stops);
 
   // ── Tracé : normal (or), pendant un transfert (bleu), sans signal (gris pointillé)
   let km = 0, sansSignal = 0, vmax = 0, seg = null;
@@ -22789,6 +22856,7 @@ window.voirTraceChauffeur = async function(){
       +   '<span id="ht-heure" style="font-size:14px;font-weight:800;color:var(--white);font-variant-numeric:tabular-nums;min-width:48px">' + htH(deb.t) + '</span>'
       +   '<select id="ht-vit" class="fsel" onchange="HT.vit=parseInt(this.value)||60" style="padding:5px 6px" aria-label="Vitesse de lecture"><option value="120">Lent</option><option value="60" selected>Normal</option><option value="20">Rapide</option></select>'
       + '</div>'
+      + htTrajetsHtml(HT.trajets || [])
       + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:0">'
       +   '<div style="padding:12px 14px;border-right:1px solid var(--border)"><div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;margin-bottom:6px">⏸ Arrêts (' + HT.stops.length + ')</div>'
       +     (HT.stops.length ? HT.stops.map(function(s, n){ return '<div onclick="htVoirArret(' + n + ')" style="display:flex;gap:10px;padding:8px 0;border-top:1px solid var(--border2);cursor:pointer;font-size:12.5px;color:var(--white)"><span style="flex-shrink:0;width:22px;height:22px;border-radius:50%;background:#7c3aed;color:#fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700">' + (n + 1) + '</span><span style="min-width:0"><b>' + htH(s.debut) + ' → ' + htH(s.fin) + '</b> · ' + htDur((s.fin - s.debut) / 60000) + '<br><span id="ht-adr-' + n + '" style="color:var(--muted);font-size:11.5px">Recherche de l\'adresse…</span></span></div>'; }).join('') : '<div style="font-size:12.5px;color:var(--muted)">Aucun arrêt de plus de 3 minutes.</div>')
