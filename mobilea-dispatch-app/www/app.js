@@ -18658,7 +18658,7 @@ window.clSaveProfil = async function(){
 };
 
 // Politique de confidentialité (lien exigé par l'App Store, règle 5.1.1(i)).
-window.MOBILEA_PRIVACY_URL = window.MOBILEA_PRIVACY_URL || 'https://musakdogan-droid.github.io/mobilea-privacy/';
+window.MOBILEA_PRIVACY_URL = window.MOBILEA_PRIVACY_URL || 'https://mobilea-6tg.pages.dev/confidentialite.html';
 window.mobileaOuvrirConfidentialite = function(){
   var u = window.MOBILEA_PRIVACY_URL;
   try {
