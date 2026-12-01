@@ -128,6 +128,7 @@ jobs:
           cd "$PROJ_DIR"
           command -v convert >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick; }
           SRC="www/icons/$ICON"
+          if [ ! -f "$SRC" ] && [ -f android-icon.b64 ]; then base64 --decode android-icon.b64 > /tmp/app-icon.png && SRC=/tmp/app-icon.png; fi
           [ -f "$SRC" ] || SRC=$(ls www/icons/*-512.png 2>/dev/null | head -1)
           if [ -z "$SRC" ] || [ ! -f "$SRC" ]; then echo "::warning::icone introuvable, icone Capacitor par defaut"; exit 0; fi
           RES=android/app/src/main/res
