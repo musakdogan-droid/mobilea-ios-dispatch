@@ -29062,7 +29062,7 @@ window.renderGerantAgenda = async function(silencieux) {
   GA.timer = setTimeout(function(){
     const pg = document.getElementById('page-gerant-agenda');
     if (pg && pg.classList.contains('on') && !document.querySelector('.g-sheet')) window.renderGerantAgenda(true);
-  }, 45000);
+  }, document.hidden ? 60000 : 15000);   // suivi des transferts : rafraîchi toutes les 15 s quand l'écran est affiché
 };
 
 function gaDessiner() {
@@ -29140,9 +29140,11 @@ function gaDessiner() {
       const ligne3 = c.chauffeur ? ('<span style="font-weight:500">👤 ' + E(c.chauffeur) + '</span>' + (special ? ' <span style="opacity:0.8">· ' + E(special) + '</span>' : ''))
         : ('<em style="opacity:0.75;font-weight:500">' + E(special || 'À assigner') + '</em>');
       const bt = 'background:' + bgC + ';border:none;border-radius:8px;padding:5px 8px;color:' + txt + ';font-size:12px;font-weight:700;cursor:pointer;line-height:1';
+      // Suivi en temps réel (même pastille que le dispatch MOBILEA)
+      const suivi = agendaSuiviBadge(c), eteint = ['annulee','noshow'].indexOf(c.statut) >= 0;
       return '<div style="position:relative;margin-bottom:8px">'
         + '<input type="checkbox" class="ga-chk" data-id="' + c._id + '"' + (GA.sel[c._id] ? ' checked' : '') + ' onchange="gaCocher(\'' + c._id + '\',this.checked)" onclick="event.stopPropagation()" style="position:absolute;left:12px;top:12px;width:28px;height:28px;cursor:pointer;z-index:2;accent-color:' + txt + '">'
-        + '<div onclick="gaDetail(\'' + c._id + '\')" style="background:' + color + ';border-radius:12px;padding:12px 14px 12px 12px;cursor:pointer;color:' + txt + ';position:relative;overflow:hidden;min-height:72px;box-shadow:0 2px 6px rgba(0,0,0,0.08)">'
+        + '<div onclick="gaDetail(\'' + c._id + '\')" style="background:' + color + ';border-radius:12px;padding:12px 14px 12px 12px;cursor:pointer;color:' + txt + ';position:relative;overflow:hidden;min-height:72px;box-shadow:0 2px 6px rgba(0,0,0,0.08)' + (eteint ? ';opacity:0.55;filter:saturate(0.4)' : '') + '">'
         +   '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;padding-left:44px;padding-right:50px;min-width:0;min-height:28px">'
         +     '<span style="font-size:16px;font-weight:800;letter-spacing:-0.3px;line-height:1.2;flex-shrink:0">' + E(jourC + heure) + '</span>'
         +     '<span style="font-size:16px;font-weight:700;line-height:1.2;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + E(trajet) + '">' + E(trajet) + '</span>'
@@ -29151,7 +29153,10 @@ function gaDessiner() {
         +     '<span style="display:inline-block;background:' + bgC + ';border-radius:5px;padding:2px 8px;font-weight:800;margin-right:6px;font-size:11.5px;white-space:nowrap">' + gVehNom(c.vehicule) + ' · ' + pax + ' pax</span>'
         +     '<span style="opacity:0.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + E(quiPaie) + '</span>'
         +   '</div>'
-        +   '<div style="font-size:13px;margin-top:3px;padding-right:40px;line-height:1.3">' + ligne3 + '</div>'
+        +   '<div style="font-size:13px;margin-top:3px;padding-right:40px;line-height:1.3;display:flex;align-items:center;gap:8px;min-width:0">'
+        +     '<span style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (suivi ? (c.chauffeur ? '<span style="font-weight:500">👤 ' + E(c.chauffeur) + '</span>' : '<em style="opacity:0.75;font-weight:500">À assigner</em>') : ligne3) + '</span>'
+        +     suivi
+        +   '</div>'
         +   '<div style="position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:4px;align-items:flex-end">'
         +     '<button onclick="event.stopPropagation();gaLien(\'' + c._id + '\')" title="Lien chauffeur externe" style="' + bt + '">🔗</button>'
         +     (gaSansChauffeur(c) ? '<button onclick="event.stopPropagation();gaAttribuer(\'' + c._id + '\')" title="Attribuer" style="' + bt + '">⚡</button>' : '')
