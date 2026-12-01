@@ -1386,7 +1386,72 @@ async function fbGet(path) {
   return arr.map(o => ({...o}));
 }
 
+// ── Nom du client reconnu automatiquement (01/12/2026) ─────────────────────
+// Un transfert saisi, importé (Excel) ou dupliqué avec un nom de client
+// approchant (« Deloite », « Deloitte Univ »…) prend le nom exact de la fiche
+// client (« DUEMEA »), pour que le client, ses partenaires et son espace
+// sécurité le retrouvent. Un nom déjà connu tel quel n'est jamais modifié ;
+// en cas de doute (plusieurs fiches possibles), rien n'est changé.
+// Si un compte partenaire utilise la « société » de la fiche, c'est ce nom-là
+// qui est retenu (sinon le partenaire ne verrait pas le transfert).
+const _cliCanon = { socs: null, t: 0 };
+async function clientCanonPrep() {
+  if (!SESSION || SESSION.role === 'client' || SESSION.role === 'chauffeur') return;
+  if (_cliCanon.socs && Date.now() - _cliCanon.t < 10 * 60 * 1000) return;
+  try {
+    const tok = await getAuthToken();
+    const r = await Promise.race([fetch(`${FB_URL}/partner_societies.json${authParam(tok)}`), new Promise(function(_, ko){ setTimeout(function(){ ko(new Error('délai')); }, 3000); })]);
+    const v = r && r.ok ? await r.json() : null;
+    _cliCanon.socs = v && typeof v === 'object' ? Object.keys(v).map(function(k){ return v[k]; }).filter(function(x){ return typeof x === 'string'; }) : [];
+  } catch (e) { _cliCanon.socs = _cliCanon.socs || []; }
+  _cliCanon.t = Date.now();
+}
+function clientNomCanon(nom) {
+  const brut = String(nom || '').trim();
+  if (!brut || !SESSION || SESSION.role === 'client' || SESSION.role === 'chauffeur') return nom;
+  const fiches = (D.clients || []).filter(function(c){ return c && (c.nom || c.societe); });
+  if (!fiches.length) return nom;
+  const N = function(t){ return String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim(); };
+  const x = N(brut); if (!x) return nom;
+  // Déjà connu : on garde, en corrigeant seulement majuscules / accents
+  // (« Duemea » → « DUEMEA ») — la lecture par client est sensible à la casse.
+  const socs = (_cliCanon.socs || []);
+  const sp = socs.find(function(t){ return N(t) === x; }); if (sp) return sp;
+  const fn = fiches.find(function(c){ return N(c.nom) === x; }); if (fn) return fn.nom;
+  const fs = fiches.find(function(c){ return N(c.societe) === x; });
+  // Société de la fiche saisie alors que le compte partenaire / sécurité
+  // utilise le nom (« Deloitte University » → « DUEMEA ») : on prend le nom.
+  if (fs) return (fs.nom && socs.some(function(t){ return N(t) === N(fs.nom); })) ? fs.nom : fs.societe;
+  const lev = function(a, b){
+    const m = a.length, n = b.length; if (Math.abs(m - n) > 2) return 9;
+    let p = []; for (let j = 0; j <= n; j++) p[j] = j;
+    for (let i = 1; i <= m; i++) { const q = [i]; for (let j = 1; j <= n; j++) q[j] = Math.min(p[j] + 1, q[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = q; }
+    return p[n];
+  };
+  const proche = function(a, b){ if (!a || !b || Math.min(a.length, b.length) < 5) return false; return lev(a, b) <= (Math.max(a.length, b.length) >= 8 ? 2 : 1); };
+  const unMot = x.indexOf(' ') < 0;
+  const trouves = fiches.filter(function(c){
+    const noms = [N(c.nom), N(c.societe)].filter(Boolean);
+    if (noms.some(function(t){ return proche(x, t) || (x.length >= 8 && t.indexOf(x) === 0); })) return true;
+    if (!unMot) return false;
+    // Un seul mot : comparé au 1er mot du nom / de la société (« Deloite » ≈ « Deloitte University »).
+    return x.length >= 6 && noms.some(function(t){ const w = t.split(' ')[0]; return w.length >= 6 && proche(x, w); });
+  });
+  if (trouves.length !== 1) return nom;
+  const f = trouves[0], socsN = socs.map(N);
+  if (f.societe && socsN.indexOf(N(f.societe)) >= 0 && socsN.indexOf(N(f.nom)) < 0) return f.societe;
+  return f.nom || f.societe || nom;
+}
+window.clientNomCanon = clientNomCanon;
+async function clientCanonAppliquer(data) {
+  if (!data || typeof data !== 'object' || typeof data.client !== 'string' || !data.client.trim()) return data;
+  try { await clientCanonPrep(); } catch (e) {}
+  const c = clientNomCanon(data.client);
+  if (c && c !== data.client) { console.log('[client] nom reconnu : « ' + data.client + ' » → « ' + c + ' »'); return Object.assign({}, data, { client: c }); }
+  return data;
+}
 async function fbPush(path, data) {
+  if(path === 'courses') data = await clientCanonAppliquer(data);
   // MULTI-SOCIÉTÉ : rattacher automatiquement les données cloisonnées à la
   // société de l'utilisateur courant (sauf si un orgId est déjà fourni).
   const orgPaths = ['courses','clients','chauffeurs','vehicules','tarifs','factures_chauffeurs'];
@@ -1653,6 +1718,7 @@ window.addEventListener('online', () => { showToast('🌐 Connexion rétablie �
 window.addEventListener('offline', () => { showToast('📴 Hors-ligne — vos actions seront synchronisées au retour', true); majBandeauSync(); });
 
 async function fbUpdate(path, key, data) {
+  if(path === 'courses') data = await clientCanonAppliquer(data);
   fbInvalidate(path);
   // Heure de la modification d'un transfert : sert à départager, au retour du
   // réseau, une action faite hors connexion et une modification du dispatch
