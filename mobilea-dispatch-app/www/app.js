@@ -51,6 +51,7 @@ const ADMIN_KEY = 'simplycab_session';
   ' #cal-wrap>div{grid-template-columns:repeat(7,minmax(0,1fr))!important}',
   '}',
   '.page canvas{max-width:100%}',
+  '.page .leaflet-container canvas{max-width:none!important;max-height:none!important}',
   '#chart-dirigeant{width:100%;height:100%}'
 ].join('\n'); (document.head || document.documentElement).appendChild(st); } catch (e) {} })();
 // Habillage 2026 (29/11/2026) : couleurs, cartes, boutons, champs, fenêtres,
