@@ -1783,6 +1783,41 @@ async function fbSetRole(uid, role) {
   }
 }
 
+// ── Rôle « chauffeur » manquant (02/12/2026) ─────────────────────────────
+// Les règles Firebase ne laissent un chauffeur lire ses transferts que si
+// /roles/<uid> vaut 'chauffeur', et seul un admin peut l'écrire. Si cette
+// écriture a échoué à la création du compte, le chauffeur ne reçoit aucun
+// transfert. Quand un admin a MOBILEA ouvert, on donne ce rôle aux chauffeurs
+// actifs qui ont un compte de connexion (uid) mais AUCUN rôle. Un rôle déjà
+// en place (admin, dispatch, partenaire…) n'est jamais modifié.
+let _rolesChReparesAt = 0;
+async function rolesChauffeursReparer() {
+  if (!SESSION || SESSION.role !== 'admin') return;
+  if (Date.now() - _rolesChReparesAt < 2 * 60 * 1000) return;
+  _rolesChReparesAt = Date.now();
+  try {
+    const tok = await getAuthToken(); if (!tok) return;
+    const r = await fetch(`${FB_URL}/roles.json${authParam(tok)}`);
+    if (!r.ok) return;
+    const roles = (await r.json()) || {};
+    const vus = {};
+    const aFaire = (D.chauffeurs || []).filter(function(c){
+      if (!c || typeof c.uid !== 'string' || !/^[A-Za-z0-9]{20,40}$/.test(c.uid)) return false;
+      if (c.archived || c.blocked || vus[c.uid]) return false;
+      vus[c.uid] = 1;
+      return roles[c.uid] === undefined || roles[c.uid] === null;
+    });
+    for (const c of aFaire) {
+      try {
+        const w = await fetch(`${FB_URL}/roles/${c.uid}.json${authParam(tok)}`, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify('chauffeur')
+        });
+        console.log('[roles] rôle chauffeur ' + (w.ok ? 'ajouté' : 'refusé (' + w.status + ')') + ' : ' + (c.prenom || '') + ' ' + (c.nom || ''));
+      } catch (e) {}
+    }
+  } catch (e) {}
+}
+
 // Enregistre la société d'un partenaire sous /partner_societies/<uid>. Les
 // règles Firebase lisent ce chemin pour autoriser un partenaire à voir TOUTES
 // les courses de sa société (client === sa société), pas seulement les
@@ -2187,6 +2222,7 @@ async function loadAll() {
       D.client_accounts = garde(client_accounts, D.client_accounts);
       D.messages = garde(messages, D.messages);
       D.factures_chauffeurs = garde(factures_chauffeurs, D.factures_chauffeurs).sort((a,b)=>new Date(b.createdAt||0)-new Date(a.createdAt||0));
+      try { setTimeout(function(){ rolesChauffeursReparer(); }, 3000); } catch(e) {}
 
       // ─── MULTI-SOCIÉTÉ (pilote) ───────────────────────────────────────────
       applyOrgFilter();
