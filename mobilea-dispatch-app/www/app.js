@@ -4147,8 +4147,17 @@ window.fcChoisirAdresse = function(adresse) {
   }
 };
 
-async function addLog(text) {
-  await fbPush('logs', {text, at:new Date().toISOString(), by:SESSION.name||'admin'});
+async function addLog(text, courseIds) {
+  const log = {text, at:new Date().toISOString(), by:SESSION.name||'admin'};
+  // Transfert(s) concerné(s) : la page Historique regroupe ainsi toutes les
+  // actions faites sur un même transfert (03/12/2026).
+  try {
+    const l = (Array.isArray(courseIds) ? courseIds : [courseIds]).filter(function(x){ return typeof x === 'string' && x; });
+    const u = l.filter(function(x, i){ return l.indexOf(x) === i; }).slice(0, 50);
+    if(u.length === 1) log.courseId = u[0];
+    else if(u.length > 1) log.courseIds = u;
+  } catch(e) {}
+  await fbPush('logs', log);
 }
 
 // Compare un ancien et un nouvel objet et renvoie une description lisible des
@@ -5645,6 +5654,9 @@ window.viewCourseDetail = function(id) {
         <div style="font-size:14px">${notesHtml}</div>
       </div>`:''}
 
+      <!-- Historique & suivi du transfert (staff) -->
+      ${estStaff ? histoTransfertHtml(c) : ''}
+
       <!-- Voir tous les transferts du client -->
       <div onclick="document.getElementById('course-detail-ov').remove();viewClientCourses('${JA(c.client||'')}')"
         style="margin-top:18px;padding:14px 16px;background:#f0f7ff;border:1px solid #cfe3ff;border-radius:14px;cursor:pointer;display:flex;align-items:center;justify-content:space-between">
@@ -6088,7 +6100,7 @@ async function gePaxTransferer(srcId, cibleId, idx, action) {
     idx.forEach(function(i){ window._gePresenceOverride[srcId][i] = false; });
   }
   const noms = idx.map(function(i){ const p = (src.passagers || [])[i] || {}; return ((p.prenom || '') + ' ' + (p.nom || '')).trim(); }).filter(Boolean).join(', ');
-  try { await addLog((action === 'copier' ? '📋 Passager(s) copié(s) : ' : '🔀 Passager(s) déplacé(s) : ') + noms + ' — de « ' + (src.client || '') + ' ' + fdt(src.datetime || '') + ' » vers « ' + (cible.client || '') + ' ' + fdt(cible.datetime || '') + ' »'); } catch (e) {}
+  try { await addLog((action === 'copier' ? '📋 Passager(s) copié(s) : ' : '🔀 Passager(s) déplacé(s) : ') + noms + ' — de « ' + (src.client || '') + ' ' + fdt(src.datetime || '') + ' » vers « ' + (cible.client || '') + ' ' + fdt(cible.datetime || '') + ' »', [srcId, cibleId]); } catch (e) {}
   // LogiPax : mise à jour seulement si le transfert y est déjà (jamais de création)
   try { if (cible.logipaxNumBon && !cible.noLogipax && typeof syncToLogipax === 'function') syncToLogipax(Object.assign({}, cible, { _id: cibleId }), 'update'); } catch (e) {}
   // Prévenir les chauffeurs concernés
@@ -6283,7 +6295,7 @@ window.saveCourseGoogle = async function(id) {
   const detailPax = diffPassagers(avant?.passagers, passagers);
   const detailComplet = [detail, detailPax].filter(x=>x).join(' | ');
   const nomCourse = avant?.client || depart || id;
-  await addLog(detailComplet ? `✏️ Course modifiée : ${nomCourse} — ${detailComplet}` : `✏️ Course modifiée : ${nomCourse} (aucun changement)`);
+  await addLog(detailComplet ? `✏️ Course modifiée : ${nomCourse} — ${detailComplet}` : `✏️ Course modifiée : ${nomCourse} (aucun changement)`, id);
   // Prévenir le chauffeur assigné de la modification (notification push ciblée).
   // Si le chauffeur a changé, on prévient le NOUVEAU chauffeur.
   try {
@@ -6396,7 +6408,7 @@ window.duplicateCourse = async function(id) {
 async function updStatut(id, statut) {
   if(!statut)return;
   await fbUpdate('courses', id, {statut, updatedAt:new Date().toISOString()});
-  await addLog(`Statut course mis à jour → ${statut}`);
+  await addLog(`Statut course mis à jour → ${statut}`, id);
   // Synchroniser vers LogiPax (Deloitte / Magical Shuttle uniquement)
   const c = D.courses.find(x=>x._id===id);
   if(c) { const updated = {...c, statut}; syncToLogipax(updated, updated.logipaxNumBon ? 'update' : 'insert'); }
@@ -6434,7 +6446,7 @@ async function delCourse(id) {
         const dtSup = c?.datetime ? new Date(c.datetime).toLocaleString('fr-FR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : '';
         const paxSup = (c?.passagers||[]).length;
         const trajSup = c ? ((c.depart||c.lieu||'?')+' → '+(c.arrivee||'?')) : '';
-        await addLog(`🗑️ Course supprimée : ${c?.client||label||id}${dtSup?' — 📅 '+dtSup:''}${trajSup?' — 📍 '+trajSup:''}${paxSup?' — 👥 '+paxSup+' pax':''}${c?.chauffeur?' — 👤 '+c.chauffeur:''}`);
+        await addLog(`🗑️ Course supprimée : ${c?.client||label||id}${dtSup?' — 📅 '+dtSup:''}${trajSup?' — 📍 '+trajSup:''}${paxSup?' — 👥 '+paxSup+' pax':''}${c?.chauffeur?' — 👤 '+c.chauffeur:''}`, id);
         await loadAll();
         showToast('✓ Course supprimée (archivée)');
       } else {
@@ -6614,7 +6626,7 @@ async function _doAssignForce(id, drv, c) {
     const fresh = (await fbGet('courses')).find(x => x._id === id);
     if(fresh) syncToLogipax(fresh, fresh.logipaxNumBon ? 'update' : 'insert');
   } catch(e) { console.warn('sync LogiPax attribution:', e); }
-  try { await addLog(`Course "${c?.client||id}" assignée à ${drv}`); } catch(e){}
+  try { await addLog(`Course "${c?.client||id}" assignée à ${drv}`, id); } catch(e){}
   const drvId = getChauffeurIdByName(drv);
   await sendPushNotification(
     `🚗 Nouvelle course — ${drv}`,
@@ -6863,7 +6875,7 @@ window.doAutoDispatch = async function(courseId, chauffeurName, overlay) {
     if(fresh) syncToLogipax(fresh, fresh.logipaxNumBon ? 'update' : 'insert');
   } catch(e) { console.warn('sync LogiPax auto-dispatch:', e); }
   const c = D.courses.find(x=>x._id===courseId);
-  try { await addLog(`Auto-dispatch : "${c?.client||courseId}" → ${chauffeurName}`); } catch(e){}
+  try { await addLog(`Auto-dispatch : "${c?.client||courseId}" → ${chauffeurName}`, courseId); } catch(e){}
   const drvInfoAD = getChauffeurByName(chauffeurName);
   const drvIdAD = drvInfoAD ? drvInfoAD._id : null;
   await sendPushNotification(
@@ -7958,7 +7970,7 @@ async function _saveCourseForce(data, clientName, paxCount) {
     data.prix ? '💶 '+data.prix+'€' : '',
     data.chauffeur ? '👤 '+data.chauffeur : ''
   ].filter(x=>x).join(' — ');
-  try { await addLog(`➕ Nouvelle ${data.type==='mad'?'MAD':'course'} : ${clientName} — ${detailCreation}`); } catch(e){}
+  try { await addLog(`➕ Nouvelle ${data.type==='mad'?'MAD':'course'} : ${clientName} — ${detailCreation}`, newId); } catch(e){}
   // Notifier le staff (dispatch/admin) qu'une nouvelle course a été créée, pour
   // que le dispatch la voie même s'il n'est pas devant l'écran (app fermée).
   try {
@@ -8012,7 +8024,7 @@ async function _saveCourseForce(data, clientName, paxCount) {
         );
         const newTerms = [...new Set(newPax.filter(p => p.present !== false).map(p => (p.terminal||'').trim()).filter(Boolean))].join('-');
         await fbUpdate('courses', fromId, { passagers: newPax, terminaux: newTerms, updatedAt: new Date().toISOString() });
-        await addLog(`${paxIndexes.length} passager(s) déplacé(s) de "${src.client}" vers un nouveau transfert`);
+        await addLog(`${paxIndexes.length} passager(s) déplacé(s) de "${src.client}" vers un nouveau transfert`, [fromId, newId]);
       }
       window._pendingBulkTransferPax = null;
     }
@@ -13537,7 +13549,7 @@ window.gerantReproposerTransfert = async function(id){
       updatedAt:new Date().toISOString()
     });
     try { await sendPushNotification('🙋 Transfert à prendre', (c.client||'')+' — '+(c.depart||c.lieu||'')+' → '+(c.arrivee||''), null, null, { key:'role', value:'chauffeur' }); } catch(e){}
-    try { await addLog('🔄 Transfert gérant ('+SESSION.name+') reproposé au réseau — ancien chauffeur : '+(c.chauffeur||'—')); } catch(e){}
+    try { await addLog('🔄 Transfert gérant ('+SESSION.name+') reproposé au réseau — ancien chauffeur : '+(c.chauffeur||'—'), id); } catch(e){}
     try { fbInvalidate('courses'); } catch(e){}
     showToast('🔄 Transfert reproposé au réseau');
     renderGerantTransferts();
@@ -13870,7 +13882,7 @@ window.gerantCreerTransfert = async function(mode){
       fbInvalidate('courses'); // purge APRÈS l'écriture → « Mes transferts » lira frais
       if(_gPriv){ try { await gPrivEnregistrer(id1, _gPriv); } catch(e){ showToast('⚠️ Transfert créé, mais prix/client privés non enregistrés', true); } }
       var _label = (mode==='autre_chauffeur') ? 'attribué (réseau MOBILEA) à ' : 'attribué à ';
-      if(!_gPriv) try { await addLog('➕ Transfert gérant ('+SESSION.name+') '+_label+nomCh+' : '+dep+' → '+arr); } catch(e){}
+      if(!_gPriv) try { await addLog('➕ Transfert gérant ('+SESSION.name+') '+_label+nomCh+' : '+dep+' → '+arr, id1); } catch(e){}
       try { await sendPushNotification('🚗 Nouveau transfert', client+' — '+dep+' → '+arr, null, ch._id?[ch._id]:null); } catch(e){}
       showToast('✅ Transfert attribué à '+nomCh);
       try { gJournal('Transfert créé et attribué à '+nomCh+' — '+dep+' → '+arr); } catch(e){}
@@ -13898,17 +13910,17 @@ window.gerantCreerTransfert = async function(mode){
         var okCycle = false;
         try { okCycle = await startOfferCycle(id2, pickupLat, pickupLng); } catch(e){ okCycle = false; }
         if(okCycle){
-          if(!_gPriv) try { await addLog('⚡ Transfert gérant ('+SESSION.name+') URGENT proposé au chauffeur le plus proche : '+dep+' → '+arr); } catch(e){}
+          if(!_gPriv) try { await addLog('⚡ Transfert gérant ('+SESSION.name+') URGENT proposé au chauffeur le plus proche : '+dep+' → '+arr, id2); } catch(e){}
           showToast('⚡ Proposé au chauffeur le plus proche');
         } else {
           // Aucun chauffeur proche dispo → repli sur l'offre ouverte au réseau.
           try { await fbUpdate('courses', id2, { statut:'offre_ouverte' }); } catch(e){}
           try { await sendPushNotification('🙋 Transfert à prendre', client+' — '+dep+' → '+arr+(prixChauffeur?' — '+prixChauffeur+'€':''), null, null, { key:'role', value:'chauffeur' }); } catch(e){}
-          if(!_gPriv) try { await addLog('🙋 Transfert gérant ('+SESSION.name+') proposé au réseau (aucun chauffeur proche dispo) : '+dep+' → '+arr); } catch(e){}
+          if(!_gPriv) try { await addLog('🙋 Transfert gérant ('+SESSION.name+') proposé au réseau (aucun chauffeur proche dispo) : '+dep+' → '+arr, id2); } catch(e){}
           showToast('✅ Proposé au réseau (aucun chauffeur proche en ligne)');
         }
       } else {
-        if(!_gPriv) try { await addLog('🙋 Transfert gérant ('+SESSION.name+') proposé au réseau : '+dep+' → '+arr); } catch(e){}
+        if(!_gPriv) try { await addLog('🙋 Transfert gérant ('+SESSION.name+') proposé au réseau : '+dep+' → '+arr, id2); } catch(e){}
         try { await sendPushNotification('🙋 Transfert à prendre', client+' — '+dep+' → '+arr+(prixChauffeur?' — '+prixChauffeur+'€':''), null, null, { key:'role', value:'chauffeur' }); } catch(e){}
         showToast('✅ Transfert proposé à tout le réseau');
         try { gJournal('Transfert créé et proposé au réseau — '+dep+' → '+arr); } catch(e){}
@@ -15505,7 +15517,7 @@ window.proposerAuxPrioritaires = async function(id) {
   if(!confirm(`Proposer ce transfert à ${prioritaires.length} chauffeur(s) prioritaire(s) ?\n\n${noms}\n\nLe premier qui accepte le garde. Il ne s'ouvrira PAS automatiquement aux autres — vous gardez la main.\n📍 ${(c.depart||c.lieu||'')} → ${(c.arrivee||'')}\n📅 ${c.datetime ? new Date(c.datetime).toLocaleString('fr-FR',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : ''}`)) return;
   try {
     await fbUpdate('courses', id, { statut:'offre_prioritaire', chauffeur:'', offerChauffeurId:null, prioritaireExpire:null, ouverteLe:new Date().toISOString(), ouvertePar:SESSION.name });
-    await addLog(`⭐ Transfert proposé aux prioritaires (à l'avance) : ${c.client||''} — ${(c.depart||c.lieu||'')} → ${(c.arrivee||'')} (par ${SESSION.name})`);
+    await addLog(`⭐ Transfert proposé aux prioritaires (à l'avance) : ${c.client||''} — ${(c.depart||c.lieu||'')} → ${(c.arrivee||'')} (par ${SESSION.name})`, id);
     await notifierOffreChauffeurs([c], 'prio');
     showToast('⭐ Proposé aux chauffeurs prioritaires (notifiés)');
     const ov = document.getElementById('course-edit-ov'); if(ov) ov.remove();
@@ -15567,7 +15579,7 @@ window.ouvrirCourseATous = async function(id) {
     if(!confirm(`Proposer ce transfert aux ${prioritaires.length} chauffeur(s) prioritaire(s) ?\n\nSi personne n'accepte sous ${DELAI_PRIORITAIRE_MIN} min, il sera automatiquement proposé à TOUS.\n📍 ${(c.depart||c.lieu||'')} → ${(c.arrivee||'')}`)) return;
     try {
       await fbUpdate('courses', id, { statut:'offre_prioritaire', chauffeur:'', offerChauffeurId:null, prioritaireExpire:expire, ouverteLe:new Date().toISOString(), ouvertePar:SESSION.name });
-      await addLog(`⭐ Transfert proposé aux prioritaires : ${c.client||''} — ${(c.depart||c.lieu||'')} → ${(c.arrivee||'')} (par ${SESSION.name})`);
+      await addLog(`⭐ Transfert proposé aux prioritaires : ${c.client||''} — ${(c.depart||c.lieu||'')} → ${(c.arrivee||'')} (par ${SESSION.name})`, id);
       await notifierOffreChauffeurs([c], 'prio');
       showToast('⭐ Proposé aux chauffeurs prioritaires (notifiés)');
       const ov = document.getElementById('course-edit-ov'); if(ov) ov.remove();
@@ -15577,7 +15589,7 @@ window.ouvrirCourseATous = async function(id) {
     if(!confirm(`Proposer ce transfert à TOUS les chauffeurs ?\n\nLe premier qui accepte le gardera.\n📍 ${(c.depart||c.lieu||'')} → ${(c.arrivee||'')}`)) return;
     try {
       await fbUpdate('courses', id, { statut:'offre_ouverte', chauffeur:'', offerChauffeurId:null, ouverteLe:new Date().toISOString(), ouvertePar:SESSION.name });
-      await addLog(`🙋 Transfert ouvert à tous : ${c.client||''} — ${(c.depart||c.lieu||'')} → ${(c.arrivee||'')} (par ${SESSION.name})`);
+      await addLog(`🙋 Transfert ouvert à tous : ${c.client||''} — ${(c.depart||c.lieu||'')} → ${(c.arrivee||'')} (par ${SESSION.name})`, id);
       await notifierOffreChauffeurs([c], 'tous');
       showToast('🙋 Transfert proposé à tous les chauffeurs (notifiés)');
       const ov = document.getElementById('course-edit-ov'); if(ov) ov.remove();
@@ -15595,7 +15607,7 @@ async function verifierOffresPrioritairesExpirees() {
     try {
       await fbUpdate('courses', c._id, { statut:'offre_ouverte', prioritaireExpire:null });
       c.statut = 'offre_ouverte'; c.prioritaireExpire = null; // évite un 2e envoi au prochain passage
-      await addLog(`🙋 Transfert ouvert à tous (délai prioritaire écoulé) : ${c.client||''} — ${(c.depart||c.lieu||'')} → ${(c.arrivee||'')}`);
+      await addLog(`🙋 Transfert ouvert à tous (délai prioritaire écoulé) : ${c.client||''} — ${(c.depart||c.lieu||'')} → ${(c.arrivee||'')}`, c._id);
       await notifierOffreChauffeurs([c], 'tous');
     } catch(e) {}
   }
@@ -15625,7 +15637,7 @@ window.accepterOffreOuverte = async function(id) {
       accepteePar: SESSION.name,
       accepteeLe: new Date().toISOString()
     });
-    await addLog(`🙋 ${SESSION.name} a accepté le transfert ouvert : ${c.client||''} — ${(c.depart||c.lieu||'')} → ${(c.arrivee||'')}`);
+    await addLog(`🙋 ${SESSION.name} a accepté le transfert ouvert : ${c.client||''} — ${(c.depart||c.lieu||'')} → ${(c.arrivee||'')}`, id);
     // Prévenir le dispatch (ou le gérant pour un transfert gérant)
     try { await notifierAcceptationTransfert(Object.assign({}, c, fresh, { _id:id }), SESSION.name); } catch(e){}
     // ── RAFRAÎCHISSEMENT IMMÉDIAT ──────────────────────────────────────────
@@ -17129,7 +17141,7 @@ function renderReservations() {
 
 window.confirmReservation = async function(id) {
   await fbUpdate('courses', id, {statut:'en_attente', confirmedAt:new Date().toISOString()});
-  await addLog(`Réservation client confirmée : ${D.courses.find(c=>c._id===id)?.client||id}`);
+  await addLog(`Réservation client confirmée : ${D.courses.find(c=>c._id===id)?.client||id}`, id);
   await loadAll();
   showToast('Réservation confirmée ✓');
 };
@@ -17165,7 +17177,7 @@ async function checkRappels() {
       try { await sendPushNotification(titre, corps, null, null, { key:'role', value:'staff' }); } catch(e){}
       const upd = {}; upd[flag] = true;
       await fbUpdate('courses', c._id, upd);
-      await addLog(`Rappel ${_fmtOffset(O)} envoyé : ${E(c.client)} à ${fdt(c.datetime)}`);
+      await addLog(`Rappel ${_fmtOffset(O)} envoyé : ${E(c.client)} à ${fdt(c.datetime)}`, c._id);
     }
 
     // ── K : COURSE IMMINENTE (15 min avant) ───────────────────────────────
@@ -17176,7 +17188,7 @@ async function checkRappels() {
       if(_remDrvId){ try { await sendPushNotification(titre, corps, null, [_remDrvId]); } catch(e){} }
       try { await sendPushNotification(titre, corps, null, null, { key:'role', value:'staff' }); } catch(e){}
       try { await fbUpdate('courses', c._id, { rappel_15_env: true }); } catch(e){}
-      try { await addLog(`🔥 Rappel 15 min envoyé : ${E(c.client)} à ${fdt(c.datetime)}`); } catch(e){}
+      try { await addLog(`🔥 Rappel 15 min envoyé : ${E(c.client)} à ${fdt(c.datetime)}`, c._id); } catch(e){}
     }
 
     // ── A : CHAUFFEUR EN RETARD (15 min avant pickup, pas encore en_route) ─
@@ -17186,7 +17198,7 @@ async function checkRappels() {
       const corps = `${E(c.chauffeur)} n'est pas encore en route pour ${E(c.client)} (${fdt(c.datetime)}) — appelle-le`;
       try { await sendPushNotification(titre, corps, null, null, { key:'role', value:'staff' }); } catch(e){}
       try { await fbUpdate('courses', c._id, { rappel_retard_env: true }); } catch(e){}
-      try { await addLog(`⚠️ Alerte retard envoyée au dispatch : ${E(c.chauffeur)} / ${E(c.client)}`); } catch(e){}
+      try { await addLog(`⚠️ Alerte retard envoyée au dispatch : ${E(c.chauffeur)} / ${E(c.client)}`, c._id); } catch(e){}
     }
 
     // ── B : COURSE J-24h SANS CHAUFFEUR ────────────────────────────────────
@@ -17196,7 +17208,7 @@ async function checkRappels() {
       const corps = `${E(c.client)} — ${fdt(c.datetime)} | ${E(c.depart||c.lieu||'')} → ${E(c.arrivee||c.duree||'')} — à assigner`;
       try { await sendPushNotification(titre, corps, null, null, { key:'role', value:'staff' }); } catch(e){}
       try { await fbUpdate('courses', c._id, { rappel_j24_env: true }); } catch(e){}
-      try { await addLog(`📅 Alerte J-24h course non attribuée : ${E(c.client)}`); } catch(e){}
+      try { await addLog(`📅 Alerte J-24h course non attribuée : ${E(c.client)}`, c._id); } catch(e){}
     }
   }
 }
@@ -17302,7 +17314,7 @@ window.assignAgendaGroupe = async function() {
       if(fresh) syncToLogipax(fresh, fresh.logipaxNumBon ? 'update' : 'insert');
     }
   } catch(e) { console.warn('sync LogiPax groupe:', e); }
-  await addLog(`${ids.length} course(s) assignées en groupe à ${drv} (agenda)`);
+  await addLog(`${ids.length} course(s) assignées en groupe à ${drv} (agenda)`, ids);
   const drvId = getChauffeurIdByName(drv);
   await sendPushNotification(
     `🚗 ${ids.length} nouvelle(s) course(s) — ${drv}`,
@@ -17375,7 +17387,7 @@ window.supprimerCoursesSelectionnees = async function() {
       ko++;
     }
   }
-  try { await addLog(`🗑️ ${ok} course(s) supprimée(s) en groupe par ${SESSION.name}${ko?` (${ko} échec${ko>1?'s':''})`:''}`); } catch(e){}
+  try { await addLog(`🗑️ ${ok} course(s) supprimée(s) en groupe par ${SESSION.name}${ko?` (${ko} échec${ko>1?'s':''})`:''}`, courses.map(function(x){ return x && x._id; })); } catch(e){}
   clearAgendaSelection();
   await loadAll();
   if(ko === 0) {
@@ -17420,7 +17432,7 @@ window.proposerGroupeAuxPrioritaires = async function() {
       ok++;
     } catch(e) {}
   }
-  await addLog(`⭐ ${ok} transfert(s) proposé(s) en groupe aux prioritaires (par ${SESSION.name})`);
+  await addLog(`⭐ ${ok} transfert(s) proposé(s) en groupe aux prioritaires (par ${SESSION.name})`, eligibles.map(function(x){ return x && x._id; }));
   try { await notifierOffreChauffeurs(eligibles, 'prio'); } catch(e){}
   clearAgendaSelection();
   await loadAll();
@@ -17457,7 +17469,7 @@ window.proposerGroupeATous = async function() {
         ok++;
       } catch(e) {}
     }
-    await addLog(`⭐ ${ok} transfert(s) proposé(s) aux prioritaires en groupe (par ${SESSION.name})`);
+    await addLog(`⭐ ${ok} transfert(s) proposé(s) aux prioritaires en groupe (par ${SESSION.name})`, eligibles.map(function(x){ return x && x._id; }));
     try { await notifierOffreChauffeurs(eligibles, 'prio'); } catch(e){}
     clearAgendaSelection();
     await loadAll();
@@ -17472,7 +17484,7 @@ window.proposerGroupeATous = async function() {
         ok++;
       } catch(e) {}
     }
-    await addLog(`🙋 ${ok} transfert(s) ouvert(s) à tous en groupe (par ${SESSION.name})`);
+    await addLog(`🙋 ${ok} transfert(s) ouvert(s) à tous en groupe (par ${SESSION.name})`, eligibles.map(function(x){ return x && x._id; }));
     try { await notifierOffreChauffeurs(eligibles, 'tous'); } catch(e){}
     clearAgendaSelection();
     await loadAll();
@@ -17945,7 +17957,7 @@ window.confirmClientCancel = async function(courseId) {
     offerCandidateIds: null, offerIndex: null, offerChauffeurId: null, offerExpiresAt: null,
     updatedAt: new Date().toISOString()
   });
-  await addLog(`Course annulée par le client "${c.client||''}" — motif : ${reason}${feeInfo.fee>0?` — frais : ${feeInfo.fee}€ (${feeInfo.reason})`:' — sans frais'}`);
+  await addLog(`Course annulée par le client "${c.client||''}" — motif : ${reason}${feeInfo.fee>0?` — frais : ${feeInfo.fee}€ (${feeInfo.reason})`:' — sans frais'}`, courseId);
   // Prévenir le chauffeur si un chauffeur était déjà assigné
   if(c.chauffeur) {
     let drvInfo = getChauffeurByName ? getChauffeurByName(c.chauffeur) : null;
@@ -20812,7 +20824,7 @@ window.dispatchToNearest = async function(courseId, departLat, departLng) {
     const fresh = (await fbGet('courses')).find(x => x._id === courseId);
     if(fresh) syncToLogipax(fresh, fresh.logipaxNumBon ? 'update' : 'insert');
   } catch(e) { console.warn('sync LogiPax dispatch immediat:', e); }
-  await addLog(`Auto-dispatch immédiat : "${course.client}" → ${name}${dist?' ('+dist+' km)':''}${etaMin?' — arrivée estimée '+etaMin+' min':''}`);
+  await addLog(`Auto-dispatch immédiat : "${course.client}" → ${name}${dist?' ('+dist+' km)':''}${etaMin?' — arrivée estimée '+etaMin+' min':''}`, courseId);
   await sendPushNotification(
     '🚗 Course urgente — '+name,
     `${course.client||''} | ${course.depart||''} → ${course.arrivee||''}${dist?' | '+dist+' km de vous':''}`,
@@ -21044,7 +21056,7 @@ window.acceptOffer = async function(courseId) {
     offerCandidateIds: null, offerIndex: null, offerChauffeurId: null, offerExpiresAt: null,
     updatedAt: new Date().toISOString()
   });
-  await addLog(`${SESSION.name} a accepté la course urgente "${course.client||courseId}"`);
+  await addLog(`${SESSION.name} a accepté la course urgente "${course.client||courseId}"`, courseId);
   try { await notifierAcceptationTransfert(course, SESSION.name); } catch(e){}
   await attachVehicleToCourse(courseId, SESSION.name);
   // Envoyer le chauffeur + véhicule à LogiPax après acceptation
@@ -21062,7 +21074,7 @@ window.acceptOffer = async function(courseId) {
 
 // Le chauffeur refuse — passe immédiatement au suivant, sans attendre les 60s
 window.refuseOffer = async function(courseId) {
-  await addLog(`${SESSION.name} a refusé la course urgente "${courseId}"`);
+  await addLog(`${SESSION.name} a refusé la course urgente "${courseId}"`, courseId);
   document.getElementById('offer-modal-overlay')?.remove();
   await advanceOffer(courseId);
   await loadAll();
@@ -25781,7 +25793,7 @@ window.driverUpd = async function(id, statut, note) {
   const ok = await fbUpdate('courses', id, update);
   // 🌱 Km client à bord (mesurés par le téléphone) notés à part sur le transfert.
   if(statut === 'depose' || statut === 'terminee') { try { co2EnregistrerKmBord(id); } catch(e){} }
-  if(statut) await addLog(`${E(SESSION.name)} → ${statut}${note?' ('+note+')':''}`);
+  if(statut) await addLog(`${E(SESSION.name)} → ${statut}${note?' ('+note+')':''}`, id);
   // Synchroniser le changement de statut vers LogiPax (Deloitte / Magical Shuttle)
   if(statut) {
     const c = D.courses.find(x=>x._id===id);
@@ -26133,6 +26145,165 @@ window.saveDispatchAccount = async function() {
 async function delDispatch(id){showConfirm('Supprimer ce compte ?','',async()=>{await fbDelete('dispatch_accounts',id);await loadAll();showToast('Compte supprimé');});}
 
 // ── HISTORIQUE ──
+// ── Historique groupé par transfert + évolution du suivi (03/12/2026) ──────
+// Chaque action enregistrée sur un transfert porte désormais son identifiant
+// (courseId / courseIds). La page « Historique » regroupe alors en UNE carte
+// toutes les actions faites sur un même transfert, mélangées dans l'ordre
+// chronologique avec l'évolution du suivi (proposé, accepté, en route, sur
+// place, à bord, déposé, terminé…) lue sur le transfert lui-même. Les
+// anciennes entrées, enregistrées avant ce changement, n'ont pas d'identifiant
+// et restent affichées une par une.
+const HISTO_SUIVI = [
+  ['createdAt', '🆕', 'Transfert créé'],
+  ['confirmedAt', '✅', 'Réservation confirmée'],
+  ['ouverteLe', '📣', 'Proposé aux chauffeurs'],
+  ['attribueeLe', '📌', 'Chauffeur attribué'],
+  ['heureAcceptee', '👍', 'Accepté par le chauffeur', 'accepteeLe'],
+  ['heureEnRoute', '🚗', 'En route'],
+  ['heureAtterrissage', '✈️', 'Atterrissage du vol'],
+  ['heureSurPlace', '📍', 'Sur place'],
+  ['heureOnboard', '🧳', 'Client à bord'],
+  ['heureDepose', '🏁', 'Déposé'],
+  ['heureTerminee', '✔️', 'Terminé'],
+  ['annuleeLe', '✕', 'Annulé']
+];
+function histoLogCourses(l) {
+  if (!l) return [];
+  if (Array.isArray(l.courseIds)) return l.courseIds.filter(function(x){ return typeof x === 'string' && x; });
+  return (typeof l.courseId === 'string' && l.courseId) ? [l.courseId] : [];
+}
+function histoTemps(v) {
+  if (!v) return 0;
+  const t = Date.parse(v);
+  return isNaN(t) ? 0 : t;
+}
+// Étapes du suivi d'un transfert, chacune avec son heure réelle.
+function histoSuiviEtapes(c) {
+  const out = [];
+  if (!c) return out;
+  HISTO_SUIVI.forEach(function(s){
+    const v = c[s[0]] || (s[3] ? c[s[3]] : null);
+    const t = histoTemps(v);
+    if (!t) return;
+    let par = '';
+    if (s[0] === 'ouverteLe') par = c.ouvertePar || '';
+    else if (['heureAcceptee', 'heureEnRoute', 'heureSurPlace', 'heureOnboard', 'heureDepose', 'heureTerminee'].indexOf(s[0]) >= 0) par = c.accepteePar || c.chauffeur || '';
+    else if (s[0] === 'createdAt') par = c.createdBy || c.creePar || (c.source === 'logipax' ? 'LogiPax' : '');
+    out.push({ t: t, at: new Date(t).toISOString(), ico: s[1], text: s[2], by: par, suivi: true });
+  });
+  return out;
+}
+// Fil complet d'un transfert : actions + suivi, du plus ancien au plus récent.
+function histoFilTransfert(id, c, logs) {
+  const ev = (logs || []).filter(function(l){ return histoLogCourses(l).indexOf(id) >= 0; })
+    .map(function(l){ return { t: histoTemps(l.at), at: l.at, ico: '', text: l.text || '', by: l.by || '', suivi: false }; });
+  // « Transfert créé » est déjà dit par l'action de création quand elle existe.
+  const dejaCree = ev.some(function(e){ return /^➕/.test(e.text); });
+  histoSuiviEtapes(c).forEach(function(e){ if (!(dejaCree && e.text === 'Transfert créé')) ev.push(e); });
+  return ev.sort(function(a, b){ return a.t - b.t; });
+}
+function histoFilHtml(fil) {
+  if (!fil.length) return '<div style="color:var(--muted);font-size:12px;padding:6px 0">Aucune action enregistrée.</div>';
+  return '<div style="display:flex;flex-direction:column;gap:6px">' + fil.map(function(e){
+    const coul = e.suivi ? '#16a34a' : '#2563eb';
+    return '<div style="display:flex;gap:8px;align-items:flex-start;font-size:12px;line-height:1.4">'
+      + '<span style="flex:0 0 8px;height:8px;margin-top:5px;border-radius:50%;background:' + coul + '"></span>'
+      + '<span style="flex:0 0 auto;font-weight:700;color:var(--muted);white-space:nowrap">' + fdt(e.at) + '</span>'
+      + '<span style="flex:1;min-width:0;word-break:break-word">' + (e.suivi ? '<strong>' + e.ico + ' ' + E(e.text) + '</strong>' : E(e.text))
+      + (e.by ? ' <span style="color:var(--muted)">— ' + E(e.by) + '</span>' : '') + '</span>'
+      + '</div>';
+  }).join('') + '</div>';
+}
+// Bloc « Historique & suivi » de la fiche d'un transfert (staff).
+function histoTransfertHtml(c) {
+  try {
+    const fil = histoFilTransfert(c._id, c, D.logs || []);
+    return '<div style="margin-top:18px;padding:14px 16px;background:#fafafa;border-radius:14px;border:1px solid #ececec">'
+      + '<div style="font-size:11px;font-weight:700;color:#8a8a8a;letter-spacing:0.5px;text-transform:uppercase;margin-bottom:8px">🕘 Historique &amp; suivi du transfert</div>'
+      + '<div style="color:#1a1a1a">' + histoFilHtml(fil) + '</div>'
+      + '<div style="font-size:11px;color:#8a8a8a;margin-top:8px"><span style="color:#2563eb">●</span> action · <span style="color:#16a34a">●</span> suivi</div>'
+      + '</div>';
+  } catch (e) { return ''; }
+}
+window.histoTransfertHtml = histoTransfertHtml;
+function histoGrouperActif() {
+  try { return localStorage.getItem('mobilea_histo_groupe') !== '0'; } catch (e) { return true; }
+}
+window.histoGrouperBasculer = function(on) {
+  try { localStorage.setItem('mobilea_histo_groupe', on ? '1' : '0'); } catch (e) {}
+  renderHistorique();
+};
+// Case « Grouper par transfert » posée à côté de « masquer les imports ».
+function histoCaseGrouper() {
+  if (document.getElementById('log-group')) return;
+  const ref = document.getElementById('log-hide-auto') || document.getElementById('log-date') || document.getElementById('log-search');
+  if (!ref) return;
+  const lab = document.createElement('label');
+  lab.style.cssText = 'display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;margin-left:10px;white-space:nowrap';
+  lab.innerHTML = '<input type="checkbox" id="log-group"' + (histoGrouperActif() ? ' checked' : '') + ' onchange="histoGrouperBasculer(this.checked)"> Grouper par transfert';
+  const hote = ref.closest('label') || ref;
+  hote.parentNode.insertBefore(lab, hote.nextSibling);
+}
+function histoJourLocal(t) {
+  const d = new Date(t);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+// Vue groupée : une carte par transfert, les autres entrées une par une.
+function histoRenderGroupe(wrap, cntEl, logs, q, dateF) {
+  const parId = {};
+  const seules = [];
+  logs.forEach(function(l){
+    const ids = histoLogCourses(l);
+    if (!ids.length) { seules.push(l); return; }
+    ids.forEach(function(id){ (parId[id] = parId[id] || []).push(l); });
+  });
+  // Les transferts sans action enregistrée mais avec un suivi (le chauffeur a
+  // avancé) apparaissent aussi : leur évolution fait partie de l'historique.
+  (D.courses || []).forEach(function(c){
+    if (c && c._id && !parId[c._id] && histoSuiviEtapes(c).some(function(e){ return e.text !== 'Transfert créé'; })) parId[c._id] = [];
+  });
+  const items = [];
+  Object.keys(parId).forEach(function(id){
+    const c = (D.courses || []).find(function(x){ return x && x._id === id; }) || null;
+    const fil = histoFilTransfert(id, c, parId[id]);
+    if (!fil.length) return;
+    if (dateF && !fil.some(function(e){ return histoJourLocal(e.t) === dateF; })) return;
+    if (q) {
+      const txt = [c && c.client, c && c.chauffeur, c && (c.depart || c.lieu), c && c.arrivee, c && c.passager]
+        .concat((c && c.passagers || []).map(function(p){ return p ? (p.prenom || '') + ' ' + (p.nom || '') : ''; }))
+        .concat(fil.map(function(e){ return e.text + ' ' + e.by; })).join(' ').toLowerCase();
+      if (txt.indexOf(q) < 0) return;
+    }
+    items.push({ t: fil[fil.length - 1].t, id: id, c: c, fil: fil });
+  });
+  seules.forEach(function(l){ items.push({ t: histoTemps(l.at), log: l }); });
+  items.sort(function(a, b){ return b.t - a.t; });
+  if (cntEl) cntEl.textContent = items.length;
+  if (!items.length) { wrap.innerHTML = '<div style="color:var(--muted);font-size:12px;text-align:center;padding:20px">Aucune activité</div>'; return; }
+  const MAX = 300;
+  wrap.innerHTML = '<div style="display:flex;flex-direction:column;gap:10px">' + items.slice(0, MAX).map(function(it){
+    if (it.log) {
+      const l = it.log;
+      return '<div style="padding:8px 12px;border:1px solid var(--border2);border-radius:10px;font-size:12px">'
+        + '<div style="color:var(--muted);font-size:11px">' + fdt(l.at) + ' — ' + E(l.by || 'système') + '</div>'
+        + '<div style="margin-top:2px;word-break:break-word">' + E(l.text) + '</div></div>';
+    }
+    const c = it.c;
+    const titre = c ? E(c.client || 'Transfert') : 'Transfert supprimé ou archivé';
+    const sous = c ? [c.datetime ? '📅 ' + fdt(c.datetime) : '', '📍 ' + E(c.depart || c.lieu || '?') + ' → ' + E(c.arrivee || c.duree || '?'), c.chauffeur ? '👤 ' + E(c.chauffeur) : '👤 non attribué'].filter(Boolean).join(' · ') : '';
+    const nbA = it.fil.filter(function(e){ return !e.suivi; }).length, nbS = it.fil.length - nbA;
+    return '<div style="border:1px solid var(--border2);border-radius:12px;padding:10px 12px;background:var(--dark)">'
+      + '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap' + (c ? ';cursor:pointer' : '') + '"' + (c ? ' onclick="viewCourseDetail(\'' + JA(it.id) + '\')" title="Ouvrir le transfert"' : '') + '>'
+      + '<div style="min-width:0;flex:1"><div style="font-weight:800;font-size:14px">🚘 ' + titre + '</div>'
+      + (sous ? '<div style="font-size:12px;color:var(--muted);margin-top:2px">' + sous + '</div>' : '') + '</div>'
+      + '<div style="font-size:11px;white-space:nowrap">' + (c ? sBdg(c.statut) : '') + '</div></div>'
+      + '<div style="font-size:11px;color:var(--muted);margin:6px 0 8px">' + nbA + ' action' + (nbA > 1 ? 's' : '') + ' · ' + nbS + ' étape' + (nbS > 1 ? 's' : '') + ' de suivi</div>'
+      + histoFilHtml(it.fil)
+      + '</div>';
+  }).join('') + '</div>'
+    + (items.length > MAX ? '<div style="color:var(--muted);font-size:11px;text-align:center;padding:10px">' + MAX + ' éléments affichés sur ' + items.length + ' — affinez avec la recherche ou la date.</div>' : '');
+}
+
 function renderHistorique() {
   const wrap=document.getElementById('log-wrap');if(!wrap)return;
   const cntEl=document.getElementById('log-count');
@@ -26148,6 +26319,9 @@ function renderHistorique() {
       return !/importee?\(s\) depuis LogiPax|LogiPax : \d+ chauffeur/i.test(t);
     });
   }
+  // Vue groupée par transfert (actions + évolution du suivi) — par défaut.
+  try { histoCaseGrouper(); } catch(e) {}
+  if(histoGrouperActif()) { histoRenderGroupe(wrap, cntEl, logs, q, dateF); return; }
   if(q) logs = logs.filter(l=>(l.text||'').toLowerCase().includes(q)||(l.by||'').toLowerCase().includes(q));
   if(dateF) logs = logs.filter(l=>{
     if(!l.at) return false;
@@ -27281,7 +27455,7 @@ async function assignGroupe() {
       if(fresh) syncToLogipax(fresh, fresh.logipaxNumBon ? 'update' : 'insert');
     }
   } catch(e) { console.warn('sync LogiPax groupe:', e); }
-  await addLog(`${ids.length} course(s) assignées en groupe à ${drv}`);
+  await addLog(`${ids.length} course(s) assignées en groupe à ${drv}`, ids);
   const drvId = getChauffeurIdByName(drv);
   await sendPushNotification(
     `🚗 ${ids.length} nouvelle(s) course(s) — ${drv}`,
@@ -27325,7 +27499,7 @@ async function proposerSelectionAuxPrioritaires() {
       ok++; _proposees.push(c);
     } catch(e) {}
   }
-  await addLog(`⭐ ${ok} transfert(s) proposé(s) aux prioritaires (sélection groupée par ${SESSION.name})`);
+  await addLog(`⭐ ${ok} transfert(s) proposé(s) aux prioritaires (sélection groupée par ${SESSION.name})`, eligibles.map(function(x){ return x && x._id; }));
   // Notifier les prioritaires (détail du transfert si un seul)
   await notifierOffreChauffeurs(_proposees, 'prio');
   clearSelection();
@@ -27600,7 +27774,7 @@ window.quickAddPax = async function(courseId) {
   if(!c){showToast('Course introuvable',true);return;}
   const passagers = [...(c.passagers||[]), newPax];
   await fbUpdate('courses', courseId, {passagers, pax:passagers.length, updatedAt:new Date().toISOString()});
-  await addLog(`Passager ajouté : ${newPax.prenom} ${newPax.nom} → ${E(c.client)}`);
+  await addLog(`Passager ajouté : ${newPax.prenom} ${newPax.nom} → ${E(c.client)}`, courseId);
   input.value = '';
   await loadAll();
   document.getElementById('edit-course-ov')?.remove();
@@ -27662,7 +27836,7 @@ window.doTransferPax = async function(fromId, paxIndex) {
   // Add to destination
   const toPax = [...(toCourse.passagers||[]), {...pax, present:true}];
   await fbUpdate('courses', destId, {passagers:toPax, pax:toPax.length, updatedAt:new Date().toISOString()});
-  await addLog(`${pax.prenom} ${pax.nom} transféré de "${fromCourse.client}" vers "${toCourse.client}"`);
+  await addLog(`${pax.prenom} ${pax.nom} transféré de "${fromCourse.client}" vers "${toCourse.client}"`, [fromId, destId]);
   // Close overlays
   document.querySelectorAll('div[style*="position:fixed"]').forEach(el=>el.remove());
   await loadAll();
@@ -27787,7 +27961,7 @@ window.doBulkMovePax = async function(fromId){
     await fbUpdate('courses', fromId, { passagers: fromPax, terminaux: fromTerms, updatedAt: new Date().toISOString() });
     await fbUpdate('courses', destId, { passagers: toPax, pax: toPax.length, terminaux: toTerms, updatedAt: new Date().toISOString() });
     const noms = movedPax.map(p => ((p.prenom||'')+' '+(p.nom||'')).trim()).filter(Boolean).join(', ');
-    await addLog(`${movedPax.length} passager(s) déplacé(s) de "${fromCourse.client}" vers "${toCourse.client}" : ${noms}`);
+    await addLog(`${movedPax.length} passager(s) déplacé(s) de "${fromCourse.client}" vers "${toCourse.client}" : ${noms}`, [fromId, destId]);
     document.getElementById('edit-course-ov')?.remove();
     await loadAll();
     setTimeout(() => editCourse(fromId), 350);
@@ -27891,7 +28065,7 @@ window.doMerge = async function(mainId) {
   await fbUpdate('courses', mainId, {passagers:merged, pax:merged.length, updatedAt:new Date().toISOString()});
   // Mark other as annulée
   await fbUpdate('courses', destId, {statut:'annulee', notes:(other.notes||'')+` [Fusionnée avec ${main.ref||main.client}]`, updatedAt:new Date().toISOString()});
-  await addLog(`Courses fusionnées : "${other.client}" → "${main.client}" (${(other.passagers||[]).length} pax transférés)`);
+  await addLog(`Courses fusionnées : "${other.client}" → "${main.client}" (${(other.passagers||[]).length} pax transférés)`, [mainId, destId]);
   document.querySelectorAll('div[style*="position:fixed"]').forEach(el=>el.remove());
   await loadAll();
   setTimeout(()=>editCourse(mainId), 400);
