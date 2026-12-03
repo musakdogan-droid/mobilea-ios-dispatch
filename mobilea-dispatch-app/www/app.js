@@ -9012,7 +9012,8 @@ async function docsRedessiner() {
   if (ctx.mode === 'st') { const r = await docsChargerEntites(ents); data = r.data; refus = r.refus; window._docsSt = data; }
   else data = window._docsData || {};
   const n = docsCompter(ents, data);
-  box.innerHTML = '<div style="font-size:12px;color:var(--muted);line-height:1.5;margin-bottom:12px">'
+  box.innerHTML = (ctx.mode === 'st' ? '<button class="btn btn-p" style="width:100%;justify-content:center;padding:12px;font-size:15px;font-weight:800;margin-bottom:12px" onclick="docsControle()">👮 Contrôle : présenter mes documents</button>' : '')
+    + '<div style="font-size:12px;color:var(--muted);line-height:1.5;margin-bottom:12px">'
     + (ctx.mode === 'st' ? 'Envoyez une photo ou un PDF de chaque document avec sa date d\'expiration. MOBILEA le valide ensuite. <b>Un document obligatoire (*) expiré bloque l\'attribution de nouvelles missions.</b>'
        : 'Alarmes : 🟠 J-30 · 🟠 J-15 · 🔴 J-7 · 🔴 expiré. Relances automatiques au sous-traitant (notification, messagerie, SMS). Un document obligatoire (*) expiré bloque l\'attribution (l\'admin peut forcer).')
     + '</div><div style="margin-bottom:12px">' + docsResumeHtml(n) + '</div>'
@@ -9121,6 +9122,269 @@ window.docsRefusOK = async function() {
     await docsChargerTout(true); docsRedessiner(); try { renderSoustraitants(); } catch (er) {}
   } catch (er) { showToast('Refus impossible : ' + (er.message || ''), true); }
 };
+// ═══════════════════════════════════════════════════════════════════════════
+//  👮 MODE CONTRÔLE (03/12/2026)
+//  En cas de contrôle routier, le chauffeur présente en un geste ses documents
+//  et ceux du véhicule du jour : chaque document s'affiche en grand à l'écran
+//  (photo ou PDF), et « Un seul PDF » les réunit dans un fichier à montrer ou à
+//  envoyer au contrôleur. Les fichiers sont gardés sur le téléphone après le
+//  premier affichage : ils restent consultables sans réseau.
+//  Ordre : chauffeur, véhicule du jour, société (registre VTC, RC pro…).
+// ═══════════════════════════════════════════════════════════════════════════
+const CTRL_CACHE = 'mobilea-controle-v1';
+const CTRL_LIBS = {
+  pdfjs: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
+  pdfjsWorker: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js',
+  pdflib: 'https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js'
+};
+// Fichier : réseau d'abord (et copie gardée sur le téléphone), sinon la copie.
+async function ctrlFetch(url) {
+  let cache = null;
+  try { if (window.caches) cache = await caches.open(CTRL_CACHE); } catch (e) {}
+  try {
+    const r = await fetch(url, { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    if (cache) { try { await cache.put(url, r.clone()); } catch (e) {} }
+    return await r.blob();
+  } catch (e) {
+    if (cache) { const m = await cache.match(url); if (m) return await m.blob(); }
+    throw e;
+  }
+}
+async function ctrlScript(url, nomGlobal) {
+  if (window[nomGlobal]) return window[nomGlobal];
+  const txt = await (await ctrlFetch(url)).text();
+  const s = document.createElement('script'); s.textContent = txt; document.head.appendChild(s);
+  if (!window[nomGlobal]) throw new Error('Bibliothèque ' + nomGlobal + ' indisponible');
+  return window[nomGlobal];
+}
+async function ctrlPdfjs() {
+  const lib = await ctrlScript(CTRL_LIBS.pdfjs, 'pdfjsLib');
+  if (!window._ctrlWorkerUrl) {
+    const w = await ctrlFetch(CTRL_LIBS.pdfjsWorker);
+    window._ctrlWorkerUrl = URL.createObjectURL(new Blob([await w.text()], { type: 'application/javascript' }));
+    lib.GlobalWorkerOptions.workerSrc = window._ctrlWorkerUrl;
+  }
+  return lib;
+}
+function ctrlType(doc, blob) {
+  const m = (doc.mime || (blob && blob.type) || '').toLowerCase();
+  if (m.indexOf('pdf') >= 0 || /\.pdf(\?|$)/i.test(doc.fichier || '')) return 'pdf';
+  if (m.indexOf('image/') === 0 || /\.(jpe?g|png|webp|heic)(\?|$)/i.test(doc.fichier || '')) return 'image';
+  return m.indexOf('pdf') >= 0 ? 'pdf' : (m ? 'autre' : 'image');
+}
+// Ce que le chauffeur connecté présente : lui, le véhicule du jour, sa société.
+async function ctrlPerimetre() {
+  const moi = (D.chauffeurs || []).find(function(c){ return c._id === SESSION.chauffeurId; }) || {};
+  const soc = (SESSION.gerant && SESSION.socNom) ? SESSION.socNom.trim() : (moi.soc_nom || '').trim();
+  if (!soc) return null;
+  const vehicules = await docsVehiculesSt();
+  const ents = docsEntites(soc, { seulCh: SESSION.chauffeurId, vehicules: vehicules });
+  const vJour = !!(moi.vehImmatJour && moi.vehJourDate === (typeof vjAuj === 'function' ? vjAuj() : docsAuj()));
+  let vehs = ents.filter(function(e){ return e.kind === 'veh'; });
+  const duJour = vehs.filter(function(e){ return moi.vehImmatJour && (e.v.immat || e.v._id) === moi.vehImmatJour; });
+  if (duJour.length) vehs = duJour;
+  const ordre = ents.filter(function(e){ return e.kind === 'ch'; }).concat(vehs, ents.filter(function(e){ return e.kind === 'soc'; }));
+  return { moi: moi, soc: soc, ents: ordre, vehJourChoisi: vJour && duJour.length > 0, vehLabel: duJour.length ? docsEntNomCourt(duJour[0]) : '' };
+}
+// Documents validés présentables (avec fichier), et ceux qui manquent.
+function ctrlListe(per, data) {
+  const L = [];
+  per.ents.forEach(function(e){
+    docsListe(e, data).forEach(function(x){
+      const v = x.rec && x.rec.valide;
+      const et = docsEtat(x.rec);
+      L.push({ e: e, k: x.k, nom: x.t.nom, obl: !!x.t.obl, url: v && v.url ? v.url : '', mime: (v && v.mime) || '', fichier: (v && v.fichier) || '',
+        date: v && !v.sansDate ? (v.date || '') : '', sansDate: !!(v && (v.sansDate || !v.date)), code: v ? et.code : 'manquant' });
+    });
+  });
+  return L;
+}
+async function ctrlCharger() {
+  const per = await ctrlPerimetre();
+  if (!per) return null;
+  const r = await docsChargerEntites(per.ents);
+  // Sans réseau : dernière liste connue, gardée sur le téléphone.
+  let data = r.data;
+  const vide = Object.keys(data).every(function(k){ return !data[k] || !Object.keys(data[k]).length; });
+  try {
+    if (vide) { const m = JSON.parse(localStorage.getItem('mobilea_ctrl_docs') || 'null'); if (m && m.data) data = m.data; }
+    else localStorage.setItem('mobilea_ctrl_docs', JSON.stringify({ at: Date.now(), data: data }));
+  } catch (e) {}
+  return { per: per, docs: ctrlListe(per, data) };
+}
+// Garde une copie des fichiers sur le téléphone (appelé à l'ouverture de l'app).
+async function ctrlPrecharger() {
+  try {
+    if (!window.caches || navigator.onLine === false) return;
+    const o = await ctrlCharger(); if (!o) return;
+    const cache = await caches.open(CTRL_CACHE);
+    let pdf = false;
+    for (const d of o.docs) {
+      if (!d.url) continue;
+      if (ctrlType(d) === 'pdf') pdf = true;
+      if (!(await cache.match(d.url))) { try { await ctrlFetch(d.url); } catch (e) {} }
+    }
+    if (pdf) for (const u of [CTRL_LIBS.pdfjs, CTRL_LIBS.pdfjsWorker]) { if (!(await cache.match(u))) { try { await ctrlFetch(u); } catch (e) {} } }
+  } catch (e) {}
+}
+window.ctrlPrecharger = ctrlPrecharger;
+function ctrlStatutTxt(d) {
+  if (!d.url) return '<span style="color:#b91c1c;font-weight:700">Non disponible dans l\'application</span>';
+  if (d.code === 'expire') return '<span style="color:#b91c1c;font-weight:800">EXPIRÉ le ' + docsFr(d.date) + '</span>';
+  if (d.sansDate) return '<span style="color:#15803d;font-weight:700">Valide</span>';
+  return '<span style="color:#15803d;font-weight:700">Valable jusqu\'au ' + docsFr(d.date) + '</span>';
+}
+window.docsControle = async function() {
+  if (!SESSION || SESSION.role !== 'chauffeur') return;
+  const old = document.getElementById('ctrl-ov'); if (old) old.remove();
+  const ov = document.createElement('div');
+  ov.id = 'ctrl-ov';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:700;background:#ffffff;color:#111827;display:flex;flex-direction:column;font-family:inherit';
+  ov.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(12px + env(safe-area-inset-top, 0px)) 16px 10px;border-bottom:1px solid #e5e7eb">'
+    + '<div style="font-size:17px;font-weight:800">👮 Documents à présenter</div>'
+    + '<button onclick="document.getElementById(\'ctrl-ov\').remove()" style="background:#f3f4f6;border:none;border-radius:10px;padding:8px 12px;font-size:15px;font-weight:700;color:#111827;cursor:pointer">✕ Fermer</button></div>'
+    + '<div id="ctrl-corps" style="flex:1;overflow:auto;padding:14px 16px calc(24px + env(safe-area-inset-bottom, 0px))"><div style="color:#6b7280">Chargement des documents…</div></div>';
+  document.body.appendChild(ov);
+  const box = ov.querySelector('#ctrl-corps');
+  let o = null;
+  try { o = await ctrlCharger(); } catch (e) {}
+  if (!o) { box.innerHTML = '<div style="color:#b91c1c;font-weight:700">Aucune société liée à votre compte : vos documents ne sont pas enregistrés dans MOBILEA.</div>'; return; }
+  window._ctrl = o;
+  const per = o.per, nom = docsNomCh(per.moi) || SESSION.name || '';
+  const dispo = o.docs.filter(function(d){ return d.url; });
+  const titres = { ch: '👤 Chauffeur', veh: '🚐 Véhicule', soc: '🏢 Société' };
+  let h = '<div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:12px;padding:12px 14px;margin-bottom:12px;font-size:14px;line-height:1.6">'
+    + '<div><b>Chauffeur :</b> ' + E(nom) + '</div>'
+    + '<div><b>Société :</b> ' + E(per.soc) + '</div>'
+    + '<div><b>Véhicule :</b> ' + (per.vehLabel ? E(per.vehLabel) + (per.vehJourChoisi ? ' <span style="color:#6b7280">(véhicule du jour)</span>' : '') : '<span style="color:#b45309">véhicule du jour non choisi</span>') + '</div>'
+    + '<div style="color:#6b7280;font-size:12px">' + new Date().toLocaleString('fr-FR', { dateStyle: 'full', timeStyle: 'short' }) + '</div></div>';
+  if (dispo.length) {
+    h += '<button id="ctrl-pdf-btn" onclick="ctrlPdfComplet()" style="width:100%;background:#111827;color:#fff;border:none;border-radius:12px;padding:14px;font-size:16px;font-weight:800;cursor:pointer;margin-bottom:6px">📑 Tous les documents en un seul PDF</button>'
+      + '<div style="font-size:12px;color:#6b7280;text-align:center;margin-bottom:14px">À montrer ou à envoyer au contrôleur (e-mail, AirDrop…)</div>';
+  }
+  let groupe = '';
+  o.docs.forEach(function(d, i){
+    if (d.e.ent !== groupe) { groupe = d.e.ent; h += '<div style="font-size:13px;font-weight:800;color:#6b7280;text-transform:uppercase;letter-spacing:.04em;margin:16px 0 8px">' + titres[d.e.kind] + ' — ' + E(docsEntNomCourt(d.e)) + '</div>'; }
+    if (!d.url && !d.obl) return;
+    h += '<div style="border:1px solid #e5e7eb;border-radius:12px;padding:12px 14px;margin-bottom:10px' + (d.code === 'expire' || !d.url ? ';border-color:#fecaca;background:#fef2f2' : '') + '">'
+      + '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">'
+      + '<div style="min-width:0;flex:1"><div style="font-size:15px;font-weight:800">' + E(d.nom) + '</div><div style="font-size:13px;margin-top:2px">' + ctrlStatutTxt(d) + '</div></div>'
+      + (d.url ? '<button onclick="ctrlAfficher(' + i + ')" style="background:#2563eb;color:#fff;border:none;border-radius:10px;padding:10px 14px;font-size:14px;font-weight:800;cursor:pointer">📄 Afficher</button>' : '')
+      + '</div><div id="ctrl-vue-' + i + '"></div></div>';
+  });
+  if (!dispo.length) h += '<div style="color:#b91c1c;font-weight:700;margin-top:10px">Aucun document validé n\'est encore disponible. Envoyez vos documents depuis « Mes documents ».</div>';
+  box.innerHTML = h;
+};
+// Affiche un document en grand dans la fiche (photo, ou pages du PDF).
+window.ctrlAfficher = async function(i) {
+  const d = window._ctrl && window._ctrl.docs[i]; const zone = document.getElementById('ctrl-vue-' + i);
+  if (!d || !zone) return;
+  if (zone.dataset.ouvert === '1') { zone.innerHTML = ''; zone.dataset.ouvert = ''; return; }
+  zone.dataset.ouvert = '1';
+  zone.innerHTML = '<div style="color:#6b7280;font-size:13px;margin-top:10px">Ouverture…</div>';
+  try {
+    const blob = await ctrlFetch(d.url);
+    const type = ctrlType(d, blob);
+    if (type === 'image') {
+      const u = URL.createObjectURL(blob);
+      zone.innerHTML = '<img src="' + u + '" alt="' + E(d.nom) + '" style="display:block;width:100%;height:auto;margin-top:10px;border-radius:8px;border:1px solid #e5e7eb">';
+      return;
+    }
+    if (type === 'pdf') {
+      const lib = await ctrlPdfjs();
+      const pdf = await lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
+      zone.innerHTML = '';
+      const larg = Math.max(280, zone.clientWidth || 320);
+      for (let p = 1; p <= Math.min(pdf.numPages, 12); p++) {
+        const page = await pdf.getPage(p);
+        const v1 = page.getViewport({ scale: 1 });
+        const k = (larg / v1.width) * Math.min(2, window.devicePixelRatio || 1);
+        const vp = page.getViewport({ scale: k });
+        const cv = document.createElement('canvas'); cv.width = vp.width; cv.height = vp.height;
+        cv.style.cssText = 'display:block;width:100%;height:auto;margin-top:10px;border:1px solid #e5e7eb;border-radius:8px;background:#fff';
+        zone.appendChild(cv);
+        await page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+      }
+      if (pdf.numPages > 12) zone.insertAdjacentHTML('beforeend', '<div style="font-size:12px;color:#6b7280;margin-top:6px">' + (pdf.numPages - 12) + ' page(s) de plus dans le PDF complet.</div>');
+      return;
+    }
+    throw new Error('format');
+  } catch (e) {
+    zone.innerHTML = '<div style="font-size:13px;color:#b91c1c;margin-top:10px">Affichage impossible ici' + (navigator.onLine === false ? ' (pas de réseau, document jamais ouvert sur ce téléphone)' : '') + '. '
+      + (navigator.onLine !== false ? '<a href="' + E(d.url) + '" target="_blank" rel="noopener" style="color:#2563eb;font-weight:700">Ouvrir le fichier</a>' : '') + '</div>';
+  }
+};
+// Un seul PDF : page de garde + chaque document (pages du PDF ou photo).
+window.ctrlPdfComplet = async function() {
+  const o = window._ctrl; if (!o) return;
+  const btn = document.getElementById('ctrl-pdf-btn');
+  const lbl = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Préparation du PDF…'; }
+  try {
+    const PL = await ctrlScript(CTRL_LIBS.pdflib, 'PDFLib');
+    const doc = await PL.PDFDocument.create();
+    const font = await doc.embedFont(PL.StandardFonts.Helvetica), gras = await doc.embedFont(PL.StandardFonts.HelveticaBold);
+    const A4 = [595.28, 841.89];
+    const net = function(s){ return String(s || '').replace(/[^\x20-\x7E -ÿŒœ’–—]/g, '').trim(); };
+    const nom = net(docsNomCh(o.per.moi) || SESSION.name || '');
+    let garde = doc.addPage(A4);
+    let y = 780;
+    const ligne = function(t, f, taille){
+      taille = taille || 12;
+      let txt = net(t);
+      while (txt) {
+        if (y < 50) { garde = doc.addPage(A4); y = 780; }
+        let n = txt.length;
+        while (n > 1 && (f || font).widthOfTextAtSize(txt.slice(0, n), taille) > A4[0] - 100) n--;
+        if (n < txt.length) { const sp = txt.lastIndexOf(' ', n); if (sp > 10) n = sp; }
+        garde.drawText(txt.slice(0, n), { x: 50, y: y, size: taille, font: f || font, color: PL.rgb(0.07, 0.09, 0.15) });
+        y -= taille + 10; txt = txt.slice(n).trim();
+      }
+    };
+    ligne('Documents du chauffeur et du vehicule', gras, 20); y -= 6;
+    ligne('Chauffeur : ' + nom); ligne('Societe : ' + o.per.soc); ligne('Vehicule : ' + (o.per.vehLabel || 'non precise'));
+    ligne('Edite le ' + new Date().toLocaleString('fr-FR')); y -= 10;
+    ligne('Documents joints :', gras, 13);
+    const joints = o.docs.filter(function(d){ return d.url; });
+    joints.forEach(function(d){ ligne('- ' + d.nom + ' (' + docsEntNomCourt(d.e) + ') : ' + (d.code === 'expire' ? 'expire le ' + docsFr(d.date) : d.sansDate ? 'sans date d\'expiration' : 'valable jusqu\'au ' + docsFr(d.date)), font, 11); });
+    const manquants = o.docs.filter(function(d){ return !d.url && d.obl; });
+    if (manquants.length) { y -= 6; ligne('Non disponibles dans l\'application :', gras, 12); manquants.forEach(function(d){ ligne('- ' + d.nom + ' (' + docsEntNomCourt(d.e) + ')', font, 11); }); }
+    let echecs = 0;
+    for (const d of joints) {
+      try {
+        const blob = await ctrlFetch(d.url);
+        const type = ctrlType(d, blob), octets = new Uint8Array(await blob.arrayBuffer());
+        if (type === 'pdf') {
+          const src = await PL.PDFDocument.load(octets, { ignoreEncryption: true });
+          const pages = await doc.copyPages(src, src.getPageIndices());
+          pages.forEach(function(p){ doc.addPage(p); });
+        } else {
+          const img = (blob.type === 'image/png') ? await doc.embedPng(octets) : await doc.embedJpg(octets);
+          const page = doc.addPage(A4);
+          page.drawText(net(d.nom + ' - ' + docsEntNomCourt(d.e)), { x: 40, y: A4[1] - 40, size: 12, font: gras });
+          const k = Math.min((A4[0] - 80) / img.width, (A4[1] - 100) / img.height, 1.5);
+          page.drawImage(img, { x: (A4[0] - img.width * k) / 2, y: A4[1] - 60 - img.height * k, width: img.width * k, height: img.height * k });
+        }
+      } catch (e) { echecs++; }
+    }
+    const octets = await doc.save();
+    const nomFichier = 'documents-' + docsSlug(nom || 'chauffeur') + '.pdf';
+    const fichier = new File([octets], nomFichier, { type: 'application/pdf' });
+    if (echecs) showToast(echecs + ' document(s) n\'ont pas pu être ajoutés au PDF', true);
+    let partage = false;
+    try { if (navigator.canShare && navigator.canShare({ files: [fichier] })) { await navigator.share({ files: [fichier], title: 'Documents ' + nom }); partage = true; } } catch (e) { if (e && e.name === 'AbortError') partage = true; }
+    if (!partage) {
+      const u = URL.createObjectURL(fichier);
+      const a = document.createElement('a'); a.href = u; a.download = nomFichier; a.target = '_blank'; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function(){ URL.revokeObjectURL(u); }, 60000);
+    }
+  } catch (e) {
+    showToast('PDF impossible à préparer' + (navigator.onLine === false ? ' sans réseau la première fois' : '') + ' — affichez les documents un par un', true);
+  }
+  if (btn) { btn.disabled = false; btn.textContent = lbl; }
+};
+
 // ── Côté sous-traitant : menu « Mes documents » + alerte ────────────────────
 function docsInitChauffeur(essai) {
   essai = essai || 0;
@@ -9137,6 +9401,16 @@ function docsInitChauffeur(essai) {
     const ancre = nav.querySelector('.dyn-nav[data-p="messagerie"]');
     if (ancre) nav.insertBefore(b, ancre); else nav.appendChild(b);
   }
+  // Accès direct en cas de contrôle routier (03/12/2026).
+  if (nav && !document.getElementById('ctrl-nav')) {
+    const bc = document.createElement('button');
+    bc.className = 'ni dyn-nav'; bc.id = 'ctrl-nav';
+    bc.innerHTML = '<i style="width:16px;text-align:center" class="fas fa-id-card"></i> Contrôle : mes documents';
+    bc.onclick = function(){ docsControle(); };
+    const dn = document.getElementById('docs-nav');
+    if (dn && dn.nextSibling) nav.insertBefore(bc, dn.nextSibling); else nav.appendChild(bc);
+  }
+  setTimeout(function(){ try { ctrlPrecharger(); } catch (e) {} }, 15000);
   // Alerte : documents expirés / à renouveler / manquants
   docsVehiculesSt().then(function(vh){
     const ents = docsEntites(soc, { seulCh: SESSION.gerant ? null : SESSION.chauffeurId, vehicules: vh });
