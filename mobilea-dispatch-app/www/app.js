@@ -9796,10 +9796,24 @@ async function gpsPause(on) {
       try { chPubMaj(ch || { _id: id }, null, false); } catch(e){}
     }
   } else {
-    if (id) { try { await fbUpdate('chauffeurs', id, { enPause: false, pauseDepuis: null }); } catch(e){} }
-    _gpsLastSent = 0;
-    if (window._gpsAvantPause || typeof _driverOnService === 'undefined' || _driverOnService) { try { demarrerSuiviGPS(); } catch(e){} }
+    const relancer = !!(window._gpsAvantPause || typeof _driverOnService === 'undefined' || _driverOnService);
     window._gpsAvantPause = false;
+    // Reprise : de nouveau visible tout de suite pour le dispatch.
+    if (id) { try { await fbUpdate('chauffeurs', id, relancer ? { enPause: false, pauseDepuis: null, gpsActive: true } : { enPause: false, pauseDepuis: null }); } catch(e){} }
+    if (!relancer) return;
+    _gpsLastSent = 0; window._gpsDernierEnvoiOK = 0;
+    if (st) { st.textContent = '● Reprise — envoi de votre position…'; st.style.color = '#22c55e'; }
+    try { demarrerSuiviGPS(); } catch(e){}
+    // Position immédiate : le GPS du téléphone n'envoie souvent rien tant que
+    // le chauffeur ne bouge pas → on la demande et on l'envoie tout de suite.
+    try {
+      if (navigator.geolocation) navigator.geolocation.getCurrentPosition(function(pos){
+        if (window._gpsEnPause) return;
+        _lastGpsPos = { lat:pos.coords.latitude, lng:pos.coords.longitude, acc:Math.round(pos.coords.accuracy||0), at:new Date().toISOString() };
+        _gpsLastSent = Date.now(); gpsActive = true;
+        sendGPS(pos).then(function(){ const s2 = document.getElementById('gps-status'); if (s2) { s2.textContent = '● Position partagée'; s2.style.color = '#22c55e'; } }).catch(function(){});
+      }, function(){}, { enableHighAccuracy: true, maximumAge: 20000, timeout: 12000 });
+    } catch(e){}
   }
 }
 window.gpsPause = gpsPause;
