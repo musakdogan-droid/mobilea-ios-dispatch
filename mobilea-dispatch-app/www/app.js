@@ -21760,6 +21760,7 @@ function carteEnLigne(c) {
 }
 function carteCourseAttribuee(c, courses) {
   if (!c) return null;
+  if (c.extCourseId) { const xc = (courses || []).find(function(y){ return y && y._id === c.extCourseId; }); if (xc) return xc; }
   const name = (c.prenom || '') + (c.nom ? ' ' + c.nom : '');
   const aLui = (courses || []).filter(function(x){ return x && (x.chauffeur === name || (x.chauffeurId && x.chauffeurId === c._id)); });
   const enCours = aLui.find(function(x){ return ['en_route','sur_place','onboard'].indexOf(x.statut) >= 0; });
@@ -21780,7 +21781,25 @@ function carteLegende(contId) {
     + '<span style="color:#6b7280;font-weight:600">Hors ligne / en pause : masqués</span>';
   cont.appendChild(d);
 }
-window.carteEnLigne = carteEnLigne; window.carteCourseAttribuee = carteCourseAttribuee;
+// Chauffeurs EXTERNES (lien #c/…) : ils n'ont pas de fiche chauffeur, leur
+// position est envoyée sur le transfert par la page du lien. On les ajoute à
+// la carte comme les autres (même règle : position < 10 min).
+function carteExternes(courses, filtre) {
+  const finis = ['terminee','payee','facturee','annulee','noshow'];
+  const out = [];
+  (courses || []).forEach(function(c){
+    if (!c || !c.extChauffeurNom || finis.indexOf(c.statut) >= 0) return;
+    if (filtre && !filtre(c)) return;
+    const lat = parseFloat(c.extLastLat), lng = parseFloat(c.extLastLng);
+    if (isNaN(lat) || isNaN(lng) || !c.extLastPos) return;
+    const p = String(c.chauffeur || c.extChauffeurNom).trim().split(' ');
+    out.push({ _id: 'ext_' + c._id, prenom: p[0] || '', nom: p.slice(1).join(' '), tel: c.extChauffeurTel || c.chauffeurTel || '',
+      vehicule: c.vehicule || 'berline', statut: 'disponible', gpsActive: true, soc_nom: '🔗 Chauffeur externe (lien)',
+      gps: { lat: lat, lng: lng, acc: c.extLastAcc || null, at: c.extLastPos }, externe: true, extCourseId: c._id });
+  });
+  return out;
+}
+window.carteEnLigne = carteEnLigne; window.carteCourseAttribuee = carteCourseAttribuee; window.carteExternes = carteExternes;
 
 window.refreshCarteChauffeurs = async function() {
   // Positions FRAÎCHES : sans cela la carte relisait une copie vieille de 30 s.
@@ -21812,6 +21831,16 @@ window.refreshCarteChauffeurs = async function() {
   }
   D.courses = courses.sort((a,b)=>new Date(b.datetime||0)-new Date(a.datetime||0));
   try { _splitGerantCourses(); } catch(e){} // ne pas réinjecter les transferts gérant dans le CA
+  // Chauffeurs externes (lien) : visibles sur la carte comme les autres.
+  try {
+    const _estGerant = SESSION && SESSION.role==='chauffeur' && (SESSION.gerant || SESSION.gerantPro);
+    if ((SESSION && (SESSION.role==='admin' || SESSION.role==='dispatch')) || _estGerant) {
+      const _gSoc = (SESSION.socNom||'').trim(), _gMoi = (SESSION.name||'').trim();
+      chauffeurs = chauffeurs.concat(carteExternes(courses, _estGerant ? function(c){
+        return (c.createdBy||'').trim()===_gMoi || (c.ouvertePar||'').trim()===_gMoi || (c.creePar==='gerant' && (c.soc_nom||'').trim()===_gSoc && _gSoc);
+      } : null));
+    }
+  } catch(e){}
   // On affiche tous les chauffeurs qui ont une position connue, mais on
   // distingue "en ligne" (position récente < 10 min) de "hors ligne" (position
   // périmée). Le SEUIL_PERIME_MIN décide de la bascule.
@@ -21931,7 +21960,7 @@ window.refreshCarteChauffeurs = async function() {
     const icon = window.L.divIcon({ html: perime ? `<div style="opacity:0.45;filter:grayscale(1)">${iconHtml}</div>` : iconHtml, className: '', iconSize: [90, 90], iconAnchor: [45, 45], popupAnchor: [0, -40] });
 
     const popup = `<div style="font-family:'Inter',sans-serif;min-width:180px">
-      <div style="font-size:14px;font-weight:700;margin-bottom:6px">${vehIcon} ${name}${perime?' <span style="font-size:10px;color:#9ca3af;font-weight:600">(hors ligne)</span>':''}</div>
+      <div style="font-size:14px;font-weight:700;margin-bottom:6px">${vehIcon} ${name}${perime?' <span style="font-size:10px;color:#9ca3af;font-weight:600">(hors ligne)</span>':''}${c.externe?' <span style="font-size:10px;color:#7c3aed;font-weight:700">🔗 externe</span>':''}</div>
       <div style="font-size:11px;color:#666;margin-bottom:3px">${sBdg(c.statut)}</div>
       ${perime
         ? `${(()=>{ const a=formatGpsAge(gpsTime(c)); return `<div style="font-size:11px;color:#9ca3af;font-weight:600;margin:4px 0">⚫ Hors ligne — dernière position ${a?a.texte:''}</div>`; })()}`
@@ -22099,7 +22128,7 @@ window._ccRenderList = function() {
     const centerBtn = (c.gps && c.gps.lat && (cat === 'en_course' || cat === 'dispo'))
       ? `<button onclick="_ccCenterOn('${c._id}', ${c.gps.lat}, ${c.gps.lng})" title="Centrer la carte" style="background:#3b82f6;color:#fff;border:none;border-radius:6px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer">📍 Centrer</button>`
       : '';
-    const trajetsBtn = `<button onclick="openCarteTrajets('${c._id}')" title="Voir trajets et arrêts du jour" style="background:#8b5cf6;color:#fff;border:none;border-radius:6px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer">🗺️ Trajets</button>`;
+    const trajetsBtn = c.externe ? '' : `<button onclick="openCarteTrajets('${c._id}')" title="Voir trajets et arrêts du jour" style="background:#8b5cf6;color:#fff;border:none;border-radius:6px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer">🗺️ Trajets</button>`;
     const telBtns = telIntl ? `
       <a href="tel:${telIntl}" title="Appeler" style="background:#22c55e;color:#fff;border-radius:6px;padding:6px 10px;font-size:12px;font-weight:700;text-decoration:none">📞</a>
       <a href="sms:${telIntl}" title="SMS" style="background:#2563eb;color:#fff;border-radius:6px;padding:6px 10px;font-size:12px;font-weight:700;text-decoration:none">💬</a>
@@ -25871,7 +25900,9 @@ function createMap() {
 }
 
 window.refreshLiveMap = async function() {
-  const chauffeurs = await fbGet('chauffeurs');
+  let chauffeurs = await fbGet('chauffeurs');
+  // Chauffeurs externes (lien) : position envoyée sur le transfert.
+  try { if (SESSION && (SESSION.role==='admin' || SESSION.role==='dispatch')) chauffeurs = chauffeurs.concat(carteExternes(D.courses, null)); } catch(e){}
   // Même règle que la carte des chauffeurs : en ligne seulement (hors ligne / en pause masqués).
   const active = chauffeurs.filter(carteEnLigne);
   try { carteLegende('live-map-container'); } catch(e){}
@@ -27259,9 +27290,9 @@ async function openExternalCoursePage(token) {
   _extCourse = res.course;
   // Déjà identifié ? → suivi direct. Sinon → formulaire nom+tel.
   if(_extCourse.extChauffeurNom) {
-    // Si la course est déjà en cours (pas encore terminée), relancer le GPS
-    const enCours = ['en_route','sur_place','onboard','depose'].includes(_extCourse.statut);
-    if(enCours) startExtGpsTracking();
+    // Déjà identifié : position partagée tant que la page est ouverte
+    // (comme un chauffeur de l'application), jusqu'à la fin de la course.
+    if(['terminee','noshow'].indexOf(_extCourse.statut) < 0) startExtGpsTracking();
     extRenderSuivi();
   }
   else extRenderIdentif();
@@ -27275,6 +27306,47 @@ function extMessage(icon, titre, sous) {
   </div>`;
 }
 
+// Mêmes informations et options que la carte du transfert dans l'application
+// chauffeur : passagers, arrêts, vol, navigation Waze / Google Maps, appel /
+// SMS / WhatsApp, message aux passagers, paiement à bord, déroulé, récupération
+// aéroport, no-show, note au dispatch et position partagée en continu.
+function extTelNorm(t) {
+  const brut = String(t || '').replace(/[^0-9+]/g, '');
+  let wa = brut.replace(/^\+/, '');
+  if (/^00/.test(wa)) wa = wa.slice(2);
+  else if (/^0/.test(wa)) wa = '33' + wa.slice(1);
+  return { tel: brut, wa: wa };
+}
+function extContacts(c) {
+  const out = [];
+  const pax = Array.isArray(c.passagers) ? c.passagers : [];
+  pax.forEach(function(p, i){
+    if (!p || !String(p.tel || '').trim()) return;
+    const nom = ((p.prenom || '') + ' ' + (p.nom || '')).trim() || ('Passager ' + (i + 1));
+    out.push({ nom: nom, prenom: (p.prenom || '').trim(), tel: p.tel, role: 'Passager ' + (i + 1) + (p.vol ? ' · vol ' + p.vol : '') });
+  });
+  if (String(c.telPassager || '').trim()) out.unshift({ nom: c.passager || 'Client', prenom: String(c.passager || '').split(' ')[0], tel: c.telPassager, role: 'Client' });
+  if (c.passagerAutre && String(c.passagerAutre.tel || '').trim()) out.push({ nom: c.passagerAutre.nom || 'Passager', prenom: String(c.passagerAutre.nom || '').split(' ')[0], tel: c.passagerAutre.tel, role: 'Passager' });
+  const vus = {};
+  return out.filter(function(x){ const k = extTelNorm(x.tel).wa; if (!k || vus[k]) return false; vus[k] = 1; return true; });
+}
+function extSmsHref(tel, texte) {
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent || '');
+  return 'sms:' + extTelNorm(tel).tel + (texte ? (isIOS ? '&' : '?') + 'body=' + encodeURIComponent(texte) : '');
+}
+function extNomPassager(c) {
+  const pax = Array.isArray(c.passagers) ? c.passagers : [];
+  const p = pax.find(function(x){ return x && x.present !== false && ((x.prenom || '').trim() || (x.nom || '').trim()); });
+  if (p) return ((p.prenom || '') + ' ' + (p.nom || '')).trim();
+  return c.passager || '';
+}
+function extHeure(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return isNaN(d.getTime()) ? '' : d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Paris' });
+}
+const EXT_BTN = 'display:block;text-align:center;border:none;border-radius:10px;padding:11px;color:#fff;text-decoration:none;font-size:14px;font-weight:700;cursor:pointer;box-sizing:border-box';
+
 function extCourseCard() {
   const c = _extCourse;
   const fmtE = p => new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR'}).format(p||0);
@@ -27282,35 +27354,118 @@ function extCourseCard() {
   const prix = (c.prixChauffeur!=null && c.prixChauffeur!=='') ? `<div style="background:linear-gradient(135deg,#b8860b,#d4a933);border-radius:12px;padding:14px;text-align:center;margin-bottom:16px">
       <div style="font-size:12px;opacity:0.9">Prix convenu chauffeur</div>
       <div style="font-size:28px;font-weight:800">${fmtE(c.prixChauffeur)}</div></div>` : '';
+  const vehNom = ({berline:'Berline',van:'Van',sprinter:'Sprinter',bus:'Bus',pmr:'PMR',limousine:'Limousine',classes:'Classe S'})[c.vehicule] || c.vehicule || '—';
+  const nomPax = extNomPassager(c);
+  // Navigation : vers la prise en charge, puis vers la destination une fois sur place
+  const versArr = ['sur_place','onboard','depose'].includes(c.statut);
+  const nLat = versArr ? c.dropLat : c.pickupLat, nLng = versArr ? c.dropLng : c.pickupLng;
+  const nAdr = versArr ? (c.arrivee || '') : (c.depart || '');
+  const aCoords = nLat != null && nLng != null && nLat !== '' && nLng !== '';
+  const wazeHref = aCoords ? 'https://waze.com/ul?ll='+nLat+','+nLng+'&navigate=yes' : 'https://waze.com/ul?q='+encodeURIComponent(nAdr)+'&navigate=yes';
+  const gmHref = aCoords ? 'https://www.google.com/maps/dir/?api=1&destination='+nLat+','+nLng+'&travelmode=driving' : 'https://www.google.com/maps/dir/?api=1&destination='+encodeURIComponent(nAdr)+'&travelmode=driving';
+  const navHtml = (aCoords || nAdr) ? `<div style="margin-top:12px">
+      <div style="font-size:11px;color:#9aa0a6;margin-bottom:6px;font-weight:600">${versArr ? 'Naviguer vers la destination' : 'Naviguer vers la prise en charge'}</div>
+      <div style="display:flex;gap:8px">
+        <a href="${wazeHref}" target="_blank" rel="noopener" style="${EXT_BTN};flex:1;background:#00b4ff">🧭 Waze</a>
+        <a href="${gmHref}" target="_blank" rel="noopener" style="${EXT_BTN};flex:1;background:#34a853">🗺️ Google Maps</a>
+      </div></div>` : '';
+  const etapes = (c.etapes || []).filter(Boolean).map(function(et){
+    return `<div style="display:flex;align-items:center;gap:10px;margin:10px 0"><div style="width:10px;height:10px;border-radius:50%;background:#f59e0b;flex-shrink:0"></div><div style="font-size:14px;flex:1"><span style="font-size:11px;color:#9aa0a6">Arrêt · </span>${E(et)}</div></div>`;
+  }).join('');
+  // Passagers
+  const pax = (c.passagers || []).filter(Boolean);
+  const paxHtml = pax.length ? `<div style="margin-top:12px;padding-top:12px;border-top:1px solid #2a2f3a">
+      <div style="font-size:12px;color:#9aa0a6;font-weight:700;margin-bottom:6px">👥 ${pax.filter(p=>p.present!==false).length} passager(s)</div>
+      ${pax.map(function(p, i){
+        const nom = ((p.prenom||'')+' '+(p.nom||'')).trim() || ('Passager '+(i+1));
+        return `<div style="font-size:13px;padding:4px 0;${p.present===false?'opacity:0.45;text-decoration:line-through':''}"><b>${E(nom)}</b>${p.tel?' · '+E(p.tel):''}${p.vol?' · ✈️ '+E(p.vol):''}${p.terminal?' · '+E(p.terminal):''}</div>`;
+      }).join('')}</div>`
+    : ((c.passager||c.passagerAutre)?`<div style="font-size:13px;color:#9aa0a6;margin-top:10px">Passager : <b style="color:#fff">${E(nomPax || (c.passagerAutre && c.passagerAutre.nom) || '')}</b></div>`:'');
+  // Contacts : appeler / SMS / WhatsApp (un bloc par numéro)
+  const contacts = extContacts(c);
+  const contactsHtml = contacts.map(function(ct){
+    const t = extTelNorm(ct.tel);
+    return `<div style="margin-top:10px">
+      ${contacts.length>1?`<div style="font-size:12px;color:#9aa0a6;margin-bottom:5px">${E(ct.nom)} <span style="opacity:.7">(${E(ct.role)})</span></div>`:''}
+      <div style="display:flex;gap:8px">
+        <a href="tel:${E(t.tel)}" style="${EXT_BTN};flex:1;background:#22c55e">📞 Appeler</a>
+        <a href="${extSmsHref(ct.tel,'')}" style="${EXT_BTN};flex:1;background:#2563eb">💬 SMS</a>
+        <a href="https://wa.me/${E(t.wa)}" target="_blank" rel="noopener" style="${EXT_BTN};flex:1;background:#25d366">📱 WhatsApp</a>
+      </div></div>`;
+  }).join('');
+  const msgBtn = (contacts.length && c.extChauffeurNom) ? `<button onclick="extMessagePassagers()" style="${EXT_BTN};width:100%;background:#7c3aed;margin-top:10px">✉️ Envoyer le message d'accueil aux passagers</button>` : '';
+  // Vol
+  const volHtml = c.vol ? `<a href="https://www.flightradar24.com/data/flights/${encodeURIComponent(String(c.vol).replace(/\s+/g,'').toLowerCase())}" target="_blank" rel="noopener" style="display:block;background:#0e3a44;border:1px solid #0891b2;border-radius:10px;padding:10px 12px;color:#67e8f9;text-decoration:none;font-size:13px;font-weight:700;margin-top:12px">✈️ Vol ${E(c.vol)} — suivre le vol en direct</a>` : '';
+  // Paiement
+  const payHtml = c.paiementBord
+    ? `<div style="background:#052e1b;border:2px solid #16a34a;border-radius:12px;padding:12px;margin-top:12px">
+        <div style="font-size:13px;font-weight:800;color:#4ade80">💵 Paiement à bord</div>
+        ${c.aEncaisser!=null?`<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><span style="font-size:13px">À encaisser du client</span><span style="font-size:20px;font-weight:800;color:#4ade80">${fmtE(c.aEncaisser)}</span></div>`
+          + ((c.prixChauffeur!=null && c.aEncaisser > c.prixChauffeur) ? `<div style="font-size:11px;color:#fbbf24;margin-top:4px">dont ${fmtE(c.aEncaisser - c.prixChauffeur)} à reverser à MOBILEA</div>` : '') : ''}
+      </div>`
+    : (c.paiementBord === false ? `<div style="display:inline-block;background:#0b2447;border:1px solid #2563eb;border-radius:20px;padding:6px 12px;margin-top:12px;font-size:12px;font-weight:800;color:#93c5fd">🧾 En compte — rien à encaisser</div>` : '');
   return `
     <div style="background:#1a1d24;border-radius:14px;padding:18px;margin-bottom:16px">
-      <div style="font-size:12px;color:#6b7280;margin-bottom:4px">📅 ${E(d)}</div>
+      <div style="display:flex;justify-content:space-between;gap:8px;align-items:center">
+        <div style="font-size:13px;color:#9aa0a6">📅 ${E(d)}</div>
+        ${nomPax?`<div style="font-size:13px;font-weight:700;color:#d4a933;text-align:right">${E(nomPax)}</div>`:''}
+      </div>
       <div style="display:flex;align-items:center;gap:10px;margin:14px 0">
         <div style="width:10px;height:10px;border-radius:50%;background:#22c55e;flex-shrink:0"></div>
         <div style="font-size:15px;font-weight:600;flex:1">${E(c.depart||'—')}</div>
-        <a href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(c.depart||'')}" target="_blank" style="background:#2a2f3a;border-radius:8px;padding:6px 10px;color:#d4a933;text-decoration:none;font-size:12px;white-space:nowrap">🧭 GPS</a>
       </div>
+      ${etapes}
       <div style="display:flex;align-items:center;gap:10px;margin:14px 0">
         <div style="width:10px;height:10px;border-radius:50%;background:#ef4444;flex-shrink:0"></div>
         <div style="font-size:15px;font-weight:600;flex:1">${E(c.arrivee||'—')}</div>
-        <a href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(c.arrivee||'')}" target="_blank" style="background:#2a2f3a;border-radius:8px;padding:6px 10px;color:#d4a933;text-decoration:none;font-size:12px;white-space:nowrap">🧭 GPS</a>
       </div>
       <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:#9aa0a6;margin-top:12px;padding-top:12px;border-top:1px solid #2a2f3a">
-        <span>🚗 ${E(c.vehicule||'—')}</span>
+        <span>🚗 ${E(vehNom)}</span>
         <span>👤 ${c.pax||1} pax</span>
-        ${c.bagages?`<span>🧳 ${c.bagages}</span>`:''}
+        ${c.bagages?`<span>🧳 ${E(c.bagages)}</span>`:''}
         ${c.vol?`<span>✈️ ${E(c.vol)}</span>`:''}
+        ${c.terminaux?`<span>🛬 ${E(c.terminaux)}</span>`:''}
       </div>
-      ${c.passager?`<div style="font-size:13px;color:#9aa0a6;margin-top:10px">Passager : <b style="color:#fff">${E(c.passager)}</b></div>`:''}
-      ${c.telPassager?`<div style="display:flex;gap:8px;margin-top:10px">
-        <a href="tel:${E(c.telPassager)}" style="flex:1;text-align:center;background:#22c55e;border-radius:10px;padding:11px;color:#fff;text-decoration:none;font-size:14px;font-weight:700">📞 Appeler client</a>
-        <a href="sms:${E(c.telPassager)}" style="flex:1;text-align:center;background:#2563eb;border-radius:10px;padding:11px;color:#fff;text-decoration:none;font-size:14px;font-weight:700">💬 SMS client</a>
-      </div>
-      <a href="https://wa.me/${String(c.telPassager).replace(/[^0-9]/g,'').replace(/^0/,'33')}" target="_blank" style="display:block;text-align:center;background:#25d366;border-radius:10px;padding:11px;color:#fff;text-decoration:none;font-size:14px;font-weight:700;margin-top:8px">📱 WhatsApp client</a>`:''}
-      ${c.notes?`<div style="font-size:13px;color:#9aa0a6;margin-top:10px;padding:8px;background:#0f1115;border-radius:8px">📝 ${E(c.notes)}</div>`:''}
+      ${navHtml}
+      ${paxHtml}
+      ${contactsHtml}
+      ${msgBtn}
+      ${volHtml}
+      ${c.notes?`<div style="font-size:13px;color:#fde68a;margin-top:12px;padding:10px;background:#2b2410;border:1px solid #a16207;border-radius:8px;white-space:pre-line">📝 ${E(c.notes)}</div>`:''}
+      ${payHtml}
     </div>
     ${prix}`;
 }
+
+// Message d'accueil aux passagers (même modèle que l'application : message du
+// client s'il en a un, sinon « Hello …, I am … your driver … »).
+window.extMessagePassagers = function() {
+  const c = _extCourse || {};
+  const contacts = extContacts(c);
+  if (!contacts.length) return;
+  const modele = c.modeleSms || ('Hello [prenom],\nI am ' + (c.extChauffeurNom || '') + ', your driver.\nI am waiting for you at the meeting point.\nIn case you need to reach me: ' + (c.extChauffeurTel || ''));
+  const ov = document.createElement('div');
+  ov.id = 'ext-msg-ov';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.75);display:flex;align-items:flex-end;justify-content:center';
+  ov.innerHTML = `<div style="background:#1a1d24;border-radius:16px 16px 0 0;width:100%;max-width:520px;max-height:85vh;overflow:auto;padding:18px;box-sizing:border-box">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <div style="font-size:16px;font-weight:800">✉️ Message aux passagers</div>
+      <button onclick="document.getElementById('ext-msg-ov').remove()" style="background:#2a2f3a;border:none;border-radius:50%;width:32px;height:32px;color:#fff;cursor:pointer">✕</button>
+    </div>
+    <div style="font-size:12px;color:#9aa0a6;white-space:pre-line;background:#0f1115;border-radius:8px;padding:10px;margin-bottom:12px">${E(modele.replace(/\[prenom\]/gi, '…'))}</div>
+    ${contacts.map(function(ct){
+      const txt = modele.replace(/\[prenom\]/gi, ct.prenom || '');
+      const t = extTelNorm(ct.tel);
+      return `<div style="margin-bottom:12px"><div style="font-size:13px;font-weight:700;margin-bottom:6px">${E(ct.nom)} <span style="color:#9aa0a6;font-weight:400">· ${E(ct.tel)}</span></div>
+        <div style="display:flex;gap:8px">
+          <a href="${extSmsHref(ct.tel, txt)}" style="${EXT_BTN};flex:1;background:#2563eb">💬 Par SMS</a>
+          <a href="https://wa.me/${E(t.wa)}?text=${encodeURIComponent(txt)}" target="_blank" rel="noopener" style="${EXT_BTN};flex:1;background:#25d366">📱 Par WhatsApp</a>
+        </div></div>`;
+    }).join('')}
+  </div>`;
+  ov.onclick = function(e){ if (e.target === ov) ov.remove(); };
+  document.body.appendChild(ov);
+};
 
 function extRenderIdentif() {
   const root = document.getElementById('ext-root');
@@ -27331,6 +27486,7 @@ function extRenderIdentif() {
           <label style="font-size:12px;color:#9aa0a6;display:block;margin-bottom:6px">Votre téléphone</label>
           <input id="ext-tel" type="tel" placeholder="06 12 34 56 78" style="width:100%;background:#0f1115;border:1px solid #2a2f3a;border-radius:10px;padding:12px;color:#fff;font-size:15px;box-sizing:border-box">
         </div>
+        <div style="font-size:12px;color:#9aa0a6;margin-bottom:12px">📡 Votre position sera partagée avec le dispatch pendant la course : acceptez la demande de localisation.</div>
         <button onclick="extIdentify()" style="width:100%;background:linear-gradient(135deg,#b8860b,#d4a933);border:none;border-radius:10px;padding:14px;color:#fff;font-size:15px;font-weight:800;cursor:pointer">Commencer la course →</button>
         <div id="ext-err" style="color:#ef4444;font-size:13px;margin-top:10px;text-align:center"></div>
       </div>
@@ -27347,8 +27503,24 @@ window.extIdentify = async function() {
   const res = await extApi('identify', { nom, tel });
   if(!res.ok) { err.textContent = res.error||'Erreur'; return; }
   _extCourse = res.course;
+  // Position partagée dès l'identification (comme un chauffeur de l'application)
+  startExtGpsTracking();
   extRenderSuivi();
 };
+
+function extGpsBandeau() {
+  const s = window._extGpsEtat || 'attente';
+  if (s === 'ok') return `<div id="ext-gps" style="background:#052e1b;border:1px solid #16a34a;border-radius:10px;padding:10px 12px;font-size:13px;color:#4ade80;margin-bottom:14px">📡 Position partagée avec le dispatch${window._extGpsAt ? ' · ' + extHeure(window._extGpsAt) : ''}</div>`;
+  if (s === 'refus') return `<div id="ext-gps" style="background:#3b0d0d;border:1px solid #ef4444;border-radius:10px;padding:10px 12px;font-size:13px;color:#fca5a5;margin-bottom:14px">⚠️ Localisation refusée : le dispatch ne vous voit pas.<br><span style="font-size:12px">Autorisez la localisation pour ce site (Réglages du navigateur), puis :</span><button onclick="extGpsRelancer()" style="${EXT_BTN};width:100%;background:#ef4444;margin-top:8px">📡 Réactiver la localisation</button></div>`;
+  if (s === 'indispo') return `<div id="ext-gps" style="background:#3b2a0d;border:1px solid #f59e0b;border-radius:10px;padding:10px 12px;font-size:13px;color:#fcd34d;margin-bottom:14px">⚠️ Position introuvable pour le moment. Gardez cette page ouverte.</div>`;
+  return `<div id="ext-gps" style="background:#1a1d24;border:1px solid #2a2f3a;border-radius:10px;padding:10px 12px;font-size:13px;color:#9aa0a6;margin-bottom:14px">📡 Recherche de votre position…</div>`;
+}
+function extMajBandeauGps() {
+  const el = document.getElementById('ext-gps');
+  if (!el) return;
+  const tmp = document.createElement('div'); tmp.innerHTML = extGpsBandeau();
+  el.replaceWith(tmp.firstElementChild);
+}
 
 function extRenderSuivi() {
   const root = document.getElementById('ext-root');
@@ -27363,13 +27535,32 @@ function extRenderSuivi() {
   const ordre = ['en_route','sur_place','onboard','depose','terminee'];
   const iCur = ordre.indexOf(c.statut);
   const prochaine = iCur < 0 ? etapes[0] : (iCur < ordre.length-1 ? etapes[iCur+1] : null);
-
+  const fini = c.statut === 'noshow' || c.statut === 'terminee';
+  // Déroulé horodaté (preuve en cas de contestation, comme dans l'application)
+  const fil = [
+    [c.heureEnRoute,'🚗','En route'], [c.heureAtterrissage,'✈️','Atterrissage vol'], [c.heureSurPlace,'📍','Sur place'],
+    [c.heureOnboard,'👤','Client à bord'], [c.heureDepose,'🏁','Déposé'], [c.heureTerminee,'✔️','Terminée'], [c.heureNoShow,'⚠️','No-show']
+  ].filter(function(x){ return extHeure(x[0]); });
+  const filHtml = fil.length ? `<div style="background:#1a1d24;border-radius:14px;padding:14px 18px;margin-top:16px">
+      <div style="font-size:11px;font-weight:700;color:#9aa0a6;margin-bottom:8px;text-transform:uppercase;letter-spacing:.5px">Déroulé</div>
+      ${fil.map(function(x){ return `<div style="display:flex;gap:10px;font-size:13px;margin-bottom:4px"><span>${x[1]}</span><b style="width:48px">${extHeure(x[0])}</b><span style="color:#9aa0a6">${x[2]}</span></div>`; }).join('')}
+    </div>` : '';
+  // Récupération aéroport + heure d'atterrissage (en route / sur place)
+  const atterVal = c.heureAtterrissage ? String(c.heureAtterrissage).slice(11,16) : '';
+  const aeroHtml = (c.statut === 'en_route' || c.statut === 'sur_place') ? `<div style="background:#2b2410;border:1px solid #a16207;border-radius:12px;padding:12px;margin-top:16px">
+      <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:#fcd34d"><input type="checkbox" id="ext-recup" ${c.recupAeroport?'checked':''} onchange="document.getElementById('ext-atter-wrap').style.display=this.checked?'':'none';extAtterrissage(this.checked,null)" style="width:18px;height:18px"> ✈️ Récupération à l'aéroport</label>
+      <div id="ext-atter-wrap" style="margin-top:10px;${c.recupAeroport?'':'display:none'}">
+        <div style="font-size:11px;color:#fcd34d;margin-bottom:5px">Heure d'atterrissage du vol (l'attente démarre à cette heure) :</div>
+        <div style="display:flex;gap:6px"><input type="time" id="ext-atter" value="${E(atterVal)}" style="flex:1;background:#0f1115;border:1px solid #a16207;border-radius:8px;padding:8px;color:#fff;font-size:15px"><button onclick="extAtterrissage(true,document.getElementById('ext-atter').value)" style="background:#b8860b;border:none;border-radius:8px;padding:8px 14px;color:#fff;font-weight:700;cursor:pointer">Enregistrer</button></div>
+      </div></div>` : '';
+  const noShowOk = !fini && ['onboard','depose','terminee'].indexOf(c.statut) < 0;
   root.innerHTML = `
     <div style="max-width:480px;margin:0 auto;padding:22px">
       <div style="text-align:center;margin:20px 0 20px">
         <div style="font-size:22px;font-weight:800;color:#d4a933">MOBILEA</div>
         <div style="font-size:13px;color:#9aa0a6;margin-top:4px">Bonjour ${E(c.extChauffeurNom)}</div>
       </div>
+      ${fini ? '' : extGpsBandeau()}
       ${extCourseCard()}
       <div style="background:#1a1d24;border-radius:14px;padding:18px">
         <div style="font-size:13px;font-weight:700;margin-bottom:14px">Progression</div>
@@ -27382,47 +27573,120 @@ function extRenderSuivi() {
           </div>`;
         }).join('')}
       </div>
-      ${prochaine ? `
-        <button onclick="extAdvance('${prochaine.s}')" style="width:100%;background:linear-gradient(135deg,#b8860b,#d4a933);border:none;border-radius:12px;padding:16px;color:#fff;font-size:16px;font-weight:800;cursor:pointer;margin-top:16px">${prochaine.label} →</button>
+      ${aeroHtml}
+      ${c.statut === 'noshow' ? `<div style="text-align:center;padding:20px;color:#fbbf24;font-weight:700;margin-top:16px">⚠️ No-show enregistré — le dispatch est prévenu.</div>`
+      : (prochaine ? `
+        <div style="display:flex;gap:8px;margin-top:16px">
+          <button onclick="extAdvance('${prochaine.s}')" style="flex:1;background:linear-gradient(135deg,#b8860b,#d4a933);border:none;border-radius:12px;padding:16px;color:#fff;font-size:16px;font-weight:800;cursor:pointer">${prochaine.label} →</button>
+          ${noShowOk ? `<button onclick="extNoShow()" style="background:#2a2f3a;border:1px solid #3a3f4a;border-radius:12px;padding:16px 14px;color:#fff;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap">No show</button>` : ''}
+        </div>
         <div id="ext-err" style="color:#ef4444;font-size:13px;margin-top:10px;text-align:center"></div>`
-      : `<div style="text-align:center;padding:20px;color:#22c55e;font-weight:700;margin-top:16px">✅ Course terminée — merci !</div>`}
+      : `<div style="text-align:center;padding:20px;color:#22c55e;font-weight:700;margin-top:16px">✅ Course terminée — merci !</div>`)}
+      ${fini ? '' : `<div style="display:flex;gap:6px;margin-top:14px">
+        <input type="text" id="ext-note" maxlength="300" placeholder="Message au dispatch…" style="flex:1;background:#0f1115;border:1px solid #2a2f3a;border-radius:10px;padding:11px 12px;color:#fff;font-size:14px">
+        <button onclick="extNote()" style="background:#b8860b;border:none;border-radius:10px;padding:11px 14px;color:#fff;font-weight:700;cursor:pointer">Envoyer</button>
+      </div>`}
+      ${filHtml}
     </div>`;
+}
+
+async function extPosition(timeoutMs) {
+  try {
+    const pos = await new Promise((ok,ko)=>navigator.geolocation.getCurrentPosition(ok,ko,{timeout:timeoutMs||8000,enableHighAccuracy:true,maximumAge:15000}));
+    return { lat: pos.coords.latitude, lng: pos.coords.longitude };
+  } catch(e) { return {}; }
 }
 
 window.extAdvance = async function(statut) {
   const err = document.getElementById('ext-err');
-  const btn = event.target; if(btn){ btn.disabled=true; btn.textContent='…'; }
+  const c = _extCourse || {};
+  // Paiement à bord : rappel du montant avant de clôturer (comme l'application)
+  if (statut === 'terminee' && c.paiementBord && c.aEncaisser != null) {
+    if (!confirm('💵 PAIEMENT À BORD\n\nAvez-vous bien encaissé ' + Number(c.aEncaisser).toFixed(2) + ' € du client ?\n\nCliquez sur OK uniquement si le paiement est bien encaissé.')) return;
+  }
+  const btn = (typeof event !== 'undefined' && event && event.target) ? event.target : null; if(btn){ btn.disabled=true; btn.textContent='…'; }
   // Position GPS (facultative, ne bloque pas si refusée)
-  let lat, lng;
-  try {
-    const pos = await new Promise((ok,ko)=>navigator.geolocation.getCurrentPosition(ok,ko,{timeout:8000,enableHighAccuracy:true}));
-    lat = pos.coords.latitude; lng = pos.coords.longitude;
-  } catch(e) { /* GPS indisponible : on continue sans */ }
-  const res = await extApi('status', { statut, lat, lng });
+  const p = await extPosition(8000);
+  const res = await extApi('status', { statut, lat: p.lat, lng: p.lng });
   if(!res.ok) { if(err) err.textContent=res.error||'Erreur'; if(btn){btn.disabled=false;} return; }
   _extCourse = res.course;
-  // Démarrer le suivi GPS continu dès qu'il est en route, l'arrêter à la fin
   if(statut==='terminee') stopExtGpsTracking();
   else startExtGpsTracking();
   extRenderSuivi();
+  // Sur place : proposer le message d'accueil aux passagers (comme l'application)
+  if (statut === 'sur_place' && extContacts(_extCourse).length) { try { extMessagePassagers(); } catch(e){} }
+};
+
+window.extNoShow = async function() {
+  if (!confirm('Marquer comme No-show (client absent) ?')) return;
+  const p = await extPosition(6000);
+  const res = await extApi('noshow', { lat: p.lat, lng: p.lng });
+  const err = document.getElementById('ext-err');
+  if (!res.ok) { if (err) err.textContent = res.error || 'Erreur'; return; }
+  _extCourse = res.course;
+  stopExtGpsTracking();
+  extRenderSuivi();
+};
+
+window.extNote = async function() {
+  const el = document.getElementById('ext-note');
+  const texte = el ? el.value.trim() : '';
+  if (texte.length < 2) return;
+  const res = await extApi('note', { texte });
+  if (!res.ok) { alert(res.error || 'Erreur'); return; }
+  _extCourse = res.course;
+  extRenderSuivi();
+  const b = document.getElementById('ext-note'); if (b) { b.placeholder = '✓ Message envoyé au dispatch'; }
+};
+
+window.extAtterrissage = async function(recup, heure) {
+  if (recup && heure === '') { alert('Saisissez l\'heure d\'atterrissage'); return; }
+  const res = await extApi('atterrissage', { recup: !!recup, heure: heure || '' });
+  if (!res.ok) { alert(res.error || 'Erreur'); return; }
+  _extCourse = res.course;
+  if (heure) extRenderSuivi();
 };
 
 // ── SUIVI GPS CONTINU (chauffeur externe) ───────────────────────────────────
-// Envoie la position toutes les 20s au dispatch, comme un chauffeur enregistré,
-// pour qu'on suive le véhicule sur la carte en temps réel.
-let _extGpsTimer = null, _extGpsWatch = null;
+// Position envoyée au dispatch (toutes les 20 s, ou dès qu'il bouge) dès que le
+// chauffeur est identifié et tant que la page est ouverte, pour qu'il apparaisse
+// sur la carte du dispatch comme un chauffeur de l'application.
+let _extGpsTimer = null, _extGpsWatch = null, _extGpsDernier = 0;
+function extGpsEtat(s, at) {
+  const avant = window._extGpsEtat;
+  window._extGpsEtat = s; if (at) window._extGpsAt = at;
+  if (avant !== s || s === 'ok') extMajBandeauGps();
+}
+function extEnvoyerPos(pos, force) {
+  const now = Date.now();
+  if (!force && now - _extGpsDernier < 15000) return;
+  _extGpsDernier = now;
+  extApi('position', { lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy })
+    .then(function(r){ if (r && r.ok) extGpsEtat('ok', new Date().toISOString()); }).catch(function(){});
+}
+function extErreurGps(e) {
+  if (e && e.code === 1) extGpsEtat('refus');
+  else if (window._extGpsEtat !== 'ok') extGpsEtat('indispo');
+}
 function startExtGpsTracking() {
   if(_extGpsTimer) return; // déjà lancé
-  const envoyer = () => {
-    if(!navigator.geolocation) return;
+  if(!navigator.geolocation) { extGpsEtat('indispo'); return; }
+  const envoyer = (force) => {
     navigator.geolocation.getCurrentPosition(
-      pos => { extApi('position', { lat: pos.coords.latitude, lng: pos.coords.longitude }); },
-      () => {}, { timeout:8000, enableHighAccuracy:true, maximumAge:10000 }
+      pos => extEnvoyerPos(pos, force),
+      extErreurGps, { timeout:10000, enableHighAccuracy:true, maximumAge:10000 }
     );
   };
-  envoyer(); // tout de suite
-  _extGpsTimer = setInterval(envoyer, 20000); // puis toutes les 20 s
+  envoyer(true); // tout de suite (déclenche la demande d'autorisation)
+  try { _extGpsWatch = navigator.geolocation.watchPosition(pos => extEnvoyerPos(pos, false), extErreurGps, { enableHighAccuracy:true, maximumAge:10000 }); } catch(e) {}
+  _extGpsTimer = setInterval(() => envoyer(false), 20000); // filet : toutes les 20 s
+  // Retour sur la page (écran rallumé, appli rouverte) → position tout de suite
+  if (!window._extGpsVis) {
+    window._extGpsVis = true;
+    document.addEventListener('visibilitychange', function(){ if (document.visibilityState === 'visible' && _extGpsTimer) envoyer(true); });
+  }
 }
+window.extGpsRelancer = function() { stopExtGpsTracking(); window._extGpsEtat = 'attente'; extMajBandeauGps(); startExtGpsTracking(); };
 function stopExtGpsTracking() {
   if(_extGpsTimer) { clearInterval(_extGpsTimer); _extGpsTimer = null; }
   if(_extGpsWatch != null) { try{ navigator.geolocation.clearWatch(_extGpsWatch); }catch(e){} _extGpsWatch = null; }
