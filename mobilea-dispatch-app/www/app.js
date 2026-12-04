@@ -3486,6 +3486,7 @@ function startApp() {
   // Si chauffeur, démarrer le timer d'inactivité
   if(SESSION.role === 'chauffeur') {
     _driverOnService = true; resetDriverInactivity();
+    setTimeout(() => { try { gpsPauseVerifierDemarrage(); } catch(e){} }, 1200);
     try { document.body.setAttribute('data-driver-skin','premium'); } catch(e){}
     // ★ DÉMARRAGE AUTOMATIQUE DU GPS DÈS LA CONNEXION
     // Le chauffeur est traçable dès qu'il ouvre l'app (même sans course active).
@@ -3493,7 +3494,7 @@ function startApp() {
     // Délai 2s pour laisser la session s'initialiser avant de demander la permission.
     setTimeout(() => {
       try {
-        if(SESSION && SESSION.role === 'chauffeur' && _driverOnService && !gpsActive) {
+        if(SESSION && SESSION.role === 'chauffeur' && _driverOnService && !gpsActive && !window._gpsEnPause) {
           // Priorité au tracking natif en arrière-plan (iOS/Android) : marche
           // même quand l'écran est verrouillé ou que le chauffeur utilise Waze.
           if (window.MobileaNative && window.MobileaNative.isNative) {
@@ -9770,12 +9771,50 @@ window.pointerFin = async function() {
   if(p.pauseEnCours) {
     const totalP = (p.pauseMinutes||0) + minutesEntre(p.pauseEnCours, h);
     await majMonPointage({ pauseMinutes: totalP, pauseEnCours: null });
+    window._gpsEnPause = false;
+    try { const _ch = maFicheChauffeur(); const _id = (_ch && _ch._id) || SESSION.chauffeurId; if(_id) fbUpdate('chauffeurs', _id, { enPause: false, pauseDepuis: null }); } catch(e){}
   }
   if(await majMonPointage({ heureFin: h })) {
     showToast('👋 Bonne soirée ! Journée terminée à ' + h);
     renderMaJournee();
   }
 };
+
+// ☕ PAUSE : la géolocalisation est coupée pendant la pause (le chauffeur
+// disparaît de la carte du dispatch) et se réactive à la reprise.
+async function gpsPause(on) {
+  window._gpsEnPause = !!on;
+  const ch = (typeof maFicheChauffeur === 'function' ? maFicheChauffeur() : null);
+  const id = (ch && ch._id) || (SESSION && SESSION.chauffeurId);
+  const st = document.getElementById('gps-status');
+  if (on) {
+    window._gpsAvantPause = !!(gpsActive || window._gpsNatifActif);
+    try { arreterSuiviGPS(); } catch(e){}
+    if (st) { st.textContent = '☕ En pause — position non partagée'; st.style.color = 'var(--muted)'; }
+    if (id) {
+      try { await fbUpdate('chauffeurs', id, { gpsActive: false, enPause: true, pauseDepuis: new Date().toISOString() }); } catch(e){}
+      try { chPubMaj(ch || { _id: id }, null, false); } catch(e){}
+    }
+  } else {
+    if (id) { try { await fbUpdate('chauffeurs', id, { enPause: false, pauseDepuis: null }); } catch(e){} }
+    _gpsLastSent = 0;
+    if (window._gpsAvantPause || typeof _driverOnService === 'undefined' || _driverOnService) { try { demarrerSuiviGPS(); } catch(e){} }
+    window._gpsAvantPause = false;
+  }
+}
+window.gpsPause = gpsPause;
+// À l'ouverture de l'appli : pause encore en cours → GPS coupé ; sinon on
+// nettoie un éventuel drapeau de pause resté sur la fiche.
+async function gpsPauseVerifierDemarrage() {
+  try {
+    if (!SESSION || SESSION.role !== 'chauffeur') return;
+    const p = await monPointageDuJour();
+    if (p && p.pauseEnCours && !p.heureFin) { await gpsPause(true); return; }
+    const ch = (typeof maFicheChauffeur === 'function' ? maFicheChauffeur() : null);
+    if (ch && ch.enPause) { window._gpsEnPause = false; fbUpdate('chauffeurs', ch._id, { enPause: false, pauseDepuis: null }); }
+  } catch(e) {}
+}
+window.gpsPauseVerifierDemarrage = gpsPauseVerifierDemarrage;
 
 window.pointerPause = async function() {
   const p = await monPointageDuJour();
@@ -9786,14 +9825,16 @@ window.pointerPause = async function() {
     const min = minutesEntre(p.pauseEnCours, heureMaintenant());
     const totalPause = (p.pauseMinutes||0) + min;
     if(await majMonPointage({ pauseMinutes: totalPause, pauseEnCours: null })) {
-      showToast('✅ Bon retour ! Pause de ' + min + ' min enregistrée');
+      showToast('✅ Bon retour ! Pause de ' + min + ' min enregistrée — position de nouveau partagée');
+      try { await gpsPause(false); } catch(e){}
       renderMaJournee();
     }
   } else {
     if(!confirm('☕ Êtes-vous sûr de prendre votre pause ?')) return;
     const h = heureMaintenant();
     if(await majMonPointage({ pauseEnCours: h })) {
-      showToast('☕ Bonne pause ! (démarrée à ' + h + ')');
+      showToast('☕ Bonne pause ! (démarrée à ' + h + ') — position non partagée pendant la pause');
+      try { await gpsPause(true); } catch(e){}
       renderMaJournee();
     }
   }
@@ -21684,6 +21725,49 @@ function createCC() {
   }, 15000);
 }
 
+// ★ CARTE DES CHAUFFEURS — règles d'affichage
+//  • EN LIGNE (partage actif, position < 10 min, pas en pause)   → BLEU
+//  • EN LIGNE avec un transfert attribué (en cours, ou attribué /
+//    accepté pour aujourd'hui)                                     → ORANGE
+//  • HORS LIGNE ou EN PAUSE                                        → pas sur la carte
+const CARTE_BLEU = '#2563eb', CARTE_ORANGE = '#f0934a', CARTE_SEUIL_MIN = 10;
+function carteGpsTime(c) { return (c && c.gps && c.gps.at) ? c.gps.at : ((c && c.gpsUpdated) || null); }
+// En pause : drapeau posé par l'appli du chauffeur. Une position envoyée APRÈS
+// le début de la pause veut dire qu'il a repris (pas de drapeau oublié).
+function carteEnPause(c) {
+  if (!c || !c.enPause) return false;
+  const t = carteGpsTime(c);
+  return !(t && c.pauseDepuis && new Date(t).getTime() > new Date(c.pauseDepuis).getTime());
+}
+function carteEnLigne(c) {
+  if (!c || !c.gpsActive || !c.gps || !c.gps.lat || carteEnPause(c)) return false;
+  const t = carteGpsTime(c);
+  return !!t && (Date.now() - new Date(t).getTime()) / 60000 <= CARTE_SEUIL_MIN;
+}
+function carteCourseAttribuee(c, courses) {
+  if (!c) return null;
+  const name = (c.prenom || '') + (c.nom ? ' ' + c.nom : '');
+  const aLui = (courses || []).filter(function(x){ return x && (x.chauffeur === name || (x.chauffeurId && x.chauffeurId === c._id)); });
+  const enCours = aLui.find(function(x){ return ['en_route','sur_place','onboard'].indexOf(x.statut) >= 0; });
+  if (enCours) return enCours;
+  let auj = '';
+  try { auj = new Date().toLocaleDateString('fr-CA', { timeZone: 'Europe/Paris' }); } catch(e) { auj = new Date().toISOString().slice(0,10); }
+  return aLui.filter(function(x){ return ['attribuee','acceptee'].indexOf(x.statut) >= 0 && String(x.datetime || '').slice(0,10) === auj; })
+    .sort(function(a,b){ return String(a.datetime||'').localeCompare(String(b.datetime||'')); })[0] || null;
+}
+function carteLegende(contId) {
+  const cont = document.getElementById(contId);
+  if (!cont || cont.querySelector('.carte-legende')) return;
+  const d = document.createElement('div');
+  d.className = 'carte-legende';
+  d.style.cssText = 'position:absolute;left:10px;bottom:10px;z-index:1000;background:rgba(255,255,255,0.95);color:#111827;border-radius:8px;padding:6px 10px;font-size:11px;font-weight:700;box-shadow:0 2px 8px rgba(0,0,0,0.2);display:flex;gap:10px;flex-wrap:wrap;pointer-events:none';
+  d.innerHTML = '<span><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:' + CARTE_BLEU + ';margin-right:4px;vertical-align:-1px"></span>En ligne</span>'
+    + '<span><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:' + CARTE_ORANGE + ';margin-right:4px;vertical-align:-1px"></span>Transfert attribué</span>'
+    + '<span style="color:#6b7280;font-weight:600">Hors ligne / en pause : masqués</span>';
+  cont.appendChild(d);
+}
+window.carteEnLigne = carteEnLigne; window.carteCourseAttribuee = carteCourseAttribuee;
+
 window.refreshCarteChauffeurs = async function() {
   // Positions FRAÎCHES : sans cela la carte relisait une copie vieille de 30 s.
   try { fbInvalidate('chauffeurs'); } catch(e){}
@@ -21728,14 +21812,14 @@ window.refreshCarteChauffeurs = async function() {
     if(!t) return true;
     return (Date.now() - new Date(t).getTime())/60000 > SEUIL_PERIME_MIN;
   };
-  const active = chauffeurs.filter(c=>c.gpsActive&&c.gps&&c.gps.lat);
-  const enLigne = active.filter(c => !estPerimee(c));
+  // Sur la carte : UNIQUEMENT les chauffeurs en ligne (hors ligne et en pause masqués).
+  const active = chauffeurs.filter(carteEnLigne);
+  const nbAvecTransfert = active.filter(c => carteCourseAttribuee(c, D.courses)).length;
 
   const cnt = document.getElementById('cc-count');
   const upd = document.getElementById('cc-updated');
-  // Le compteur ne reflète QUE les chauffeurs réellement en ligne (position
-  // fraîche), pas les positions figées d'anciennes sessions.
-  if(cnt) cnt.textContent = enLigne.length+' en ligne'+(active.length>enLigne.length?' · '+(active.length-enLigne.length)+' hors ligne':'');
+  if(cnt) cnt.textContent = active.length+' en ligne'+(nbAvecTransfert?' · '+nbAvecTransfert+' avec transfert':'');
+  try { carteLegende('cc-map-container'); } catch(e){}
   if(upd) upd.textContent = 'Mis à jour : '+new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Europe/Paris'});
 
   if(!ccMap && window.L) { createCC(); return; }
@@ -21782,10 +21866,9 @@ window.refreshCarteChauffeurs = async function() {
   active.forEach(c=>{
     const name = c.prenom+(c.nom?' '+c.nom:'');
     const vehIcon = {berline:'🚗',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[c.vehicule]||'🚗';
-    // Transfert en cours : celui réellement commencé d'abord, sinon un transfert accepté.
-    const _mesC = D.courses.filter(x=>x.chauffeur===name);
-    const course = _mesC.find(x=>['en_route','sur_place','onboard'].includes(x.statut)) || _mesC.find(x=>x.statut==='acceptee');
-    const perime = estPerimee(c);
+    // Transfert attribué : celui réellement commencé d'abord, sinon attribué / accepté pour aujourd'hui.
+    const course = carteCourseAttribuee(c, D.courses);
+    const perime = false; // les chauffeurs hors ligne ne sont plus affichés
 
     // ★ Accumulation des points pour le tracé en direct
     if(!perime && c.gps && c.gps.lat && c.gps.lng) {
@@ -21800,7 +21883,7 @@ window.refreshCarteChauffeurs = async function() {
       // Dessiner / mettre à jour la polyline (uniquement si >= 2 points)
       if(traceArr.length >= 2 && window._ccShowLiveTraces !== false) {
         // Couleur selon statut : orange en course, vert dispo, gris sinon
-        const traceColor = course ? '#f0934a' : (c.statut==='indisponible'?'#e74c3c':'#2ecc8a');
+        const traceColor = course ? CARTE_ORANGE : CARTE_BLEU;
         if(window._ccLiveLines[c._id]) {
           window._ccLiveLines[c._id].setLatLngs(traceArr).setStyle({ color: traceColor });
         } else {
@@ -21812,7 +21895,7 @@ window.refreshCarteChauffeurs = async function() {
     }
     // Périmé → gris. Sinon couleur normale (orange si en course, rouge si
     // indisponible, vert si dispo).
-    const statusColor = perime ? '#9ca3af' : (course ? '#f0934a' : (c.statut==='indisponible'?'#e74c3c':'#2ecc8a'));
+    const statusColor = course ? CARTE_ORANGE : CARTE_BLEU;
     const gpsAge = c.gps.at ? Math.round((Date.now()-new Date(c.gps.at).getTime())/60000) : null;
     // Âge de la position, vitesse et direction (affichés sur le marqueur et dans la bulle)
     const _ageInfo = formatGpsAge(gpsTime(c));
@@ -21838,7 +21921,7 @@ window.refreshCarteChauffeurs = async function() {
       <div style="font-size:11px;color:#666;margin-bottom:3px">${sBdg(c.statut)}</div>
       ${perime
         ? `${(()=>{ const a=formatGpsAge(gpsTime(c)); return `<div style="font-size:11px;color:#9ca3af;font-weight:600;margin:4px 0">⚫ Hors ligne — dernière position ${a?a.texte:''}</div>`; })()}`
-        : (course?`<div style="font-size:11px;color:#c9a84c;font-weight:600;margin:4px 0">▶ ${E(HT_ST[course.statut]||'En course')} — ${E(course.client||'')}<br>${E((course.datetime||'').slice(11,16))} · ${E(course.depart||course.lieu||'')} → ${E(course.arrivee||'')}</div>`:'<div style="font-size:11px;color:#2ecc8a;margin:4px 0">● Disponible</div>')}
+        : (course?`<div style="font-size:11px;color:${CARTE_ORANGE};font-weight:700;margin:4px 0">🟠 ${E(HT_ST[course.statut]||'Transfert attribué')} — ${E(course.client||'')}<br>${E((course.datetime||'').slice(11,16))} · ${E(course.depart||course.lieu||'')} → ${E(course.arrivee||'')}</div>`:`<div style="font-size:11px;color:${CARTE_BLEU};font-weight:700;margin:4px 0">🔵 En ligne — sans transfert</div>`)}
       ${!perime ? `<div style="font-size:11px;color:#374151;margin:2px 0">${_kmh >= 3 ? '🚘 ' + _kmh + ' km/h' + (_cap ? ' · direction ' + _cap : '') : '🅿️ À l\'arrêt'}${c.gps.acc ? ' · précision ±' + c.gps.acc + ' m' : ''}</div>` : ''}
       ${!perime ? (()=>{ const a=formatGpsAge(gpsTime(c)); return a?`<div style="font-size:10px;color:${a.couleur};font-weight:600">📍 Position ${a.texte}</div>`:''; })() : ''}
       <a href="https://www.google.com/maps?q=${c.gps.lat},${c.gps.lng}" target="_blank" style="display:block;margin-top:6px;font-size:11px;color:#00b4ff;text-decoration:none">Ouvrir dans Google Maps →</a>
@@ -21885,15 +21968,15 @@ function _ccRenderDetailPanel(chauffeurs, courses, gpsTime, estPerimee) {
         </div>
         <div class="cc-stat" data-filter="en_course" style="background:var(--card);padding:10px 8px;text-align:center;cursor:pointer;transition:background .15s">
           <div style="font-size:18px;font-weight:800;color:#f0934a" id="cc-s-course">0</div>
-          <div style="font-size:10px;color:var(--muted);margin-top:2px">🚗 En course</div>
+          <div style="font-size:10px;color:var(--muted);margin-top:2px">🟠 Transfert</div>
         </div>
         <div class="cc-stat" data-filter="dispo"     style="background:var(--card);padding:10px 8px;text-align:center;cursor:pointer;transition:background .15s">
-          <div style="font-size:18px;font-weight:800;color:#2ecc8a" id="cc-s-dispo">0</div>
-          <div style="font-size:10px;color:var(--muted);margin-top:2px">🟢 Dispo</div>
+          <div style="font-size:18px;font-weight:800;color:#2563eb" id="cc-s-dispo">0</div>
+          <div style="font-size:10px;color:var(--muted);margin-top:2px">🔵 En ligne</div>
         </div>
-        <div class="cc-stat" data-filter="indispo"   style="background:var(--card);padding:10px 8px;text-align:center;cursor:pointer;transition:background .15s">
-          <div style="font-size:18px;font-weight:800;color:#e74c3c" id="cc-s-indispo">0</div>
-          <div style="font-size:10px;color:var(--muted);margin-top:2px">🔴 Indispo</div>
+        <div class="cc-stat" data-filter="pause"     style="background:var(--card);padding:10px 8px;text-align:center;cursor:pointer;transition:background .15s">
+          <div style="font-size:18px;font-weight:800;color:#a16207" id="cc-s-indispo">0</div>
+          <div style="font-size:10px;color:var(--muted);margin-top:2px">☕ En pause</div>
         </div>
         <div class="cc-stat" data-filter="offline"   style="background:var(--card);padding:10px 8px;text-align:center;cursor:pointer;transition:background .15s">
           <div style="font-size:18px;font-weight:800;color:#9ca3af" id="cc-s-offline">0</div>
@@ -21914,7 +21997,7 @@ function _ccRenderDetailPanel(chauffeurs, courses, gpsTime, estPerimee) {
         panel.querySelectorAll('.cc-stat').forEach(e => { e.style.background = 'var(--card)'; });
         el.style.background = 'rgba(200,168,76,0.15)';
         window._ccFilter = el.getAttribute('data-filter');
-        const labels = {all:'Tous', en_course:'En course', dispo:'Disponibles', indispo:'Indisponibles', offline:'Hors ligne'};
+        const labels = {all:'Tous', en_course:'Transfert attribué', dispo:'En ligne', pause:'En pause', offline:'Hors ligne'};
         const fl = document.getElementById('cc-filter-label');
         if(fl) fl.textContent = 'Filtre : ' + (labels[window._ccFilter] || 'Tous');
         _ccRenderList();
@@ -21924,25 +22007,20 @@ function _ccRenderDetailPanel(chauffeurs, courses, gpsTime, estPerimee) {
 
   // ── Calcul des stats ──
   let nbCourse = 0, nbDispo = 0, nbIndispo = 0, nbOffline = 0;
-  const _coursesActives = ['acceptee','en_route','sur_place','onboard'];
 
   const items = chauffeurs.map(c => {
     const name = c.prenom + (c.nom ? ' ' + c.nom : '');
-    const course = courses.find(x =>
-      (x.chauffeur === name || x.chauffeurId === c._id) &&
-      _coursesActives.includes(x.statut)
-    );
-    const perime = estPerimee(c);
-    const hasGps = !!(c.gps && c.gps.lat);
+    const course = carteCourseAttribuee(c, courses);
+    const perime = !carteEnLigne(c);
     let cat;
-    if(!hasGps || perime)             cat = 'offline';
+    if(carteEnPause(c))               cat = 'pause';
+    else if(perime)                   cat = 'offline';
     else if(course)                   cat = 'en_course';
-    else if(c.statut === 'indisponible') cat = 'indispo';
     else                              cat = 'dispo';
 
     if(cat === 'en_course') nbCourse++;
     else if(cat === 'dispo') nbDispo++;
-    else if(cat === 'indispo') nbIndispo++;
+    else if(cat === 'pause') nbIndispo++;
     else if(cat === 'offline') nbOffline++;
 
     return { c, name, course, perime, cat };
@@ -21975,7 +22053,7 @@ window._ccRenderList = function() {
     return true;
   }).sort((a, b) => {
     // Tri : en course d'abord, puis dispo, puis indispo, puis offline
-    const order = {en_course:0, dispo:1, indispo:2, offline:3};
+    const order = {en_course:0, dispo:1, pause:2, offline:3};
     if(order[a.cat] !== order[b.cat]) return order[a.cat] - order[b.cat];
     return a.name.localeCompare(b.name, 'fr');
   });
@@ -21986,8 +22064,8 @@ window._ccRenderList = function() {
   }
 
   const vehEmoji = {berline:'🚗',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'};
-  const statusLabel = {en_course:'En course', dispo:'Disponible', indispo:'Indisponible', offline:'Hors ligne'};
-  const statusColor = {en_course:'#f0934a', dispo:'#2ecc8a', indispo:'#e74c3c', offline:'#9ca3af'};
+  const statusLabel = {en_course:'En ligne · transfert attribué', dispo:'En ligne', pause:'En pause — position non partagée', offline:'Hors ligne'};
+  const statusColor = {en_course:'#f0934a', dispo:'#2563eb', pause:'#a16207', offline:'#9ca3af'};
 
   listEl.innerHTML = filtered.map(it => {
     const { c, name, course, cat } = it;
@@ -22004,7 +22082,7 @@ window._ccRenderList = function() {
     else if(telDigits) telIntl = '+' + telDigits;
     const waNum = telIntl.replace(/[^0-9]/g, '');
 
-    const centerBtn = (c.gps && c.gps.lat)
+    const centerBtn = (c.gps && c.gps.lat && (cat === 'en_course' || cat === 'dispo'))
       ? `<button onclick="_ccCenterOn('${c._id}', ${c.gps.lat}, ${c.gps.lng})" title="Centrer la carte" style="background:#3b82f6;color:#fff;border:none;border-radius:6px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer">📍 Centrer</button>`
       : '';
     const trajetsBtn = `<button onclick="openCarteTrajets('${c._id}')" title="Voir trajets et arrêts du jour" style="background:#8b5cf6;color:#fff;border:none;border-radius:6px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer">🗺️ Trajets</button>`;
@@ -22014,7 +22092,7 @@ window._ccRenderList = function() {
       <a href="https://wa.me/${waNum}" target="_blank" title="WhatsApp" style="background:#25d366;color:#fff;border-radius:6px;padding:6px 10px;font-size:12px;font-weight:700;text-decoration:none">📱</a>
     ` : '<span style="font-size:10px;color:var(--muted)">(pas de n°)</span>';
 
-    const courseHtml = course
+    const courseHtml = (course && cat !== 'offline')
       ? `<div style="margin-top:6px;padding:6px 10px;background:rgba(240,147,74,0.1);border-left:3px solid #f0934a;border-radius:4px;font-size:11px;color:var(--white)">
            ▶ <b>${E(course.client || '—')}</b> · ${E(course.depart || '')} → ${E(course.arrivee || '')}
            ${course.datetime ? `<span style="color:var(--muted);margin-left:4px">· ${E(new Date(course.datetime).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}))}</span>` : ''}
@@ -24466,6 +24544,7 @@ window.toggleGPS = async function() {
 // (max 1 écriture Firebase toutes les 10s pour économiser).
 window.onNativeGPS = async function(pos) {
   try {
+    if (window._gpsEnPause) return; // ☕ en pause
     gpsActive = true;
     _lastGpsPos = { lat:pos.coords.latitude, lng:pos.coords.longitude, acc:Math.round(pos.coords.accuracy||0), at:new Date().toISOString() };
     co2SuiviPosition(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
@@ -24503,6 +24582,7 @@ function gpsGardienDemarrer() {
     try {
       if(!SESSION || SESSION.role !== 'chauffeur' || document.visibilityState === 'hidden' || !navigator.geolocation) return;
       if(typeof _driverOnService !== 'undefined' && !_driverOnService) return;
+      if(window._gpsEnPause) return;
       const limite = (typeof _gpsIntervalMs === 'function' && _gpsIntervalMs() <= 15000) ? 45000 : 180000;
       const depuis = Date.now() - (window._gpsDernierEnvoiOK || window._gpsDemarreAt || 0);
       if(depuis < limite || window._gpsGardienEnCours) return;
@@ -24575,6 +24655,7 @@ function gpsPrecisionVerifier(pos) {
   } catch (e) {}
 }
 async function sendGPS(pos) {
+  if (window._gpsEnPause) return; // ☕ en pause : rien n'est envoyé
   const name = SESSION.name, _id = SESSION.chauffeurId;
   // Fiche du chauffeur : par identifiant stable d'abord (le nom peut changer ou
   // la liste être en cours de chargement), sinon par nom, sinon l'identifiant seul.
@@ -25597,6 +25678,7 @@ function formatGpsAge(atIso) {
 
 function demarrerSuiviGPS() {
   if(!navigator.geolocation) return;
+  if(window._gpsEnPause) return; // ☕ en pause : position non partagée
   try { if(SESSION && SESSION.role === 'chauffeur') gpsGardienDemarrer(); } catch(e){}
   if(_gpsWatchId !== null) return; // déjà actif
   // APP NATIVE (coque Swift) : déléguer le suivi au GPS natif, qui fonctionne
@@ -25776,11 +25858,13 @@ function createMap() {
 
 window.refreshLiveMap = async function() {
   const chauffeurs = await fbGet('chauffeurs');
-  const active = chauffeurs.filter(c=>c.gpsActive&&c.gps);
+  // Même règle que la carte des chauffeurs : en ligne seulement (hors ligne / en pause masqués).
+  const active = chauffeurs.filter(carteEnLigne);
+  try { carteLegende('live-map-container'); } catch(e){}
 
   const cnt = document.getElementById('live-map-count');
   const upd = document.getElementById('live-map-updated');
-  if(cnt) cnt.textContent = active.length+' actif(s)';
+  if(cnt) cnt.textContent = active.length+' en ligne';
   if(upd) upd.textContent = 'Mis à jour : '+new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Europe/Paris'});
 
   // Init map if needed
@@ -25798,14 +25882,14 @@ window.refreshLiveMap = async function() {
   active.forEach(c=>{
     const name = c.prenom+(c.nom?' '+c.nom:'');
     const vehIcon = {berline:'🚗',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[c.vehicule]||'🚗';
-    const course = D.courses.find(x=>x.chauffeur===name&&['en_route','sur_place','onboard','acceptee'].includes(x.statut));
+    const course = carteCourseAttribuee(c, D.courses);
     // Plaque du véhicule du jour (immat lisible), pour l'afficher dans la bulle.
     let plaqueM = '';
     if(c.vehImmatJour) {
       const vjM = (D.vehicules||[]).find(v => (v.immat||v._id) === c.vehImmatJour);
       plaqueM = vjM ? (vjM.immat||'') : c.vehImmatJour;
     }
-    const statusColor = c.statut==='disponible'?'#2ecc8a':'#f0934a';
+    const statusColor = course ? CARTE_ORANGE : CARTE_BLEU;
     const vehSize = {berline:'32px',van:'36px',sprinter:'40px',bus:'44px'}[c.vehicule]||'32px';
 
     const iconHtml = buildDriverMarkerHtml({
@@ -25831,7 +25915,7 @@ window.refreshLiveMap = async function() {
         ${plaqueM?`<div style="font-size:11px;margin-bottom:4px"><span style="background:#1e3a8a;color:#fff;border-radius:3px;padding:1px 7px;font-weight:700;letter-spacing:0.5px">🇫🇷 ${plaqueM}</span></div>`:''}
         <div style="font-size:11px;color:#666;margin-bottom:3px">📍 ${c.gps.lat.toFixed(5)}, ${c.gps.lng.toFixed(5)}</div>
         <div style="font-size:11px;color:#666;margin-bottom:6px">Précision : ~${c.gps.acc||'?'}m${(c.gps.acc||0) >= 1000 || (c.gpsDiag && c.gpsDiag.etat === 'approximative') ? ' <b style="color:#dc2626">⚠️ position approximative (« Position exacte » désactivée sur le téléphone)</b>' : ''}</div>
-        ${course?`<div style="font-size:11px;background:#f8f7f4;padding:5px 8px;border-radius:4px;border-left:3px solid #c9a84c"><strong>Transfert :</strong> ${E(course.client||'')}<br>${E(course.depart||course.lieu||'')}${course.arrivee?' → '+E(course.arrivee):''}</div>`:'<div style="font-size:11px;color:#2ecc8a">● Disponible</div>'}
+        ${course?`<div style="font-size:11px;background:#fff7ed;padding:5px 8px;border-radius:4px;border-left:3px solid ${CARTE_ORANGE}"><strong>🟠 Transfert attribué :</strong> ${E(course.client||'')}<br>${E(course.depart||course.lieu||'')}${course.arrivee?' → '+E(course.arrivee):''}</div>`:`<div style="font-size:11px;color:${CARTE_BLEU};font-weight:700">🔵 En ligne — sans transfert</div>`}
         <div style="margin-top:8px">
           <a href="https://www.google.com/maps?q=${c.gps.lat},${c.gps.lng}" target="_blank"
             style="font-size:11px;color:#5b9cf6;text-decoration:none">Ouvrir dans Maps →</a>
@@ -25863,7 +25947,7 @@ window.refreshLiveMap = async function() {
       const name = c.prenom+(c.nom?' '+c.nom:'');
       const vehIcon = {berline:'🚗',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[c.vehicule]||'🚗';
       const updAgo = c.gpsUpdated ? Math.round((new Date()-new Date(c.gpsUpdated))/1000) : '?';
-      const course = D.courses.find(x=>x.chauffeur===name&&['en_route','sur_place','onboard','acceptee'].includes(x.statut));
+      const course = carteCourseAttribuee(c, D.courses);
       // Plaque : vehImmatJour contient soit l'immat, soit l'_id du véhicule.
       // On retrouve le véhicule pour afficher une immat lisible.
       let plaque = '';
@@ -25880,13 +25964,13 @@ window.refreshLiveMap = async function() {
         const trajet = (dep||arr) ? `${dep}${arr?' → '+arr:''}` : (course.client||'Course');
         transfert = `<div style="font-size:10px;color:var(--gold);margin-top:3px">🚗 ${E(course.client||'')}</div><div style="font-size:10px;color:var(--muted2);margin-top:1px">${E(trajet)}</div>`;
       } else {
-        transfert = '<div style="font-size:10px;color:var(--green);margin-top:3px">● Disponible</div>';
+        transfert = '<div style="font-size:10px;color:' + CARTE_BLEU + ';margin-top:3px;font-weight:700">● En ligne</div>';
       }
       return `<div onclick="leafletMap&&leafletMap.setView([${c.gps.lat},${c.gps.lng}],15)" style="margin-bottom:10px;padding:8px;background:var(--card2);border-radius:var(--r-xs);cursor:pointer;border:1px solid var(--border);transition:border-color 0.2s" onmouseover="this.style.borderColor='var(--gold)'" onmouseout="this.style.borderColor='var(--border)'">
         <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px">
           <span style="font-size:16px">${vehIcon}</span>
           <div style="font-size:12px;font-weight:700;color:var(--white)">${name}</div>
-          <div style="width:7px;height:7px;border-radius:50%;background:${c.statut==='disponible'?'var(--green)':'var(--orange)'};margin-left:auto;flex-shrink:0"></div>
+          <div style="width:7px;height:7px;border-radius:50%;background:${course?CARTE_ORANGE:CARTE_BLEU};margin-left:auto;flex-shrink:0"></div>
         </div>
         ${plaqueBadge}
         <div style="font-size:10px;color:var(--muted)">⏱ Mis à jour il y a ${updAgo}s</div>
