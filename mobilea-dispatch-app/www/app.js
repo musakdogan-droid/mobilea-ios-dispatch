@@ -9138,9 +9138,39 @@ const CTRL_LIBS = {
   pdflib: 'https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js'
 };
 // Fichier : réseau d'abord (et copie gardée sur le téléphone), sinon la copie.
+// Dans l'appli iPhone/Android, les fichiers sont lus par le téléphone lui-même
+// (CapacitorHttp) : pas de blocage « Load failed » du navigateur intégré.
+function ctrlHttpNatif() {
+  try {
+    if (!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())) return null;
+    return (window.Capacitor.Plugins && window.Capacitor.Plugins.CapacitorHttp) || null;
+  } catch (e) { return null; }
+}
+async function ctrlFetchNatif(H, url) {
+  const get = async function(hd) { return await H.request({ url: url, method: 'GET', headers: hd || {}, responseType: 'blob' }); };
+  let r = await get({});
+  if ((r.status === 401 || r.status === 403) && /firebasestorage\.googleapis\.com/.test(url)) {
+    try { const tok = await getAuthToken(); if (tok) r = await get({ 'Authorization': 'Firebase ' + tok }); } catch (e) {}
+  }
+  if (!r || r.status < 200 || r.status >= 300) throw new Error('HTTP ' + (r && r.status));
+  let type = '';
+  const hs = r.headers || {};
+  Object.keys(hs).forEach(function(k){ if (k.toLowerCase() === 'content-type') type = String(hs[k]).split(';')[0].trim(); });
+  let d = r.data;
+  if (d instanceof Blob) return d;
+  if (typeof d !== 'string') throw new Error('Réponse illisible');
+  const bin = atob(d.replace(/^data:[^,]*,/, '').replace(/\s/g, ''));
+  const u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return new Blob([u8], { type: type || 'application/octet-stream' });
+}
 async function ctrlFetch(url) {
   let cache = null;
   try { if (window.caches) cache = await caches.open(CTRL_CACHE); } catch (e) {}
+  const garder = async function(blob) { if (cache) { try { await cache.put(url, new Response(blob, { headers: { 'Content-Type': blob.type || 'application/octet-stream' } })); } catch (e) {} } return blob; };
+  let erreur = null;
+  const H = (/^https?:/i.test(url) && !/cdnjs\.cloudflare\.com/i.test(url)) ? ctrlHttpNatif() : null;
+  if (H) { try { return await garder(await ctrlFetchNatif(H, url)); } catch (e) { erreur = e; } }
   try {
     let r = await fetch(url, { cache: 'no-store' });
     // Lien sans jeton public : on le redemande avec la connexion Firebase.
@@ -9148,11 +9178,10 @@ async function ctrlFetch(url) {
       try { const tok = await getAuthToken(); if (tok) r = await fetch(url, { cache: 'no-store', headers: { 'Authorization': 'Firebase ' + tok } }); } catch (e) {}
     }
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    if (cache) { try { await cache.put(url, r.clone()); } catch (e) {} }
-    return await r.blob();
+    return await garder(await r.blob());
   } catch (e) {
-    if (cache) { const m = await cache.match(url); if (m) return await m.blob(); }
-    throw e;
+    if (cache) { try { const m = await cache.match(url); if (m) return await m.blob(); } catch (e2) {} }
+    throw (erreur && /HTTP/.test(String(erreur.message)) ? erreur : e);
   }
 }
 async function ctrlScript(url, nomGlobal) {
