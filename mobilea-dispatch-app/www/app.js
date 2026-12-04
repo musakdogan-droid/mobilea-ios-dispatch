@@ -9142,7 +9142,11 @@ async function ctrlFetch(url) {
   let cache = null;
   try { if (window.caches) cache = await caches.open(CTRL_CACHE); } catch (e) {}
   try {
-    const r = await fetch(url, { cache: 'no-store' });
+    let r = await fetch(url, { cache: 'no-store' });
+    // Lien sans jeton public : on le redemande avec la connexion Firebase.
+    if ((r.status === 401 || r.status === 403) && /firebasestorage\.googleapis\.com/.test(url)) {
+      try { const tok = await getAuthToken(); if (tok) r = await fetch(url, { cache: 'no-store', headers: { 'Authorization': 'Firebase ' + tok } }); } catch (e) {}
+    }
     if (!r.ok) throw new Error('HTTP ' + r.status);
     if (cache) { try { await cache.put(url, r.clone()); } catch (e) {} }
     return await r.blob();
@@ -9260,8 +9264,8 @@ window.docsControle = async function() {
     + '<div><b>Véhicule :</b> ' + (per.vehLabel ? E(per.vehLabel) + (per.vehJourChoisi ? ' <span style="color:#6b7280">(véhicule du jour)</span>' : '') : '<span style="color:#b45309">véhicule du jour non choisi</span>') + '</div>'
     + '<div style="color:#6b7280;font-size:12px">' + new Date().toLocaleString('fr-FR', { dateStyle: 'full', timeStyle: 'short' }) + '</div></div>';
   if (dispo.length) {
-    h += '<button id="ctrl-pdf-btn" onclick="ctrlPdfComplet()" style="width:100%;background:#111827;color:#fff;border:none;border-radius:12px;padding:14px;font-size:16px;font-weight:800;cursor:pointer;margin-bottom:6px">📑 Tous les documents en un seul PDF</button>'
-      + '<div style="font-size:12px;color:#6b7280;text-align:center;margin-bottom:14px">À montrer ou à envoyer au contrôleur (e-mail, AirDrop…)</div>';
+    h += '<button id="ctrl-pdf-btn" onclick="ctrlPdfComplet()" style="width:100%;background:#111827;color:#fff;border:none;border-radius:12px;padding:14px;font-size:16px;font-weight:800;cursor:pointer;margin-bottom:6px">📑 Ouvrir tous les documents en PDF</button>'
+      + '<div style="font-size:12px;color:#6b7280;text-align:center;margin-bottom:14px">Le PDF s\'ouvre directement : à montrer au contrôleur, ou à enregistrer / envoyer</div>';
   }
   let groupe = '';
   o.docs.forEach(function(d, i){
@@ -9315,74 +9319,137 @@ window.ctrlAfficher = async function(i) {
       + (navigator.onLine !== false ? '<a href="' + E(d.url) + '" target="_blank" rel="noopener" style="color:#2563eb;font-weight:700">Ouvrir le fichier</a>' : '') + '</div>';
   }
 };
-// Un seul PDF : page de garde + chaque document (pages du PDF ou photo).
+// Un seul PDF (04/12/2026) : page de garde + CHAQUE document en image ou en
+// pages PDF. Il s'ouvre tout de suite en plein écran dans l'appli ; « Partager
+// / enregistrer » l'envoie (e-mail, AirDrop, Fichiers…). Les photos passent par
+// un canevas (JPEG) : tous les formats d'image du téléphone sont acceptés.
+async function ctrlEnJpeg(blob) {
+  const u = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise(function(ok, ko){ const i = new Image(); i.onload = function(){ ok(i); }; i.onerror = function(){ ko(new Error('image illisible')); }; i.src = u; });
+    const k = Math.min(1, 2200 / Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height));
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round((img.naturalWidth || img.width) * k)); cv.height = Math.max(1, Math.round((img.naturalHeight || img.height) * k));
+    const g = cv.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(img, 0, 0, cv.width, cv.height);
+    const out = await new Promise(function(ok){ cv.toBlob(ok, 'image/jpeg', 0.86); });
+    if (!out) throw new Error('conversion impossible');
+    return { octets: new Uint8Array(await out.arrayBuffer()), w: cv.width, h: cv.height };
+  } finally { URL.revokeObjectURL(u); }
+}
+function ctrlEstPdf(octets) { return octets.length > 4 && octets[0] === 0x25 && octets[1] === 0x50 && octets[2] === 0x44 && octets[3] === 0x46; }
+async function ctrlConstruirePdf(o, etat) {
+  const PL = await ctrlScript(CTRL_LIBS.pdflib, 'PDFLib');
+  const doc = await PL.PDFDocument.create();
+  const font = await doc.embedFont(PL.StandardFonts.Helvetica), gras = await doc.embedFont(PL.StandardFonts.HelveticaBold);
+  const A4 = [595.28, 841.89];
+  const net = function(s){ return String(s || '').replace(/[^\x20-\x7E -ÿŒœ’–—]/g, '').trim(); };
+  const nom = net(docsNomCh(o.per.moi) || SESSION.name || '');
+  // 1) Les documents d'abord (pour savoir lesquels ont pu être ajoutés).
+  const joints = o.docs.filter(function(d){ return d.url; });
+  const pagesDocs = [], ratés = [];
+  let n = 0;
+  for (const d of joints) {
+    n++; if (etat) etat('Ajout des documents… ' + n + '/' + joints.length);
+    try {
+      const blob = await ctrlFetch(d.url);
+      const octets = new Uint8Array(await blob.arrayBuffer());
+      if (ctrlEstPdf(octets)) {
+        const src = await PL.PDFDocument.load(octets, { ignoreEncryption: true });
+        const pages = await doc.copyPages(src, src.getPageIndices());
+        pagesDocs.push({ d: d, pages: pages });
+      } else {
+        const j = await ctrlEnJpeg(blob);
+        pagesDocs.push({ d: d, jpg: await doc.embedJpg(j.octets) });
+      }
+    } catch (e) { ratés.push({ d: d, err: String(e && e.message || e) }); }
+  }
+  // 2) Page de garde.
+  let garde = doc.addPage(A4), y = 780;
+  const ligne = function(t, f, taille){
+    taille = taille || 12; let txt = net(t);
+    while (txt) {
+      if (y < 50) { garde = doc.addPage(A4); y = 780; }
+      let k = txt.length;
+      while (k > 1 && (f || font).widthOfTextAtSize(txt.slice(0, k), taille) > A4[0] - 100) k--;
+      if (k < txt.length) { const sp = txt.lastIndexOf(' ', k); if (sp > 10) k = sp; }
+      garde.drawText(txt.slice(0, k), { x: 50, y: y, size: taille, font: f || font, color: PL.rgb(0.07, 0.09, 0.15) });
+      y -= taille + 10; txt = txt.slice(k).trim();
+    }
+  };
+  const etatDoc = function(d){ return d.code === 'expire' ? 'EXPIRE le ' + docsFr(d.date) : d.sansDate ? 'valide' : 'valable jusqu\'au ' + docsFr(d.date); };
+  ligne('Documents du chauffeur et du vehicule', gras, 20); y -= 6;
+  ligne('Chauffeur : ' + nom); ligne('Societe : ' + o.per.soc); ligne('Vehicule : ' + (o.per.vehLabel || 'non precise'));
+  ligne('Edite le ' + new Date().toLocaleString('fr-FR')); y -= 10;
+  ligne('Documents joints a la suite :', gras, 13);
+  pagesDocs.forEach(function(x){ ligne('- ' + x.d.nom + ' (' + docsEntNomCourt(x.d.e) + ') : ' + etatDoc(x.d), font, 11); });
+  if (ratés.length) { y -= 6; ligne('Documents non joints (fichier inaccessible) :', gras, 12); ratés.forEach(function(x){ ligne('- ' + x.d.nom + ' (' + docsEntNomCourt(x.d.e) + ')', font, 11); }); }
+  const manquants = o.docs.filter(function(d){ return !d.url && d.obl; });
+  if (manquants.length) { y -= 6; ligne('Non disponibles dans l\'application :', gras, 12); manquants.forEach(function(d){ ligne('- ' + d.nom + ' (' + docsEntNomCourt(d.e) + ')', font, 11); }); }
+  // 3) Pages des documents, dans l'ordre.
+  pagesDocs.forEach(function(x){
+    if (x.pages) { x.pages.forEach(function(p){ doc.addPage(p); }); return; }
+    const page = doc.addPage(A4), img = x.jpg;
+    page.drawText(net(x.d.nom + ' - ' + docsEntNomCourt(x.d.e) + ' - ' + etatDoc(x.d)), { x: 36, y: A4[1] - 36, size: 11, font: gras });
+    const k = Math.min((A4[0] - 60) / img.width, (A4[1] - 80) / img.height);
+    page.drawImage(img, { x: (A4[0] - img.width * k) / 2, y: A4[1] - 50 - img.height * k, width: img.width * k, height: img.height * k });
+  });
+  const octets = await doc.save();
+  return { fichier: new File([octets], 'documents-' + docsSlug(nom || 'chauffeur') + '.pdf', { type: 'application/pdf' }), octets: octets, ratés: ratés, joints: pagesDocs.length };
+}
 window.ctrlPdfComplet = async function() {
   const o = window._ctrl; if (!o) return;
-  const btn = document.getElementById('ctrl-pdf-btn');
-  const lbl = btn ? btn.textContent : '';
-  if (btn) { btn.disabled = true; btn.textContent = '⏳ Préparation du PDF…'; }
+  const old = document.getElementById('ctrl-pdf-ov'); if (old) old.remove();
+  const ov = document.createElement('div');
+  ov.id = 'ctrl-pdf-ov';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:710;background:#525659;display:flex;flex-direction:column';
+  ov.innerHTML = '<div style="display:flex;align-items:center;gap:8px;padding:calc(10px + env(safe-area-inset-top, 0px)) 12px 10px;background:#ffffff;border-bottom:1px solid #e5e7eb;flex-wrap:wrap">'
+    + '<button onclick="document.getElementById(\'ctrl-pdf-ov\').remove()" style="background:#f3f4f6;border:none;border-radius:10px;padding:9px 12px;font-size:15px;font-weight:700;color:#111827;cursor:pointer">✕ Fermer</button>'
+    + '<div id="ctrl-pdf-etat" style="flex:1;min-width:120px;font-size:13px;color:#374151;font-weight:600">Préparation du PDF…</div>'
+    + '<button id="ctrl-pdf-partager" disabled onclick="ctrlPdfPartager()" style="background:#2563eb;color:#fff;border:none;border-radius:10px;padding:9px 12px;font-size:14px;font-weight:800;cursor:pointer;opacity:.5">⬇️ Enregistrer / partager</button>'
+    + '</div><div id="ctrl-pdf-pages" style="flex:1;overflow:auto;padding:12px 10px calc(20px + env(safe-area-inset-bottom, 0px));-webkit-overflow-scrolling:touch"></div>';
+  document.body.appendChild(ov);
+  const etat = function(t){ const e = document.getElementById('ctrl-pdf-etat'); if (e) e.textContent = t; };
   try {
-    const PL = await ctrlScript(CTRL_LIBS.pdflib, 'PDFLib');
-    const doc = await PL.PDFDocument.create();
-    const font = await doc.embedFont(PL.StandardFonts.Helvetica), gras = await doc.embedFont(PL.StandardFonts.HelveticaBold);
-    const A4 = [595.28, 841.89];
-    const net = function(s){ return String(s || '').replace(/[^\x20-\x7E -ÿŒœ’–—]/g, '').trim(); };
-    const nom = net(docsNomCh(o.per.moi) || SESSION.name || '');
-    let garde = doc.addPage(A4);
-    let y = 780;
-    const ligne = function(t, f, taille){
-      taille = taille || 12;
-      let txt = net(t);
-      while (txt) {
-        if (y < 50) { garde = doc.addPage(A4); y = 780; }
-        let n = txt.length;
-        while (n > 1 && (f || font).widthOfTextAtSize(txt.slice(0, n), taille) > A4[0] - 100) n--;
-        if (n < txt.length) { const sp = txt.lastIndexOf(' ', n); if (sp > 10) n = sp; }
-        garde.drawText(txt.slice(0, n), { x: 50, y: y, size: taille, font: f || font, color: PL.rgb(0.07, 0.09, 0.15) });
-        y -= taille + 10; txt = txt.slice(n).trim();
+    const r = await ctrlConstruirePdf(o, etat);
+    window._ctrlPdf = r;
+    const b = document.getElementById('ctrl-pdf-partager'); if (b) { b.disabled = false; b.style.opacity = '1'; }
+    etat(r.joints + ' document(s) dans le PDF' + (r.ratés.length ? ' — ' + r.ratés.length + ' inaccessible(s)' : ''));
+    if (r.ratés.length) showToast('Non ajouté(s) : ' + r.ratés.map(function(x){ return x.d.nom + ' (' + x.err + ')'; }).join(', '), true);
+    // Ouverture immédiate : pages du PDF dessinées à l'écran.
+    const zone = document.getElementById('ctrl-pdf-pages'); if (!zone) return;
+    try {
+      const lib = await ctrlPdfjs();
+      const pdf = await lib.getDocument({ data: r.octets.slice(0) }).promise;
+      const larg = Math.min(900, Math.max(280, (zone.clientWidth || 340) - 20));
+      for (let p = 1; p <= pdf.numPages; p++) {
+        if (!document.getElementById('ctrl-pdf-pages')) return;
+        const page = await pdf.getPage(p);
+        const v1 = page.getViewport({ scale: 1 });
+        const vp = page.getViewport({ scale: (larg / v1.width) * Math.min(2, window.devicePixelRatio || 1) });
+        const cv = document.createElement('canvas'); cv.width = vp.width; cv.height = vp.height;
+        cv.style.cssText = 'display:block;width:' + larg + 'px;max-width:100%;height:auto;margin:0 auto 12px;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.35)';
+        zone.appendChild(cv);
+        await page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
       }
-    };
-    ligne('Documents du chauffeur et du vehicule', gras, 20); y -= 6;
-    ligne('Chauffeur : ' + nom); ligne('Societe : ' + o.per.soc); ligne('Vehicule : ' + (o.per.vehLabel || 'non precise'));
-    ligne('Edite le ' + new Date().toLocaleString('fr-FR')); y -= 10;
-    ligne('Documents joints :', gras, 13);
-    const joints = o.docs.filter(function(d){ return d.url; });
-    joints.forEach(function(d){ ligne('- ' + d.nom + ' (' + docsEntNomCourt(d.e) + ') : ' + (d.code === 'expire' ? 'expire le ' + docsFr(d.date) : d.sansDate ? 'sans date d\'expiration' : 'valable jusqu\'au ' + docsFr(d.date)), font, 11); });
-    const manquants = o.docs.filter(function(d){ return !d.url && d.obl; });
-    if (manquants.length) { y -= 6; ligne('Non disponibles dans l\'application :', gras, 12); manquants.forEach(function(d){ ligne('- ' + d.nom + ' (' + docsEntNomCourt(d.e) + ')', font, 11); }); }
-    let echecs = 0;
-    for (const d of joints) {
-      try {
-        const blob = await ctrlFetch(d.url);
-        const type = ctrlType(d, blob), octets = new Uint8Array(await blob.arrayBuffer());
-        if (type === 'pdf') {
-          const src = await PL.PDFDocument.load(octets, { ignoreEncryption: true });
-          const pages = await doc.copyPages(src, src.getPageIndices());
-          pages.forEach(function(p){ doc.addPage(p); });
-        } else {
-          const img = (blob.type === 'image/png') ? await doc.embedPng(octets) : await doc.embedJpg(octets);
-          const page = doc.addPage(A4);
-          page.drawText(net(d.nom + ' - ' + docsEntNomCourt(d.e)), { x: 40, y: A4[1] - 40, size: 12, font: gras });
-          const k = Math.min((A4[0] - 80) / img.width, (A4[1] - 100) / img.height, 1.5);
-          page.drawImage(img, { x: (A4[0] - img.width * k) / 2, y: A4[1] - 60 - img.height * k, width: img.width * k, height: img.height * k });
-        }
-      } catch (e) { echecs++; }
-    }
-    const octets = await doc.save();
-    const nomFichier = 'documents-' + docsSlug(nom || 'chauffeur') + '.pdf';
-    const fichier = new File([octets], nomFichier, { type: 'application/pdf' });
-    if (echecs) showToast(echecs + ' document(s) n\'ont pas pu être ajoutés au PDF', true);
-    let partage = false;
-    try { if (navigator.canShare && navigator.canShare({ files: [fichier] })) { await navigator.share({ files: [fichier], title: 'Documents ' + nom }); partage = true; } } catch (e) { if (e && e.name === 'AbortError') partage = true; }
-    if (!partage) {
-      const u = URL.createObjectURL(fichier);
-      const a = document.createElement('a'); a.href = u; a.download = nomFichier; a.target = '_blank'; document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(function(){ URL.revokeObjectURL(u); }, 60000);
+    } catch (e) {
+      // Sans lecteur intégré : ouverture du fichier par le téléphone.
+      const u = URL.createObjectURL(r.fichier);
+      zone.innerHTML = '<div style="color:#fff;text-align:center;padding:30px 10px;font-size:15px">Le PDF est prêt.<br><br><a href="' + u + '" target="_blank" rel="noopener" style="color:#fff;font-weight:800;text-decoration:underline">Ouvrir le PDF</a></div>';
     }
   } catch (e) {
-    showToast('PDF impossible à préparer' + (navigator.onLine === false ? ' sans réseau la première fois' : '') + ' — affichez les documents un par un', true);
+    etat('PDF impossible à préparer' + (navigator.onLine === false ? ' (pas de réseau)' : '') + ' : ' + String(e && e.message || e));
   }
-  if (btn) { btn.disabled = false; btn.textContent = lbl; }
+};
+// Envoi / enregistrement (geste de l'utilisateur : la feuille de partage s'ouvre).
+window.ctrlPdfPartager = async function() {
+  const r = window._ctrlPdf; if (!r) return;
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [r.fichier] })) { await navigator.share({ files: [r.fichier], title: r.fichier.name }); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  const u = URL.createObjectURL(r.fichier);
+  const a = document.createElement('a'); a.href = u; a.download = r.fichier.name; a.target = '_blank'; a.rel = 'noopener';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function(){ URL.revokeObjectURL(u); }, 120000);
 };
 
 // ── Côté sous-traitant : menu « Mes documents » + alerte ────────────────────
