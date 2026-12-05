@@ -3151,7 +3151,92 @@ function hideEmptyNavSections() {
   });
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+//  MARQUE « BLACK LIMOUSINE » — même application, même base, habillée aux
+//  couleurs de Black Limousine (noir & blanc). Activée par la balise
+//  <meta name="mobilea-marque" content="blacklimousine"> de son fichier HTML.
+//  Données séparées : seuls les comptes de la société Black Limousine (son
+//  gérant, avec son espace privé, et ses chauffeurs) peuvent se connecter.
+// ═══════════════════════════════════════════════════════════════════════════
+function marqueApp() {
+  try { const m = document.querySelector('meta[name="mobilea-marque"]'); return m ? String(m.content || '').trim().toLowerCase() : ''; }
+  catch (e) { return ''; }
+}
+function estMarqueBL() { return marqueApp() === 'blacklimousine'; }
+function compteBlackLimousine(s) {
+  return !!(s && s.role === 'chauffeur' && /black\s*-?\s*limousine/i.test(String(s.socNom || '')));
+}
+function marqueAppliquer() {
+  if (!estMarqueBL()) return;
+  const html = document.documentElement;
+  if (html.classList.contains('marque-bl')) return;
+  html.classList.add('marque-bl');
+  if (!document.getElementById('bl-style')) {
+    const st = document.createElement('style');
+    st.id = 'bl-style';
+    st.textContent = [
+      'html.marque-bl{--gold:#111111;--gold2:#3a3a3a;--gold-dim:rgba(0,0,0,0.08);--gold-glow:rgba(0,0,0,0.04)}',
+      'html.marque-bl #loading,html.marque-bl #login{background:#000!important}',
+      'html.marque-bl #loading .ld-ring{border-color:#333;border-top-color:#fff}',
+      'html.marque-bl #loading div{color:#fff!important}',
+      'html.marque-bl #login .llogo .brand{color:#fff!important;letter-spacing:3px}',
+      'html.marque-bl #login .llogo .sub{color:#bdbdbd!important}',
+      'html.marque-bl #login .llogo a,html.marque-bl #rgpd-login-footer{color:#9e9e9e!important}',
+      'html.marque-bl .sb-brand{letter-spacing:2px}',
+      'html.marque-bl #bl-logo{width:150px;height:150px;display:block;margin:0 auto 12px;border-radius:28px;object-fit:cover}'
+    ].join('\n');
+    (document.head || document.body).appendChild(st);
+  }
+  const txt = function(sel, t){ document.querySelectorAll(sel).forEach(function(e){ e.textContent = t; }); };
+  txt('#login .llogo .brand', 'BLACK LIMOUSINE');
+  txt('#login .llogo .sub', 'Chauffeur privé');
+  txt('.sb-brand', 'BLACK LIMOUSINE');
+  txt('.sb-sub', 'Chauffeur privé');
+  try {
+    const ld = document.querySelectorAll('#loading > div:not(.ld-ring)');
+    if (ld[0]) ld[0].textContent = 'BLACK LIMOUSINE';
+    if (ld[1]) ld[1].textContent = 'Chauffeur privé';
+  } catch (e) {}
+  const brand = document.querySelector('#login .llogo .brand');
+  if (brand && !document.getElementById('bl-logo')) {
+    const img = document.createElement('img');
+    img.id = 'bl-logo'; img.src = 'icons/bl-logo.png'; img.alt = 'Black Limousine';
+    brand.parentNode.insertBefore(img, brand);
+  }
+  const pied = document.getElementById('rgpd-login-footer');
+  if (pied) pied.innerHTML = 'En vous connectant, vous acceptez notre <a href="https://mobilea-6tg.pages.dev/privacy-black-limousine.html" target="_blank" style="text-decoration:underline">politique de confidentialité</a>.<br>Black Limousine · 28 rue Paul Barennes, 77100 Meaux';
+  try {
+    const t = document.querySelector('#pane-chauffeur > div');
+    if (t && /Connexion Chauffeur/.test(t.textContent)) t.textContent = 'Connexion';
+    const t2 = t && t.nextElementSibling;
+    if (t2 && /Email et mot de passe/.test(t2.textContent)) t2.textContent = 'Gérant ou chauffeur Black Limousine — email et mot de passe';
+  } catch (e) {}
+  try { document.title = 'Black Limousine — Chauffeur privé'; } catch (e) {}
+}
+window.estMarqueBL = estMarqueBL;
+window.compteBlackLimousine = compteBlackLimousine;
+window.marqueAppliquer = marqueAppliquer;
+// Dans l'app Black Limousine, un compte qui n'est pas de la société Black
+// Limousine est refusé : il ne doit voir ni les données de MOBILEA, ni celles
+// d'une autre société.
+function marqueRefuserCompte() {
+  if (!estMarqueBL() || compteBlackLimousine(SESSION)) return false;
+  try { _doLogoutMaintenant(); } catch (e) {}
+  const msg = 'Ce compte n\'appartient pas à Black Limousine. Utilisez l\'application MOBILEA.';
+  try {
+    const box = document.querySelector('#login .lbody');
+    let el = document.getElementById('bl-refus');
+    if (!el && box) { el = document.createElement('div'); el.id = 'bl-refus'; el.style.cssText = 'background:#fdecea;color:#b71c1c;border-radius:8px;padding:10px 12px;font-size:13px;font-weight:600;margin-bottom:12px'; box.insertBefore(el, box.firstChild); }
+    if (el) el.textContent = msg;
+  } catch (e) {}
+  try { showToast(msg, true); } catch (e) {}
+  return true;
+}
+window.marqueRefuserCompte = marqueRefuserCompte;
+
 function startApp() {
+  // App Black Limousine : seuls les comptes de la société Black Limousine.
+  if (marqueRefuserCompte()) return;
   // Identifiant de compte client : il n'était jamais renseigné, donc les
   // courses n'étaient pas reliées au compte et les notifications au client
   // (« chauffeur en route », « arrivé »…) ne partaient jamais. On prend son
@@ -27741,6 +27826,7 @@ function applyLoginMode() {
   }
 }
 window.addEventListener('hashchange', applyLoginMode);
+try { marqueAppliquer(); } catch(e){}
 applyLoginMode();
 window.switchTab=switchTab;
 
@@ -29204,6 +29290,13 @@ window.importExcel = async function(input) {
 (function() {
   // Changer le manifest selon le rôle (URL hash)
   function setManifest() {
+    // App Black Limousine : son propre manifeste, son icône et son nom.
+    if (typeof estMarqueBL === 'function' && estMarqueBL()) {
+      const mEl = document.getElementById('pwa-manifest'); if (mEl) mEl.href = 'manifest-bl.json';
+      const iEl = document.querySelector('link[rel="icon"][sizes="192x192"]'); if (iEl) iEl.href = 'icons/bl-192.png';
+      document.title = 'Black Limousine — Chauffeur privé';
+      return;
+    }
     const hash = (location.hash || '').replace('#', '').toLowerCase();
     const params = new URLSearchParams(location.search);
     let manifest = '/manifest-chauffeur.json';
