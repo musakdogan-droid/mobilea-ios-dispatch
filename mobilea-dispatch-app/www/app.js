@@ -3163,6 +3163,13 @@ function marqueApp() {
   catch (e) { return ''; }
 }
 function estMarqueBL() { return marqueApp() === 'blacklimousine'; }
+// Variante « Dispatch » de l'app Black Limousine (balise
+// <meta name="mobilea-marque-app" content="dispatch">) : réservée au gérant.
+function marqueVariante() {
+  try { const m = document.querySelector('meta[name="mobilea-marque-app"]'); return m ? String(m.content || '').trim().toLowerCase() : ''; }
+  catch (e) { return ''; }
+}
+function estMarqueBLDispatch() { return estMarqueBL() && marqueVariante() === 'dispatch'; }
 function compteBlackLimousine(s) {
   return !!(s && s.role === 'chauffeur' && /black\s*-?\s*limousine/i.test(String(s.socNom || '')));
 }
@@ -3188,14 +3195,16 @@ function marqueAppliquer() {
     (document.head || document.body).appendChild(st);
   }
   const txt = function(sel, t){ document.querySelectorAll(sel).forEach(function(e){ e.textContent = t; }); };
+  const dsp = estMarqueBLDispatch();
+  const sousTitre = dsp ? 'Dispatch' : 'Chauffeur privé';
   txt('#login .llogo .brand', 'BLACK LIMOUSINE');
-  txt('#login .llogo .sub', 'Chauffeur privé');
+  txt('#login .llogo .sub', sousTitre);
   txt('.sb-brand', 'BLACK LIMOUSINE');
-  txt('.sb-sub', 'Chauffeur privé');
+  txt('.sb-sub', sousTitre);
   try {
     const ld = document.querySelectorAll('#loading > div:not(.ld-ring)');
     if (ld[0]) ld[0].textContent = 'BLACK LIMOUSINE';
-    if (ld[1]) ld[1].textContent = 'Chauffeur privé';
+    if (ld[1]) ld[1].textContent = sousTitre;
   } catch (e) {}
   const brand = document.querySelector('#login .llogo .brand');
   if (brand && !document.getElementById('bl-logo')) {
@@ -3209,9 +3218,9 @@ function marqueAppliquer() {
     const t = document.querySelector('#pane-chauffeur > div');
     if (t && /Connexion Chauffeur/.test(t.textContent)) t.textContent = 'Connexion';
     const t2 = t && t.nextElementSibling;
-    if (t2 && /Email et mot de passe/.test(t2.textContent)) t2.textContent = 'Gérant ou chauffeur Black Limousine — email et mot de passe';
+    if (t2 && /Email et mot de passe/.test(t2.textContent)) t2.textContent = dsp ? 'Gérant Black Limousine — email et mot de passe' : 'Gérant ou chauffeur Black Limousine — email et mot de passe';
   } catch (e) {}
-  try { document.title = 'Black Limousine — Chauffeur privé'; } catch (e) {}
+  try { document.title = dsp ? 'Black Limousine — Dispatch' : 'Black Limousine — Chauffeur privé'; } catch (e) {}
 }
 window.estMarqueBL = estMarqueBL;
 window.compteBlackLimousine = compteBlackLimousine;
@@ -3220,9 +3229,15 @@ window.marqueAppliquer = marqueAppliquer;
 // Limousine est refusé : il ne doit voir ni les données de MOBILEA, ni celles
 // d'une autre société.
 function marqueRefuserCompte() {
-  if (!estMarqueBL() || compteBlackLimousine(SESSION)) return false;
+  if (!estMarqueBL()) return false;
+  const estBL = compteBlackLimousine(SESSION);
+  const estGerantBL = estBL && (SESSION.gerant === true || SESSION.gerantPro === true);
+  // App Dispatch : gérant seulement. App chauffeur : gérant et chauffeurs.
+  if (estMarqueBLDispatch() ? estGerantBL : estBL) return false;
   try { _doLogoutMaintenant(); } catch (e) {}
-  const msg = 'Ce compte n\'appartient pas à Black Limousine. Utilisez l\'application MOBILEA.';
+  const msg = (estBL && estMarqueBLDispatch())
+    ? 'Black Limousine Dispatch est réservée au gérant. Chauffeurs : utilisez l\'application Black Limousine.'
+    : 'Ce compte n\'appartient pas à Black Limousine. Utilisez l\'application MOBILEA.';
   try {
     const box = document.querySelector('#login .lbody');
     let el = document.getElementById('bl-refus');
@@ -3233,10 +3248,24 @@ function marqueRefuserCompte() {
   return true;
 }
 window.marqueRefuserCompte = marqueRefuserCompte;
+window.estMarqueBLDispatch = estMarqueBLDispatch;
+// App Black Limousine Dispatch : à l'ouverture, aller directement sur
+// « Mon dispatch » du gérant (ou son tableau de bord à défaut).
+function marqueAccueil() {
+  if (!estMarqueBLDispatch()) return;
+  let n = 0;
+  const essai = function() {
+    const b = document.querySelector('#main-nav .ni[data-p="gerant-agenda"]') || document.querySelector('#main-nav .ni[data-p="gerant-dashboard"]');
+    if (b && b.offsetParent !== null) { try { b.click(); } catch (e) {} return; }
+    if (++n < 20) setTimeout(essai, 500);
+  };
+  setTimeout(essai, 800);
+}
 
 function startApp() {
   // App Black Limousine : seuls les comptes de la société Black Limousine.
   if (marqueRefuserCompte()) return;
+  try { marqueAccueil(); } catch (e) {}
   // Identifiant de compte client : il n'était jamais renseigné, donc les
   // courses n'étaient pas reliées au compte et les notifications au client
   // (« chauffeur en route », « arrivé »…) ne partaient jamais. On prend son
@@ -9710,6 +9739,8 @@ function vjVerifierOuverture() {
     if (!SESSION || SESSION.role !== 'chauffeur') return;
     const ch = maFicheChauffeur(); if (!ch) return;
     if (ch.pointeuse === true) return;            // demandé au bouton « Je commence »
+    // App Black Limousine Dispatch : le gérant y dispatche, il ne conduit pas.
+    if (typeof estMarqueBLDispatch === 'function' && estMarqueBLDispatch()) return;
     if (vjChoisi(ch) || document.getElementById('vj-ov')) return;
     vjOuvrir({ fermable: false });
   } catch (e) {}
@@ -29294,7 +29325,7 @@ window.importExcel = async function(input) {
     if (typeof estMarqueBL === 'function' && estMarqueBL()) {
       const mEl = document.getElementById('pwa-manifest'); if (mEl) mEl.href = 'manifest-bl.json';
       const iEl = document.querySelector('link[rel="icon"][sizes="192x192"]'); if (iEl) iEl.href = 'icons/bl-192.png';
-      document.title = 'Black Limousine — Chauffeur privé';
+      document.title = (typeof estMarqueBLDispatch === 'function' && estMarqueBLDispatch()) ? 'Black Limousine — Dispatch' : 'Black Limousine — Chauffeur privé';
       return;
     }
     const hash = (location.hash || '').replace('#', '').toLowerCase();
