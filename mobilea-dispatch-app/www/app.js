@@ -30090,7 +30090,7 @@ function gBandeauPrive(txt) {
 // ═══════════════════════════════════════════════════════════════════════════
 //  STOCKAGE PRIVÉ  /gerant_data/{uid}
 // ═══════════════════════════════════════════════════════════════════════════
-const GP = { uid:'', clients:[], tarifs:[], priv:{}, factures:[], compteurs:{}, partenaires:[], parametres:{}, journal:[], pointages:{}, at:0, erreur:null };
+const GP = { uid:'', clients:[], tarifs:[], priv:{}, factures:[], compteurs:{}, partenaires:[], parametres:{}, journal:[], pointages:{}, acces:[], at:0, erreur:null };
 
 async function gpCharger(force) {
   const uid = gUid();
@@ -30108,7 +30108,9 @@ async function gpCharger(force) {
     GP.parametres = (d && d.parametres) || {};
     GP.journal = gArr(d && d.journal).sort(function(a,b){ return String(b.at||'').localeCompare(String(a.at||'')); });
     GP.pointages = (d && d.pointages) || {};
+    GP.acces = gArr(d && d.clients_acces);   // accès « espace client » de SES clients
     GP.at = Date.now(); GP.erreur = null;
+    try { if (GP.acces.length && typeof gcSurveiller === 'function') gcSurveiller(); } catch(e) {}
   } catch(e) {
     GP.erreur = (e && (e.status === 401 || e.status === 403)) ? 'refus' : 'reseau';
   }
@@ -30125,7 +30127,14 @@ function gErreurPrive() {
 // Superpose les champs privés (prix client, client facturé…) sur un transfert.
 function gPrivFusion(c) {
   if (!c || !c._id) return c;
-  const p = GP.priv[c._id];
+  let p = GP.priv[c._id];
+  // Demande faite par un client depuis son espace : son identité vient du
+  // champ gClient (le prix sera fixé par le gérant en modifiant le transfert).
+  if (!p && c.gClient && String(c.gClient).indexOf(gUid() + '_') === 0) {
+    const cid = String(c.gClient).slice(gUid().length + 1);
+    const cl = GP.clients.find(function(x){ return x._id === cid; });
+    p = { clientId: cid, clientNom: cl ? (cl.nom || '') : '', demandeClient: true };
+  }
   if (!p) return c;
   const o = Object.assign({}, c);
   if (p.prix != null && !(parseFloat(c.prix) > 0)) o.prix = p.prix;
@@ -30162,8 +30171,10 @@ function gPrivPreparer(base, paiementBord) {
 }
 async function gPrivEnregistrer(courseId, priv) {
   if (!courseId || !priv) return;
+  const ancien = GP.priv[courseId] || null;
   await gRest('PUT', gpChemin('courses_priv/' + courseId), priv);
   GP.priv[courseId] = priv;
+  try { if (typeof gcSynchroCourse === 'function') await gcSynchroCourse(courseId, priv, ancien); } catch(e) {}
 }
 window.gPrivPreparer = gPrivPreparer; window.gPrivEnregistrer = gPrivEnregistrer;
 
@@ -30395,7 +30406,7 @@ function gaDessiner() {
       const jourC = GA.filtre === 'attribuer' ? (new Date(c.datetime).toLocaleDateString('fr-FR', { day:'numeric', month:'short' }) + ' ') : '';
       const terms = c.terminaux ? String(c.terminaux).replace(/CDG/g,'') : '';
       const trajet = raccourcirLieu(c.depart || c.lieu || '?') + ' / ' + raccourcirLieu(c.arrivee || '?') + (terms ? ' / ' + terms : '');
-      const quiPaie = (c._priv && c._priv.clientNom) ? c._priv.clientNom : (c.client || gaNomPassager(c));
+      const quiPaie = ((c.source === 'client_gerant' && c.statut === 'nouvelle') ? '🙋 Demande · ' : '') + ((c._priv && c._priv.clientNom) ? c._priv.clientNom : (c.client || gaNomPassager(c)));
       const pax = Math.max((c.passagers && c.passagers.length) || 0, parseInt(c.pax) || 1);
       const special = (!gaActif(c) || (!c.chauffeur && st.lab !== 'À attribuer')) ? st.lab : '';
       const ligne3 = c.chauffeur ? ('<span style="font-weight:500">👤 ' + E(c.chauffeur) + '</span>' + (special ? ' <span style="opacity:0.8">· ' + E(special) + '</span>' : ''))
@@ -30493,6 +30504,7 @@ window.gaDetail = function(id) {
   const tel = pass.tel || c.tel || '';
   const ligne = function(a, b){ return b ? '<div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #f1f3f5;font-size:14px"><span style="color:#6b7280;flex-shrink:0">' + a + '</span><span style="font-weight:600;text-align:right;word-break:break-word">' + b + '</span></div>' : ''; };
   let h = '<div style="display:inline-block;background:' + st.bg + ';color:#fff;border-radius:8px;padding:4px 10px;font-size:12px;font-weight:700;margin-bottom:8px">' + E(st.lab) + '</div>'
+    + (c.source === 'client_gerant' ? '<div style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:8px 10px;font-size:13px;margin-bottom:8px">🙋 Demande faite par <b>' + E(c.createdBy || p.clientNom || 'votre client') + '</b> depuis son espace client' + (c.statut === 'nouvelle' ? ' — fixez le prix avec « Modifier », puis attribuez un chauffeur.' : '.') + '</div>' : '')
     + ligne('Date', c.datetime ? E(new Date(c.datetime).toLocaleString('fr-FR', { weekday:'short', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit' })) : '')
     + ligne('Départ', E(c.depart || c.lieu || ''))
     + ligne('Arrivée', E(c.arrivee || ''))
@@ -30521,9 +30533,10 @@ window.gaDetail = function(id) {
       + gBtn('✏️ Modifier', 'gaModifier(\'' + id + '\')', '#2563eb')
       + gBtn('📄 Dupliquer', 'gaDupliquer(\'' + id + '\')', '#0891b2')
       + gBtn(p.st ? '🔗 Lien sous-traitant' : '🔗 Lien externe', 'gaLien(\'' + id + '\')', '#475569')
+      + gBtn('📲 Suivi passager', 'gaSuivi(\'' + id + '\')', '#0f766e')
       + gBtn('🗑 Annuler', 'gaAnnuler(\'' + id + '\')', '#dc2626');
   } else if (actif) {
-    h += gBtn('✏️ Modifier', 'gaModifier(\'' + id + '\')', '#2563eb') + gBtn('📄 Dupliquer', 'gaDupliquer(\'' + id + '\')', '#0891b2');
+    h += gBtn('✏️ Modifier', 'gaModifier(\'' + id + '\')', '#2563eb') + gBtn('📄 Dupliquer', 'gaDupliquer(\'' + id + '\')', '#0891b2') + gBtn('📲 Suivi passager', 'gaSuivi(\'' + id + '\')', '#0f766e');
   } else {
     h += gBtn('✏️ Prix / client', 'gaModifier(\'' + id + '\')', '#2563eb') + gBtn('📄 Dupliquer', 'gaDupliquer(\'' + id + '\')', '#0891b2');
     if (G_MORTS.indexOf(c.statut) >= 0) h += gBtn('🗑 Supprimer', 'gaSupprimer(\'' + id + '\')', '#dc2626');
@@ -30554,6 +30567,7 @@ window.gaSupprimer = async function(id) {
   if (!confirm('Supprimer définitivement ce transfert annulé ?')) return;
   try {
     await fbDelete('courses', id);
+    try { const pv = GP.priv[id]; if (pv && pv.clientId && typeof gcClientAAcces === 'function' && gcClientAAcces(pv.clientId)) await gRest('DELETE', 'gclient_prix/' + gcCle(pv.clientId) + '/' + id); } catch(e) {}
     try { await gRest('DELETE', gpChemin('courses_priv/' + id)); delete GP.priv[id]; } catch(e) {}
     gSheetFermer('ga-sheet'); gJT('Transfert supprimé', (typeof id === 'string') ? id : '');
   } catch(e) { showToast('Suppression impossible', true); }
@@ -30916,6 +30930,9 @@ function gclDessiner() {
   if (GT.client && !GP.clients.some(function(c){ return c._id === GT.client; })) GT.client = '';
   root.innerHTML = gBandeauPrive('Vos clients et vos tarifs ne sont visibles que par vous — ni MOBILEA, ni les chauffeurs, ni un autre gérant n\'y ont accès.')
     + (err ? '<div style="background:var(--red-dim);color:var(--red);border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px">⚠️ ' + E(err) + '</div>' : '')
+    + '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--card);border:1px solid var(--border2);border-radius:12px;padding:10px 12px;margin-bottom:12px;font-size:13px">'
+    +   '<span style="font-size:18px">🔑</span><span style="flex:1;min-width:200px"><b>Espace client</b> — donnez à vos clients un accès pour suivre leurs transferts et leur chauffeur en direct, et commander. Bouton <i class="fas fa-user-lock"></i> sur la ligne du client.</span>'
+    +   '<button class="btn btn-ghost btn-sm" onclick="gcCopierLien()">📋 Copier le lien de connexion</button></div>'
     + '<div class="sec"><div class="sec-h"><div class="sec-t"><i class="fas fa-users"></i> Clients</div><div class="sec-a">'
     +   '<div class="sbw"><i class="fas fa-search"></i><input type="text" placeholder="Rechercher..." value="' + E(window._gclQ || '') + '" oninput="window._gclQ=this.value;gclListe()" maxlength="200"></div>'
     +   '<button class="btn btn-p btn-sm" onclick="gclEditer(\'\')"><i class="fas fa-plus"></i> Ajouter</button></div></div>'
@@ -30952,12 +30969,259 @@ window.gclListe = function() {
       + '<td style="font-size:11px;white-space:nowrap">' + E(c.tel || '—') + '</td>'
       + '<td style="font-size:11px">' + E(c.email || '—') + '</td>'
       + '<td>' + (c.siret ? '<div style="font-size:10px;color:var(--muted2)">SIRET: ' + E(c.siret) + '</div>' : '') + (c.tva ? '<div style="font-size:10px;color:var(--muted2)">TVA: ' + E(c.tva) + '</div>' : '') + (c.adresse ? '<div style="font-size:10px;color:var(--muted2)">📍 ' + E(c.adresse) + '</div>' : '') + ((!c.siret && !c.tva && !c.adresse) ? '<span style="font-size:11px;color:var(--muted)">—</span>' : '') + '</td>'
-      + '<td style="white-space:nowrap"><div style="font-size:12px;font-weight:700">' + mes.length + ' transfert' + (mes.length > 1 ? 's' : '') + '</div><div style="font-size:10px;color:var(--gold)">' + gEur(ca) + ' CA</div><div style="font-size:10px;color:var(--muted)">' + nbT + ' tarif' + (nbT > 1 ? 's' : '') + '</div></td>'
-      + '<td style="white-space:nowrap"><button class="btn btn-ghost btn-xs" onclick="gclEditer(\'' + c._id + '\')" title="Modifier" aria-label="Modifier"><i class="fas fa-edit"></i></button> '
+      + '<td style="white-space:nowrap"><div style="font-size:12px;font-weight:700">' + mes.length + ' transfert' + (mes.length > 1 ? 's' : '') + '</div><div style="font-size:10px;color:var(--gold)">' + gEur(ca) + ' CA</div><div style="font-size:10px;color:var(--muted)">' + nbT + ' tarif' + (nbT > 1 ? 's' : '') + '</div>' + (gcAcces(c._id).length ? '<div style="font-size:10px;color:var(--green)">🔑 ' + gcAcces(c._id).length + ' accès espace client</div>' : '') + '</td>'
+      + '<td style="white-space:nowrap"><button class="btn btn-ghost btn-xs" onclick="gcGerer(\'' + c._id + '\')" title="Espace client (accès de ce client)" aria-label="Espace client"><i class="fas fa-user-lock"></i></button> '
+      +   '<button class="btn btn-ghost btn-xs" onclick="gclEditer(\'' + c._id + '\')" title="Modifier" aria-label="Modifier"><i class="fas fa-edit"></i></button> '
       +   '<button class="btn btn-ghost btn-xs" onclick="gtChoisir(\'' + c._id + '\',true)" title="Sa grille tarifaire" aria-label="Grille tarifaire"><i class="fas fa-euro-sign"></i></button> '
       +   '<button class="btn btn-ghost btn-xs" onclick="gclSupprimer(\'' + c._id + '\')" title="Supprimer" aria-label="Supprimer" style="color:var(--red)"><i class="fas fa-trash"></i></button></td></tr>';
   }).join('');
 };
+// ═══════════════════════════════════════════════════════════════════════════
+//  ESPACE CLIENT DU GÉRANT  (comptes d'accès pour SES clients)
+//  Le client se connecte sur espace-client.html (au nom de la société du
+//  gérant) : il voit SES transferts, son prix, le chauffeur en direct, et peut
+//  demander un transfert (il arrive dans « Mon dispatch » du gérant).
+//  Cloisonnement serveur (règles Firebase) :
+//   • /gclient_acces/{uidClient} = { gerant, cle, … }   (écrit par le gérant)
+//   • /roles/{uidClient} = 'client_gerant'
+//   • transfert : champ gClient = cle (uidGérant_idClient) → seul ce client le lit
+//   • /gclient_prix/{cle}/{idTransfert} = { prix }  (le prix client, jamais
+//     dans le transfert public que les chauffeurs lisent)
+// ═══════════════════════════════════════════════════════════════════════════
+const GC_PAGE = 'https://mobilea-6tg.pages.dev/espace-client.html';
+function gcCle(clientId) { const u = gUid(); return (u && clientId) ? u + '_' + clientId : ''; }
+function gcLien() { const soc = (SESSION && SESSION.socNom || '').trim(); return GC_PAGE + (soc ? '?s=' + encodeURIComponent(soc) : ''); }
+function gcAcces(clientId) { return (GP.acces || []).filter(function(a){ return a.clientId === clientId; }); }
+function gcClientAAcces(clientId) { return !!clientId && gcAcces(clientId).length > 0; }
+window.gcLien = gcLien;
+
+// Invitation : e-mail « choisir mon mot de passe » qui ramène sur l'espace client.
+async function gcEnvoyerInvitation(auth, email) {
+  try { auth.languageCode = 'fr'; } catch (e) {}
+  try { await auth.sendPasswordResetEmail(email, { url: gcLien(), handleCodeInApp: true }); }
+  catch (e) {
+    if (e && /user-not-found|invalid-email|too-many-requests|network/.test(e.code || '')) throw e;
+    await auth.sendPasswordResetEmail(email);
+  }
+}
+
+// Fenêtre « Espace client » d'un client du gérant.
+window.gcGerer = async function(clientId) {
+  if (!gOpt('clients')) { showToast('Option « Clients » non activée', true); return; }
+  await gpCharger(true);
+  const cl = GP.clients.find(function(x){ return x._id === clientId; });
+  if (!cl) { showToast('Client introuvable', true); return; }
+  const acces = gcAcces(clientId);
+  const lien = gcLien();
+  const liste = acces.length
+    ? acces.map(function(a){
+        return '<div style="border:1px solid #e5e7eb;border-radius:10px;padding:10px 12px;margin-bottom:8px">'
+          + '<div style="font-weight:700;font-size:14px">' + E(((a.prenom || '') + ' ' + (a.nom || '')).trim() || a.email) + '</div>'
+          + '<div style="font-size:12px;color:#6b7280;word-break:break-all">' + E(a.email || '') + (a.createdAt ? ' · créé le ' + E(new Date(a.createdAt).toLocaleDateString('fr-FR')) : '') + '</div>'
+          + '<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">'
+          +   '<button type="button" class="btn btn-ghost btn-sm" onclick="gcRenvoyer(\'' + a._id + '\')">✉️ Renvoyer l\'invitation</button>'
+          +   '<button type="button" class="btn btn-ghost btn-sm" style="color:#dc2626" onclick="gcSupprimer(\'' + a._id + '\')">🗑 Retirer l\'accès</button>'
+          + '</div></div>';
+      }).join('')
+    : '<div style="font-size:13px;color:#6b7280;padding:6px 0 10px">Aucun accès pour ce client pour l\'instant.</div>';
+  gSheet('gc-sheet', '🔑 Espace client — ' + (cl.nom || ''),
+    '<div style="font-size:13px;color:#374151;line-height:1.5;margin-bottom:12px">Votre client se connecte avec son e-mail et suit <b>ses</b> transferts : chauffeur en direct (nom, véhicule, position), statut, prix. Il peut aussi <b>demander un transfert</b> : la demande arrive dans « Mon dispatch ». Il ne voit rien d\'autre.</div>'
+    + '<div style="background:#f8fafc;border:1px solid #e5e7eb;border-radius:10px;padding:10px 12px;margin-bottom:14px">'
+    +   '<div style="font-size:11px;font-weight:800;color:#6b7280;margin-bottom:4px">LIEN DE CONNEXION DE VOS CLIENTS</div>'
+    +   '<div style="font-size:13px;word-break:break-all;user-select:all">' + E(lien) + '</div>'
+    +   '<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap"><button type="button" class="btn btn-ghost btn-sm" onclick="gcCopierLien()">📋 Copier le lien</button></div></div>'
+    + '<div style="font-size:12px;font-weight:800;color:#6b7280;margin-bottom:6px">ACCÈS EXISTANTS</div>' + liste
+    + '<div style="font-size:12px;font-weight:800;color:#6b7280;margin:14px 0 6px">NOUVEL ACCÈS</div>'
+    + gChamp('Prénom', '<input type="text" id="gc-prenom" maxlength="50" style="' + G_IN + '">')
+    + gChamp('Nom', '<input type="text" id="gc-nom" maxlength="50" style="' + G_IN + '">')
+    + gChamp('E-mail *', '<input type="email" id="gc-email" maxlength="100" autocomplete="off" value="' + E(acces.length ? '' : (cl.email || '')) + '" style="' + G_IN + '">')
+    + '<div style="font-size:12px;color:#6b7280;margin-top:6px">Votre client reçoit un e-mail pour choisir son mot de passe. Vous ne le connaissez jamais.</div>'
+    + '<div style="margin-top:14px">' + gBtn('Créer l\'accès et envoyer l\'invitation', 'gcCreer(\'' + clientId + '\')', '#16a34a', true) + '</div>');
+};
+
+window.gcCopierLien = async function() {
+  const lien = gcLien();
+  try { await navigator.clipboard.writeText(lien); showToast('Lien copié ✓'); }
+  catch (e) { try { prompt('Copiez le lien :', lien); } catch (_) {} }
+};
+
+window.gcCreer = async function(clientId) {
+  if (window._gcEnCours) return;
+  const email = gVal('gc-email').toLowerCase(), prenom = sanitize(gVal('gc-prenom'), 50), nom = sanitize(gVal('gc-nom'), 50);
+  if (!isValidEmail(email)) { showToast('E-mail invalide', true); return; }
+  const cl = GP.clients.find(function(x){ return x._id === clientId; });
+  if (!cl) { showToast('Client introuvable', true); return; }
+  if ((GP.acces || []).some(function(a){ return (a.email || '').toLowerCase() === email; })) { showToast('Cette adresse a déjà un accès', true); return; }
+  const gerant = gUid(); if (!gerant) { showToast('Session expirée — reconnectez-vous', true); return; }
+  window._gcEnCours = true;
+  showToast('Création de l\'accès…');
+  let uid = null;
+  const app2 = firebase.initializeApp(firebaseConfig, 'SecGc_' + Date.now());
+  try {
+    const cred = await app2.auth().createUserWithEmailAndPassword(email, secuMdpAleatoire());
+    uid = cred && cred.user && cred.user.uid;
+    try { await gcEnvoyerInvitation(app2.auth(), email); } catch (e) {}
+    try { await app2.auth().signOut(); } catch (e) {}
+  } catch (e) {
+    try { await app2.delete(); } catch (_) {}
+    window._gcEnCours = false;
+    showToast(e && e.code === 'auth/email-already-in-use' ? 'Cette adresse a déjà un compte (MOBILEA ou autre) : utilisez une autre adresse.' : 'Création du compte impossible', true);
+    return;
+  }
+  try { await app2.delete(); } catch (e) {}
+  if (!uid) { window._gcEnCours = false; showToast('Création du compte impossible', true); return; }
+  const now = new Date().toISOString();
+  const moi = (D.chauffeurs || []).find(function(x){ return x._id === SESSION.chauffeurId; }) || {};
+  const par = GP.parametres || {};
+  try {
+    // Ordre imposé par les règles : la fiche d'accès, puis le rôle.
+    await gRest('PUT', 'gclient_acces/' + uid, {
+      gerant: gerant, cle: gcCle(clientId), clientId: clientId, clientNom: sanitize(cl.nom || '', 120),
+      soc: sanitize(SESSION.socNom || '', 120), socTel: sanitize(par.tel || moi.tel || '', 30), socEmail: sanitize(par.email || moi.email || '', 100),
+      prenom: prenom, nom: nom, email: email, createdAt: now
+    });
+    await gRest('PUT', 'roles/' + uid, 'client_gerant');
+    await gRest('PUT', gpChemin('clients_acces/' + uid), { clientId: clientId, email: email, prenom: prenom, nom: nom, createdAt: now });
+  } catch (e) {
+    window._gcEnCours = false;
+    showToast((e && (e.status === 401 || e.status === 403)) ? 'Refusé par le serveur — règles de sécurité pas encore à jour.' : 'Enregistrement impossible — réessayez.', true);
+    return;
+  }
+  window._gcEnCours = false;
+  await gpCharger(true);
+  try { await gcRattacher(clientId); } catch (e) {}
+  try { gJournal('Accès espace client créé : ' + email + ' (' + (cl.nom || '') + ')'); } catch (e) {}
+  showToast('✅ Accès créé — invitation envoyée à ' + email);
+  gcSurveiller();
+  window.gcGerer(clientId);
+  try { gclListe(); } catch (e) {}
+};
+
+window.gcRenvoyer = async function(uid) {
+  const a = (GP.acces || []).find(function(x){ return x._id === uid; }); if (!a || !a.email) return;
+  try { await gcEnvoyerInvitation(window.fbAuth || firebase.auth(), a.email); showToast('Invitation renvoyée à ' + a.email + ' ✓'); }
+  catch (e) { showToast('Envoi impossible — réessayez plus tard', true); }
+};
+
+window.gcSupprimer = async function(uid) {
+  const a = (GP.acces || []).find(function(x){ return x._id === uid; }); if (!a) return;
+  if (!confirm('Retirer l\'accès de ' + (a.email || 'ce client') + ' ?\nIl ne pourra plus se connecter à l\'espace client.')) return;
+  try {
+    // Ordre imposé par les règles : le rôle d'abord (il dépend de la fiche d'accès).
+    try { await gRest('DELETE', 'roles/' + uid); } catch (e) { if (e && (e.status === 401 || e.status === 403)) throw e; }
+    await gRest('DELETE', 'gclient_acces/' + uid);
+    await gRest('DELETE', gpChemin('clients_acces/' + uid));
+  } catch (e) { showToast('Suppression impossible — réessayez', true); return; }
+  try { gJournal('Accès espace client retiré : ' + (a.email || '')); } catch (e) {}
+  await gpCharger(true);
+  showToast('Accès retiré ✓');
+  window.gcGerer(a.clientId);
+  try { gclListe(); } catch (e) {}
+};
+
+// Range dans l'espace client les transferts d'un client (tag + prix) — utile
+// pour les transferts créés AVANT l'ouverture de son accès.
+async function gcRattacher(clientId) {
+  const uid = gUid(); if (!uid || !clientId) return;
+  const cle = gcCle(clientId);
+  let liste = GA.liste && GA.liste.length ? GA.liste : [];
+  if (!liste.length) { try { liste = GA.liste = await gMesTransferts(); } catch (e) { liste = []; } }
+  for (const c of liste) {
+    const p = c._priv || GP.priv[c._id];
+    if (!p || p.clientId !== clientId) continue;
+    try {
+      if (c.gClient !== cle) { await fbUpdate('courses', c._id, { gClient: cle }); c.gClient = cle; }
+      await gRest('PUT', 'gclient_prix/' + cle + '/' + c._id, { prix: parseFloat(p.prix) || 0 });
+    } catch (e) {}
+  }
+}
+window.gcRattacher = gcRattacher;
+
+// Après chaque enregistrement privé d'un transfert : son client (s'il a un
+// accès) le retrouve dans son espace, avec le bon prix.
+async function gcSynchroCourse(courseId, priv, ancien) {
+  const uid = gUid(); if (!uid || !courseId) return;
+  // Demande venue de l'espace client : le donneur d'ordre (à qui le chauffeur
+  // facture) est la société du gérant, comme pour ses autres transferts.
+  try {
+    const c = (GA.liste || []).find(function(x){ return x._id === courseId; });
+    if (c && c.source === 'client_gerant' && !(c.donneurOrdre && c.donneurOrdre.siret)) {
+      const soc = await gMaSociete();
+      const d = { nom: soc.nom || '', siret: soc.siret || '', adresse: soc.adresse || '', tva: soc.tva || '', tvaapp: soc.tvaApplicable ? 'oui' : 'non', tel: soc.tel || '', contact: SESSION.name || '' };
+      await fbUpdate('courses', courseId, { donneurOrdre: d }); c.donneurOrdre = d;
+    }
+  } catch (e) {}
+  const nouv = priv && priv.clientId ? priv.clientId : '';
+  const vieux = ancien && ancien.clientId ? ancien.clientId : '';
+  if (vieux && vieux !== nouv && gcClientAAcces(vieux)) {
+    try { await gRest('DELETE', 'gclient_prix/' + gcCle(vieux) + '/' + courseId); } catch (e) {}
+    if (!gcClientAAcces(nouv)) { try { await fbUpdate('courses', courseId, { gClient: null }); } catch (e) {} }
+  }
+  if (!gcClientAAcces(nouv)) return;
+  const cle = gcCle(nouv);
+  try { await fbUpdate('courses', courseId, { gClient: cle }); } catch (e) {}
+  try { await gRest('PUT', 'gclient_prix/' + cle + '/' + courseId, { prix: parseFloat(priv.prix) || 0 }); } catch (e) {}
+}
+window.gcSynchroCourse = gcSynchroCourse;
+
+// Nouvelle demande d'un client : alerte (son + message) dès qu'elle arrive.
+function gcSurveiller() {
+  if (window._gcEcoute || !window.fbDB || !(GP.acces && GP.acces.length)) return;
+  const uid = gUid(); if (!uid) return;
+  let pret = false;
+  const vus = {};
+  const q = window.fbDB.ref('courses').orderByChild('createdByUid').equalTo(uid).limitToLast(25);
+  window._gcEcoute = q;
+  q.once('value', function(s){ s.forEach(function(x){ vus[x.key] = 1; }); pret = true; }, function(){});
+  q.on('child_added', function(s){
+    if (!pret || vus[s.key]) { vus[s.key] = 1; return; }
+    vus[s.key] = 1;
+    const c = s.val() || {};
+    if (c.source !== 'client_gerant' || c.statut !== 'nouvelle') return;
+    const qui = (GP.clients.find(function(x){ return gcCle(x._id) === c.gClient; }) || {}).nom || 'un client';
+    try { if (typeof playNewCourseAlert === 'function') playNewCourseAlert(); } catch (e) {}
+    showToast('🙋 Nouvelle demande de ' + qui + ' — ' + (c.datetime ? new Date(c.datetime).toLocaleString('fr-FR', { day:'numeric', month:'short', hour:'2-digit', minute:'2-digit' }) : ''));
+    try { const pg = document.getElementById('page-gerant-agenda'); if (pg && pg.classList.contains('on')) window.renderGerantAgenda(true); } catch (e) {}
+  }, function(){ window._gcEcoute = null; });
+}
+window.gcSurveiller = gcSurveiller;
+
+// ═══ LIEN DE SUIVI PASSAGER (sans compte) ═══════════════════════════════════
+const GS_PAGE = 'https://mobilea-6tg.pages.dev/suivi.html';
+function gsJeton() {
+  const a = new Uint8Array(18); crypto.getRandomValues(a);
+  return Array.from(a).map(function(x){ return 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'[x % 57]; }).join('');
+}
+window.gaSuivi = async function(id) {
+  const c = gaTrouver(id); if (!c) return;
+  let jeton = c.suiviToken;
+  if (!jeton) {
+    jeton = gsJeton();
+    try { await fbUpdate('courses', id, { suiviToken: jeton }); c.suiviToken = jeton; }
+    catch (e) { showToast('Lien indisponible — réessayez', true); return; }
+  }
+  const lien = GS_PAGE + '#' + jeton;
+  const soc = (SESSION.socNom || 'MOBILEA').trim();
+  const msg = soc + ' : suivez votre chauffeur en direct ici ' + lien;
+  const pass = (c.passagers && c.passagers[0]) || {};
+  const tel = String(pass.tel || c.tel || '').replace(/[^\d+]/g, '');
+  const telWa = tel.replace(/^\+/, '').replace(/^0(\d{9})$/, '33$1');
+  gSheet('ga-sheet', '📲 Lien de suivi passager',
+    '<div style="font-size:13px;color:#374151;line-height:1.5;margin-bottom:12px">Le passager suit son chauffeur en direct (nom, véhicule, plaque, position) sans compte ni application. Le lien ne montre ni prix ni autre transfert, et s\'arrête à la fin de la course.</div>'
+    + '<div style="background:#f8fafc;border:1px solid #e5e7eb;border-radius:10px;padding:10px 12px;font-size:13px;word-break:break-all;user-select:all">' + E(lien) + '</div>'
+    + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px">'
+    +   gBtn('📋 Copier', 'gsCopier(\'' + E(lien) + '\')', '#475569')
+    +   '<a href="sms:' + E(tel) + '?&body=' + encodeURIComponent(msg) + '" style="display:block;text-align:center;background:#2563eb;color:#fff;border-radius:10px;padding:12px;font-weight:700;text-decoration:none;font-size:14px">💬 SMS</a>'
+    +   '<a href="https://wa.me/' + E(telWa) + '?text=' + encodeURIComponent(msg) + '" target="_blank" rel="noopener" style="display:block;text-align:center;background:#16a34a;color:#fff;border-radius:10px;padding:12px;font-weight:700;text-decoration:none;font-size:14px">WhatsApp</a>'
+    +   gBtn('↩ Retour', 'gaDetail(\'' + id + '\')', '#6b7280')
+    + '</div>');
+  try { gJournal('Lien de suivi passager créé', id); } catch (e) {}
+};
+window.gsCopier = async function(lien) {
+  try { await navigator.clipboard.writeText(lien); showToast('Lien copié ✓'); }
+  catch (e) { try { prompt('Copiez le lien :', lien); } catch (_) {} }
+};
+
 // ── Grille tarifaire (comme MOBILEA : un bloc par trajet, une ligne par véhicule)
 function gtCle(t) { return gNorm(t.depart) + '|' + gNorm(t.arrivee) + '|' + (t.bidir !== false ? 1 : 0); }
 function gtGroupes() {
