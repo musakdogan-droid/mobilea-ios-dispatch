@@ -8754,20 +8754,26 @@ window.renderSoustraitants = renderSoustraitants;
 // ═══════════════════════════════════════════════════════════════════════════
 const DOCS_TYPES = {
   soc: [
-    { k: 'kbis', nom: 'Extrait Kbis', obl: true, aide: 'Kbis de moins de 3 mois : date d\'expiration = date du Kbis + 3 mois.' },
+    { k: 'kbis', nom: 'Extrait Kbis ou attestation INSEE', obl: true, aide: 'Kbis de moins de 3 mois : date d\'expiration = date du Kbis + 3 mois. Auto-entrepreneur : attestation INSEE (avis de situation SIRENE).' },
     { k: 'urssaf', nom: 'Attestation de vigilance URSSAF', obl: true, aide: 'Valable 6 mois.' },
-    { k: 'rc_pro', nom: 'Assurance RC professionnelle', obl: true },
-    { k: 'registre_vtc', nom: 'Inscription au registre VTC', obl: false, aide: 'Valable 5 ans.' }
+    { k: 'rc_pro', nom: 'Responsabilité civile professionnelle', obl: true },
+    { k: 'registre_vtc', nom: 'Attestation d\'inscription au Registre VTC', obl: false, aide: 'Valable 5 ans.' }
   ],
   ch: [
     { k: 'carte_vtc', nom: 'Carte professionnelle VTC', obl: true, aide: 'Valable 5 ans.' },
-    { k: 'permis', nom: 'Permis de conduire', obl: true, sansDate: true, aide: 'Ancien permis rose : cochez « Sans date d\'expiration ».' },
-    { k: 'visite_med', nom: 'Visite médicale', obl: false }
+    { k: 'permis', nom: 'Permis de conduire catégorie B', obl: true, sansDate: true, aide: 'Ancien permis rose : cochez « Sans date d\'expiration ».' },
+    { k: 'visite_med', nom: 'Attestation d\'aptitude médicale', obl: false },
+    { k: 'contrat_travail', nom: 'Contrat de travail (salariés)', obl: false, sansDate: true, aide: 'Uniquement pour les chauffeurs salariés.' },
+    { k: 'autorisation_exploit', nom: 'Autorisation d\'exploitation ou note de service (salariés)', obl: false, sansDate: true, aide: 'Uniquement pour les chauffeurs salariés.' },
+    { k: 'convention_coll', nom: 'Convention collective (salariés, le cas échéant)', obl: false, sansDate: true, aide: 'Uniquement pour les chauffeurs salariés.' },
+    { k: 'livret_controle', nom: 'Livret individuel de contrôle (salariés, le cas échéant)', obl: false, sansDate: true, aide: 'Uniquement pour les chauffeurs salariés.' }
   ],
   veh: [
-    { k: 'carte_grise', nom: 'Carte grise', obl: true, sansDate: true },
-    { k: 'controle_tech', nom: 'Contrôle technique', obl: true },
-    { k: 'assurance', nom: 'Assurance du véhicule (transport de personnes)', obl: true }
+    { k: 'carte_grise', nom: 'Certificat d\'immatriculation (carte grise)', obl: true, sansDate: true },
+    { k: 'controle_tech', nom: 'Contrôle technique annuel', obl: true },
+    { k: 'assurance', nom: 'Attestation d\'assurance VTC (transport de personnes)', obl: true },
+    { k: 'macaron', nom: 'Vignettes rouges VTC (macarons)', obl: false, sansDate: true },
+    { k: 'contrat_location', nom: 'Contrat de location ou autorisation d\'usage', obl: false, aide: 'Si le véhicule n\'appartient pas à la société (location, LOA, prêt).' }
   ]
 };
 const DOCS_COUL = {
@@ -9383,6 +9389,46 @@ function ctrlStatutTxt(d) {
   if (d.sansDate) return '<span style="color:#15803d;font-weight:700">Valide</span>';
   return '<span style="color:#15803d;font-weight:700">Valable jusqu\'au ' + docsFr(d.date) + '</span>';
 }
+// Justificatif de réservation préalable (11/12/2026) : le transfert en cours du
+// chauffeur, sinon le prochain du jour, sinon le dernier du jour.
+function ctrlCourseDuMoment() {
+  try {
+    const moiId = SESSION.chauffeurId, monNom = String(SESSION.name || '').trim();
+    const auj = docsAuj();
+    const d = new Date(), maintenant = auj + 'T' + docsP2(d.getHours()) + ':' + docsP2(d.getMinutes());
+    const miennes = (D.courses || []).filter(function(c){
+      return c && c.datetime && String(c.datetime).slice(0, 10) === auj
+        && (c.chauffeurId === moiId || (monNom && String(c.chauffeur || '').trim() === monNom))
+        && ['annulee', 'noshow'].indexOf(c.statut) < 0;
+    }).sort(function(a, b){ return String(a.datetime).localeCompare(String(b.datetime)); });
+    if (!miennes.length) return null;
+    const enCours = miennes.find(function(c){ return ['en_route', 'sur_place', 'onboard'].indexOf(c.statut) >= 0; });
+    if (enCours) return enCours;
+    const prochaine = miennes.find(function(c){ return String(c.datetime).slice(0, 16) >= maintenant && ['depose', 'terminee', 'payee', 'facturee'].indexOf(c.statut) < 0; });
+    return prochaine || miennes[miennes.length - 1];
+  } catch (e) { return null; }
+}
+function ctrlResaDonneur(c) {
+  return (c && c.creePar === 'gerant' && c.donneurOrdre && (c.donneurOrdre.nom || '').trim()) ? c.donneurOrdre : null;
+}
+function ctrlResaHtml(c) {
+  if (!c) return '<div style="border:1px solid #fecaca;background:#fef2f2;border-radius:12px;padding:12px 14px;margin-bottom:12px;font-size:14px"><div style="font-weight:800">📋 Justificatif de réservation préalable</div><div style="color:#b91c1c;margin-top:4px">Aucun transfert aujourd\'hui dans l\'application.</div></div>';
+  const dg = ctrlResaDonneur(c);
+  let pass = '';
+  try { pass = nomPassagerChauffeur(c); } catch (e) { pass = c.client || ''; }
+  const ligne = function(a, b){ return b ? '<div><b>' + a + ' :</b> ' + E(b) + '</div>' : ''; };
+  return '<div style="border:1px solid #bbf7d0;background:#f0fdf4;border-radius:12px;padding:12px 14px;margin-bottom:12px;font-size:14px;line-height:1.6">'
+    + '<div style="font-weight:800;margin-bottom:4px">📋 Justificatif de réservation préalable</div>'
+    + ligne('Référence', c.ref || String(c._id || '').slice(0, 8).toUpperCase())
+    + ligne('Prise en charge', docsFr(String(c.datetime).slice(0, 10)) + ' à ' + String(c.datetime).slice(11, 16))
+    + (c.createdAt ? ligne('Réservé le', new Date(c.createdAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })) : '')
+    + ligne('Donneur d\'ordre', dg ? dg.nom + (dg.siret ? ' — SIRET ' + dg.siret : '') : 'MOBILEA SARL — SIREN 514 879 030')
+    + ligne('Passager', pass && pass !== '—' ? pass : '')
+    + ligne('Départ', c.depart || c.lieu || '')
+    + ligne('Arrivée', c.arrivee || '')
+    + '<button onclick="generateDriverPDF(\'' + c._id + '\')" style="margin-top:8px;background:#15803d;color:#fff;border:none;border-radius:10px;padding:10px 14px;font-size:14px;font-weight:800;cursor:pointer">📄 Bon de commande</button>'
+    + '</div>';
+}
 window.docsControle = async function() {
   if (!SESSION || SESSION.role !== 'chauffeur') return;
   const old = document.getElementById('ctrl-ov'); if (old) old.remove();
@@ -9399,6 +9445,7 @@ window.docsControle = async function() {
   try { o = await ctrlCharger(); } catch (e) {}
   if (!o) { box.innerHTML = '<div style="color:#b91c1c;font-weight:700">Aucune société liée à votre compte : vos documents ne sont pas enregistrés dans MOBILEA.</div>'; return; }
   window._ctrl = o;
+  o.resa = ctrlCourseDuMoment();
   const per = o.per, nom = docsNomCh(per.moi) || SESSION.name || '';
   const dispo = o.docs.filter(function(d){ return d.url; });
   const titres = { ch: '👤 Chauffeur', veh: '🚐 Véhicule', soc: '🏢 Société' };
@@ -9407,7 +9454,8 @@ window.docsControle = async function() {
     + '<div><b>Société :</b> ' + E(per.soc) + '</div>'
     + '<div><b>Véhicule :</b> ' + (per.vehLabel ? E(per.vehLabel) + (per.vehJourChoisi ? ' <span style="color:#6b7280">(véhicule du jour)</span>' : '') : '<span style="color:#b45309">véhicule du jour non choisi</span>') + '</div>'
     + '<div style="color:#6b7280;font-size:12px">' + new Date().toLocaleString('fr-FR', { dateStyle: 'full', timeStyle: 'short' }) + '</div></div>';
-  if (dispo.length) {
+  h += ctrlResaHtml(o.resa);
+  if (dispo.length || o.resa) {
     h += '<button id="ctrl-pdf-btn" onclick="ctrlPdfComplet()" style="width:100%;background:#111827;color:#fff;border:none;border-radius:12px;padding:14px;font-size:16px;font-weight:800;cursor:pointer;margin-bottom:6px">📑 Ouvrir tous les documents en PDF</button>'
       + '<div style="font-size:12px;color:#6b7280;text-align:center;margin-bottom:14px">Le PDF s\'ouvre directement : à montrer au contrôleur, ou à enregistrer / envoyer</div>';
   }
@@ -9529,6 +9577,24 @@ async function ctrlConstruirePdf(o, etat) {
   if (ratés.length) { y -= 6; ligne('Documents non joints (fichier inaccessible) :', gras, 12); ratés.forEach(function(x){ ligne('- ' + x.d.nom + ' (' + docsEntNomCourt(x.d.e) + ')', font, 11); }); }
   const manquants = o.docs.filter(function(d){ return !d.url && d.obl; });
   if (manquants.length) { y -= 6; ligne('Non disponibles dans l\'application :', gras, 12); manquants.forEach(function(d){ ligne('- ' + d.nom + ' (' + docsEntNomCourt(d.e) + ')', font, 11); }); }
+  // 2 bis) Justificatif de réservation préalable (transfert en cours / du jour).
+  if (o.resa) {
+    const c = o.resa, dg = ctrlResaDonneur(c);
+    let pass = '';
+    try { pass = nomPassagerChauffeur(c); } catch (e) { pass = c.client || ''; }
+    garde = doc.addPage(A4); y = 780;
+    ligne('Justificatif de reservation prealable', gras, 20); y -= 4;
+    ligne('Transport public particulier de personnes (VTC) - reservation prealable obligatoire (art. L.3120-2 du Code des transports).', font, 10); y -= 8;
+    ligne('Reference : ' + (c.ref || String(c._id || '').slice(0, 8).toUpperCase()));
+    ligne('Prise en charge : ' + docsFr(String(c.datetime).slice(0, 10)) + ' a ' + String(c.datetime).slice(11, 16));
+    if (c.createdAt) ligne('Reservation enregistree le : ' + new Date(c.createdAt).toLocaleString('fr-FR'));
+    ligne('Donneur d\'ordre : ' + (dg ? dg.nom + (dg.siret ? ' - SIRET ' + dg.siret : '') + (dg.adresse ? ' - ' + dg.adresse : '') : 'MOBILEA SARL - SIREN 514 879 030 - Bailly-Romainvilliers'));
+    if (pass && pass !== '—') ligne('Passager : ' + pass);
+    ligne('Depart : ' + (c.depart || c.lieu || ''));
+    ligne('Arrivee : ' + (c.arrivee || ''));
+    ligne('Chauffeur : ' + nom + (o.per.vehLabel ? ' - vehicule ' + o.per.vehLabel : ''));
+    ligne('Statut : ' + (c.statut || ''));
+  }
   // 3) Pages des documents, dans l'ordre.
   pagesDocs.forEach(function(x){
     if (x.pages) { x.pages.forEach(function(p){ doc.addPage(p); }); return; }
@@ -15830,7 +15896,9 @@ window.generateDriverPDF = function(courseId) {
     @media print{body{padding:16px}}
   </style></head><body>
     <div class="head">
-      <div><div class="co">MOBILEA</div><div class="cb">by MOBILEA &bull; SIREN 514 879 030</div></div>
+      ${estGerant
+        ? `<div><div class="co">${E(dondo.nom||'')}</div><div class="cb">${dondo.siret?'SIRET '+E(dondo.siret):'Donneur d\'ordre'}</div></div>`
+        : `<div><div class="co">MOBILEA</div><div class="cb">by MOBILEA &bull; SIREN 514 879 030</div></div>`}
       <div class="doc"><div class="dt">BON DE COMMANDE</div><div class="dn">N° ${E(c.ref||c._id.slice(0,8).toUpperCase())}</div><div class="dn">Émis le ${new Date().toLocaleDateString('fr-FR')}</div></div>
     </div>
 
@@ -15907,8 +15975,11 @@ window.generateDriverPDF = function(courseId) {
       ${estSousTraitant?'<br>Le chauffeur sous-traitant atteste être inscrit au registre VTC, disposer d\'une carte professionnelle VTC en cours de validité, d\'une assurance RC professionnelle transport de personnes, et être à jour de ses obligations légales, sociales et fiscales.':''}
       ${estGerant?'<br><b>Facturation :</b> la prestation est à facturer par le chauffeur au donneur d\'ordre ci-dessus, et non à MOBILEA.':''}
       <br><br>
-      Document généré par l'application MOBILEA. Montant net à percevoir pour la prestation réalisée.<br>
-      <b>MOBILEA SARL</b> &bull; SIREN 514 879 030 &bull; Bailly-Romainvilliers 77700 &bull; Inscrite au registre VTC &bull; mobilea.com
+      ${estGerant
+        ? `Document établi pour le compte de ${E(dondo.nom||'')}. Montant net à percevoir pour la prestation réalisée.<br>
+      <b>${E(dondo.nom||'')}</b>${dondo.siret?' &bull; SIRET '+E(dondo.siret):''}${dondo.adresse?' &bull; '+E(dondo.adresse):''}${dondo.tva?' &bull; TVA '+E(dondo.tva):''}${dondo.tel?' &bull; '+E(dondo.tel):''}`
+        : `Document généré par l'application MOBILEA. Montant net à percevoir pour la prestation réalisée.<br>
+      <b>MOBILEA SARL</b> &bull; SIREN 514 879 030 &bull; Bailly-Romainvilliers 77700 &bull; Inscrite au registre VTC &bull; mobilea.fr`}
     </div>
   </body></html>`);
 };
@@ -16041,6 +16112,22 @@ async function notifierAcceptationTransfert(c, nomChauffeur) {
     }
     await sendPushNotification(titre, msg, null, null, { key:'role', value:'staff' }, { courseId: c._id });
   } catch(e) { console.warn('notifierAcceptationTransfert:', e); }
+}
+
+// Note / message d'un chauffeur sur un transfert (11/12/2026) : prévient celui
+// qui gère ce transfert. Transfert créé par un GÉRANT (privé) -> le gérant ;
+// sinon -> le dispatch MOBILEA (tag staff).
+async function notifierResponsableCourse(c, titre, msg) {
+  try {
+    if(c && c.creePar === 'gerant' && c.createdByUid) {
+      var liste = D.chauffeurs || [];
+      var g = liste.find(function(ch){ return ch.uid === c.createdByUid; });
+      if(!g) { try { liste = await fbGet('chauffeurs') || []; g = liste.find(function(ch){ return ch.uid === c.createdByUid; }); } catch(e){} }
+      if(g && g._id) await sendPushNotification(titre, msg, null, [g._id], null, { courseId: c._id });
+      return; // transfert privé du gérant : jamais vers le dispatch MOBILEA
+    }
+    await notifierStaff(titre, msg);
+  } catch(e) { console.warn('notifierResponsableCourse:', e); }
 }
 
 window.proposerAuxPrioritaires = async function(id) {
@@ -20338,6 +20425,8 @@ window.generateCourseReceipt = function(courseId) {
   const prixHT = prix / (1 + TVA);
   const prixTVA = prix - prixHT;
   const numRecu = 'REC-'+(c.ref||c._id.slice(0,6).toUpperCase());
+  // Transfert créé par un gérant (ex. Black Limousine) : reçu à SON nom.
+  const _dg = (c.creePar==='gerant' && c.donneurOrdre && (c.donneurOrdre.nom||'').trim()) ? c.donneurOrdre : null;
   const dateCourse = fdt(c.datetime);
   const vehLabel = {berline:'Berline',van:'Van',sprinter:'Sprinter',bus:'Bus',pmr:'Van PMR',limousine:'Limousine'}[c.vehicule]||'Berline';
   openPrintableDoc(`<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8"><title>${numRecu}</title>
@@ -20363,14 +20452,16 @@ window.generateCourseReceipt = function(courseId) {
   </style></head><body>
     <div class="head">
       <div>
-        <div class="logo">MOBILEA</div>
+        <div class="logo">${_dg ? E(_dg.nom) : 'MOBILEA'}</div>
         <div style="font-size:11px;color:#888;margin-top:4px">Transport VTC de prestige</div>
       </div>
       <div class="head-r">
-        MOBILEA SARL<br>
+        ${_dg
+          ? `${E(_dg.nom)}<br>${_dg.adresse ? E(_dg.adresse)+'<br>' : ''}${_dg.siret ? 'SIRET : '+E(_dg.siret)+'<br>' : ''}${_dg.tel ? E(_dg.tel) : ''}`
+          : `MOBILEA SARL<br>
         Bailly-Romainvilliers 77700<br>
         SIREN : 514 879 030<br>
-        mobilea.com
+        mobilea.fr`}
       </div>
     </div>
 
@@ -20410,7 +20501,7 @@ window.generateCourseReceipt = function(courseId) {
     </div>
 
     <div class="footer">
-      MOBILEA SARL — SIREN 514 879 030 — Bailly-Romainvilliers 77700 — mobilea.com<br>
+      ${_dg ? E(_dg.nom) + (_dg.siret ? ' — SIRET ' + E(_dg.siret) : '') + (_dg.adresse ? ' — ' + E(_dg.adresse) : '') : 'MOBILEA SARL — SIREN 514 879 030 — Bailly-Romainvilliers 77700 — mobilea.fr'}<br>
       Ce reçu est généré automatiquement et fait foi de la prestation de transport effectuée.
     </div>
   </body></html>`);
@@ -26419,7 +26510,7 @@ window.driverUpd = async function(id, statut, note) {
     try {
       const _cNote = D.courses.find(x=>x._id===id);
       const _ref = _cNote ? ((_cNote.client||'') + ' | ' + fdt(_cNote.datetime) + ' | ' + (_cNote.depart||_cNote.lieu||'') + ' → ' + (_cNote.arrivee||_cNote.duree||'')) : '';
-      await notifierStaff(
+      await notifierResponsableCourse(_cNote,
         '📝 Note chauffeur — ' + (SESSION.name||''),
         '« ' + note.trim() + ' »' + (_ref ? '\n' + _ref : '')
       );
@@ -31197,8 +31288,10 @@ window.gaSuivi = async function(id) {
   let jeton = c.suiviToken;
   if (!jeton) {
     jeton = gsJeton();
-    try { await fbUpdate('courses', id, { suiviToken: jeton }); c.suiviToken = jeton; }
-    catch (e) { showToast('Lien indisponible — réessayez', true); return; }
+    let enregistre = false;
+    try { enregistre = (await fbUpdate('courses', id, { suiviToken: jeton })) === true; } catch (e) { enregistre = false; }
+    if (!enregistre) { showToast('Lien non enregistré (connexion ou droits) — réessayez', true); return; }
+    c.suiviToken = jeton;
   }
   const lien = GS_PAGE + '#' + jeton;
   const soc = (SESSION.socNom || 'MOBILEA').trim();
