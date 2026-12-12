@@ -5705,6 +5705,7 @@ window.viewCourseDetail = function(id) {
           <button onclick="document.getElementById('cd-menu').style.display=document.getElementById('cd-menu').style.display==='block'?'none':'block'" style="background:none;border:none;font-size:28px;cursor:pointer;color:#333;padding:6px">⋯</button>
           <div id="cd-menu" style="display:none;position:absolute;right:0;top:36px;background:#fff;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,0.18);overflow:hidden;min-width:200px;z-index:10;border:1px solid #e8e8e8">
             <button onclick="duplicateCourse('${c._id}')" style="display:flex;align-items:center;justify-content:space-between;width:100%;background:none;border:none;border-bottom:1px solid #f0f0f0;padding:14px 18px;font-size:15px;color:#222;cursor:pointer;text-align:left">Dupliquer <span>📋</span></button>
+            <button onclick="document.getElementById('course-detail-ov').remove();mobSuivi('${c._id}')" style="display:flex;align-items:center;justify-content:space-between;width:100%;background:none;border:none;border-bottom:1px solid #f0f0f0;padding:14px 18px;font-size:15px;color:#222;cursor:pointer;text-align:left">Lien de suivi passager <span>📲</span></button>
             ${(parseFloat(c.prix)>0 && !stripeCoursePayee(c)) ? `<button onclick="document.getElementById('course-detail-ov').remove();payLienCourse('${c._id}')" style="display:flex;align-items:center;justify-content:space-between;width:100%;background:none;border:none;border-bottom:1px solid #f0f0f0;padding:14px 18px;font-size:15px;color:#222;cursor:pointer;text-align:left">Lien de paiement <span>💳</span></button>` : ''}
             <button onclick="document.getElementById('course-detail-ov').remove();delCourse('${c._id}')" style="display:flex;align-items:center;justify-content:space-between;width:100%;background:none;border:none;padding:14px 18px;font-size:15px;color:#d93025;cursor:pointer;text-align:left">Supprimer <span>🗑️</span></button>
           </div>
@@ -30355,7 +30356,9 @@ async function gpCharger(force) {
     const d = await gRest('GET', 'gerant_data/' + uid);
     GP.uid = uid;
     GP.clients = gArr(d && d.clients).sort(function(a,b){ return String(a.nom||'').localeCompare(String(b.nom||''), 'fr'); });
-    GP.tarifs = gArr(d && d.tarifs);
+    const _tAll = gArr(d && d.tarifs);
+    GP.tarifs = _tAll.filter(function(t){ return !t.type; });   // grille par trajet
+    GP.tcfg = _tAll.filter(function(t){ return !!t.type; });    // zones fixes, hors zone, attente
     GP.priv = (d && d.courses_priv) || {};
     GP.factures = gArr(d && d.factures).sort(function(a,b){ return String(b.date||'').localeCompare(String(a.date||'')); });
     GP.compteurs = (d && d.compteurs) || {};
@@ -30779,6 +30782,9 @@ window.gaDetail = function(id) {
     +   ligne(p.st ? 'Payé au sous-traitant' : 'Prix chauffeur', gEur(prixCh))
     +   ligne('Marge', '<span style="color:' + ((prixCl - prixCh) >= 0 ? '#15803d' : '#dc2626') + '">' + gEur(prixCl - prixCh) + '</span>')
     +   ligne('Facture', p.factureRef ? E(p.factureRef) : '')
+    +   (function(){ const w = gtfAttenteCourse(c, p.clientId); if (!w || (!w.client && !w.chauffeur)) return '';
+          return ligne('⏱️ Attente', w.waitMin + ' min (' + ({ standard:'adresse', gare:'gare', aeroport:'aéroport' }[w.type]) + ') → client +' + gEur(w.client) + ', chauffeur +' + gEur(w.chauffeur))
+            + (p.factureRef ? '' : '<button onclick="gtfAjouterAttente(\'' + id + '\',' + (w.client || 0) + ',' + (w.chauffeur || 0) + ')" style="width:100%;margin-top:6px;background:#7e22ce;color:#fff;border:none;border-radius:8px;padding:8px;font-weight:700;cursor:pointer">⏱️ Ajouter l\'attente aux prix</button>'); })()
     + '</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">';
   const enCours = ['en_route','sur_place','onboard','depose'].indexOf(c.statut) >= 0;
   if (actif && !enCours) {
@@ -31113,7 +31119,7 @@ async function gNouveauEnrichir() {
   }
   const garde = gVal('gn-client-prive');
   bloc.innerHTML = '<div style="font-size:12px;font-weight:800;color:var(--white);margin-bottom:6px">🔒 Client facturé (privé)</div>'
-    + '<select id="gn-client-prive" onchange="gnTarif()" class="fsel" style="width:100%">'
+    + '<select id="gn-client-prive" onchange="gnClientChoisi()" class="fsel" style="width:100%">'
     +   '<option value="">— Aucun / particulier —</option>'
     +   GP.clients.map(function(cl){ return '<option value="' + cl._id + '"' + (garde === cl._id ? ' selected' : '') + '>' + E(cl.nom || '') + '</option>'; }).join('')
     + '</select>'
@@ -31123,15 +31129,303 @@ async function gNouveauEnrichir() {
     + '<div style="font-size:11px;color:var(--muted);margin-top:8px">Le nom de ce client et le prix client restent dans votre espace privé. Le chauffeur ne voit que le nom du passager ci-dessous' + ' et son propre prix.</div>';
 }
 window.gNouveauEnrichir = gNouveauEnrichir;
+// Client choisi : son adresse principale remplit le départ (s'il est vide) et
+// ses adresses fréquentes sont proposées en un clic — comme chez MOBILEA.
+window.gnClientChoisi = function() {
+  const sel = document.getElementById('gn-client-prive'); if (!sel) return;
+  const cl = sel.value ? GP.clients.find(function(x){ return x._id === sel.value; }) : null;
+  let box = document.getElementById('gn-client-adr');
+  if (!box) { box = document.createElement('div'); box.id = 'gn-client-adr'; box.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin-top:8px'; sel.parentNode.insertBefore(box, sel.nextSibling); }
+  const adrs = [];
+  if (cl && cl.adresse) adrs.push({ nom: 'Adresse principale', adresse: cl.adresse });
+  if (cl && Array.isArray(cl.adressesFrequentes)) cl.adressesFrequentes.forEach(function(a){ if (a && a.adresse) adrs.push(a); });
+  window._gnAdr = adrs;
+  box.innerHTML = adrs.map(function(a, i){
+    return '<button type="button" onclick="gnAdrChoisir(' + i + ')" title="' + E(a.adresse) + '" style="background:rgba(184,134,11,0.12);border:1px solid rgba(184,134,11,0.45);color:var(--white);border-radius:999px;padding:5px 10px;font-size:12px;cursor:pointer">📍 ' + E(a.nom || a.adresse.slice(0, 30)) + '</button>';
+  }).join('');
+  const dep = document.getElementById('gn-dep');
+  if (cl && cl.adresse && dep && !dep.value) dep.value = cl.adresse;
+  try { gnTarif(); } catch (e) {}
+};
+window.gnAdrChoisir = function(i) {
+  const a = (window._gnAdr || [])[i]; const dep = document.getElementById('gn-dep');
+  if (a && dep) { dep.value = a.adresse; try { dep.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {} try { gnTarif(); } catch (e) {} }
+};
 window.gnTarif = function(force) {
   if (!gOpt('clients')) return;
-  const t = gTarifTrouver(gVal('gn-client-prive'), gVal('gn-dep'), gVal('gn-arr'), gVal('gn-veh'));
-  if (!t) { if (force) showToast('Aucun tarif correspondant dans votre grille', true); return; }
-  const a = document.getElementById('gn-prix'), b = document.getElementById('gn-prix-ch');
-  if (a && (force || !a.value)) a.value = t.prixClient != null ? t.prixClient : '';
-  if (b && (force || !b.value)) b.value = t.prixChauffeur != null ? t.prixChauffeur : '';
-  try { gerantMajMarge(); } catch(e) {}
-  if (force) showToast('💶 Tarif appliqué');
+  clearTimeout(window._gnTarifT);
+  const go = async function() {
+    const r = await gPrixAuto(gVal('gn-client-prive'), gVal('gn-dep'), gVal('gn-arr'), gVal('gn-veh'), gVal('gn-dt'), !!force);
+    if (!r) { if (force) showToast('Aucun tarif correspondant (grille, zones ou tarif au km)', true); return; }
+    const a = document.getElementById('gn-prix'), b = document.getElementById('gn-prix-ch');
+    if (a && (force || !a.value) && r.client != null) a.value = r.client;
+    if (b && (force || !b.value) && r.ch != null && r.ch !== '') b.value = r.ch;
+    try { gerantMajMarge(); } catch(e) {}
+    if (force) showToast('💶 Tarif appliqué — ' + r.source + (r.majo ? ' · ' + r.majo : ''));
+  };
+  // Le calcul au km interroge la carte : on attend la fin de la saisie.
+  if (force) go(); else window._gnTarifT = setTimeout(go, 700);
+};
+// ═══ TARIFS DU GÉRANT : zones fixes, hors zone au km, attente & majorations ═══
+//  Même principe que MOBILEA. Stocké dans l'espace privé du gérant
+//  (gerant_data/{uid}/tarifs, champ « type » : zone | horszone | attente).
+const GTF_VEHS = function(){ return (typeof GRID_VEHS !== 'undefined' && GRID_VEHS.length) ? GRID_VEHS : [{ key:'berline', label:'🚗 Berline' }, { key:'van', label:'🚐 Van' }, { key:'sprinter', label:'🚌 Sprinter' }]; };
+function gtfZones() { return (GP.tcfg || []).filter(function(t){ return t.type === 'zone'; }).sort(function(a, b){ return (parseFloat(b.prio) || 10) - (parseFloat(a.prio) || 10); }); }
+function gtfHorsZone() { return (GP.tcfg || []).find(function(t){ return t.type === 'horszone'; }) || null; }
+function gtfAttente(clientId, strict) {
+  const l = (GP.tcfg || []).filter(function(t){ return t.type === 'attente'; });
+  const a = l.find(function(t){ return (t.clientId || '') === (clientId || ''); });
+  if (a || strict) return a || null;
+  return l.find(function(t){ return !t.clientId; }) || null;
+}
+function gtfMots(s) { return String(s || '').split(',').map(function(x){ return gNorm(x).trim(); }).filter(Boolean); }
+function gtfZoneTrouver(dep, arr) {
+  const d = gNorm(dep), a = gNorm(arr);
+  if (!d || !a) return null;
+  const ok = function(keys, txt){ return !keys.length || keys.some(function(k){ return txt.indexOf(gNorm(k)) >= 0; }); };
+  const zs = gtfZones();
+  for (let i = 0; i < zs.length; i++) {
+    const z = zs[i], kd = z.depKeys || [], ka = z.arrKeys || [];
+    if (!kd.length && !ka.length) continue;
+    if (ok(kd, d) && ok(ka, a)) return z;
+    if (z.bidir !== false && ok(ka, d) && ok(kd, a)) return z;
+  }
+  return null;
+}
+async function gtfDistanceKm(dep, arr) {
+  try {
+    if (typeof google !== 'undefined' && google.maps && typeof google.maps.DistanceMatrixService === 'function') {
+      const km = await new Promise(function(res){
+        try {
+          new google.maps.DistanceMatrixService().getDistanceMatrix({ origins:[dep], destinations:[arr], travelMode: google.maps.TravelMode.DRIVING, unitSystem: google.maps.UnitSystem.METRIC }, function(r, st){
+            try { const el = r.rows[0].elements[0]; res(st === 'OK' && el.status === 'OK' ? el.distance.value / 1000 : 0); } catch (e) { res(0); }
+          });
+        } catch (e) { res(0); }
+        setTimeout(function(){ res(0); }, 8000);
+      });
+      if (km > 0) return Math.round(km * 10) / 10;
+    }
+  } catch (e) {}
+  try {
+    if (typeof geocodeAddress === 'function') {
+      const r = await Promise.all([geocodeAddress(dep), geocodeAddress(arr)]);
+      const c1 = r[0], c2 = r[1];
+      if (c1 && c2) {
+        const R = 6371, rad = function(x){ return x * Math.PI / 180; };
+        const dLat = rad(c2.lat - c1.lat), dLng = rad(c2.lng - c1.lng);
+        const h = Math.pow(Math.sin(dLat / 2), 2) + Math.cos(rad(c1.lat)) * Math.cos(rad(c2.lat)) * Math.pow(Math.sin(dLng / 2), 2);
+        return Math.round(R * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h)) * 1.3);
+      }
+    }
+  } catch (e) {}
+  return 0;
+}
+// Majoration nuit / week-end (réglage du client, sinon réglage général).
+function gtfMajoration(clientId, dt) {
+  const att = gtfAttente(clientId);
+  const d = dt ? new Date(dt) : null;
+  if (!att || !d || isNaN(d.getTime())) return { pct: 0, raisons: [] };
+  let pct = 0; const raisons = [];
+  const p = function(s){ const x = String(s || '').split(':'); return (parseInt(x[0], 10) || 0) * 60 + (parseInt(x[1] || '0', 10) || 0); };
+  if (parseFloat(att.majoNuitPct) > 0 && att.majoNuitDebut && att.majoNuitFin) {
+    const m = d.getHours() * 60 + d.getMinutes(), a = p(att.majoNuitDebut), b = p(att.majoNuitFin);
+    if (a < b ? (m >= a && m < b) : (m >= a || m < b)) { pct += parseFloat(att.majoNuitPct); raisons.push('nuit +' + att.majoNuitPct + ' %'); }
+  }
+  if (parseFloat(att.majoWeekendPct) > 0) {
+    const j = d.getDay();
+    if ((j === 6 && att.weekSat === true) || (j === 0 && att.weekSun !== false)) { pct += parseFloat(att.majoWeekendPct); raisons.push('week-end +' + att.majoWeekendPct + ' %'); }
+  }
+  return { pct: pct, raisons: raisons };
+}
+// Prix automatique : 1) grille du client 2) grille générale 3) zones fixes 4) au km.
+async function gPrixAuto(clientId, dep, arr, veh, dt, avecKm) {
+  let r = null;
+  const t = gTarifTrouver(clientId, dep, arr, veh);
+  if (t) r = { client: t.prixClient != null ? parseFloat(t.prixClient) : null, ch: t.prixChauffeur != null ? parseFloat(t.prixChauffeur) : '', source: 'grille tarifaire' };
+  if (!r) {
+    const z = gtfZoneTrouver(dep, arr);
+    if (z && z.prix && parseFloat(z.prix[veh]) > 0) r = { client: parseFloat(z.prix[veh]), ch: (z.prixCh && parseFloat(z.prixCh[veh]) > 0) ? parseFloat(z.prixCh[veh]) : '', source: 'zone « ' + (z.nom || 'zone') + ' »' };
+  }
+  if (!r) {
+    const hz = gtfHorsZone();
+    if (hz && hz.km && parseFloat(hz.km[veh]) > 0 && String(dep || '').length >= 5 && String(arr || '').length >= 5) {
+      const km = await gtfDistanceKm(dep, arr);
+      if (km > 0) {
+        let prix = (parseFloat(hz.pec) || 0) + km * parseFloat(hz.km[veh]);
+        const d = dt ? new Date(dt) : new Date();
+        const nuit = !isNaN(d.getTime()) && (d.getHours() < 7 || d.getHours() >= 21 || d.getDay() === 0 || d.getDay() === 6);
+        if (nuit && parseFloat(hz.majoration) > 0) prix *= (1 + parseFloat(hz.majoration) / 100);
+        prix = Math.max(prix, parseFloat(hz.min) || 0);
+        prix = Math.round(prix * 2) / 2;
+        const ch = parseFloat(hz.chPct) > 0 ? Math.round(prix * parseFloat(hz.chPct) / 100 * 2) / 2 : '';
+        r = { client: prix, ch: ch, source: 'au km (' + String(km).replace('.', ',') + ' km)' };
+      }
+    }
+  }
+  if (!r) return null;
+  const m = gtfMajoration(clientId, dt);
+  if (m.pct > 0) {
+    if (r.client != null) r.client = Math.round(r.client * (1 + m.pct / 100) * 100) / 100;
+    if (r.ch !== '' && r.ch != null) r.ch = Math.round(r.ch * (1 + m.pct / 100) * 100) / 100;
+    r.majo = m.raisons.join(', ');
+  }
+  return r;
+}
+window.gPrixAuto = gPrixAuto;
+// Attente d'un transfert terminé (même calcul par tranches que MOBILEA).
+function gtfAttenteCourse(c, clientId) {
+  try {
+    if (!c || !c.heureOnboard) return null;
+    const debut = (c.recupAeroport && c.heureAtterrissage) ? new Date(c.heureAtterrissage).getTime() : (c.heureSurPlace ? new Date(c.heureSurPlace).getTime() : NaN);
+    const fin = new Date(c.heureOnboard).getTime();
+    if (!isFinite(debut) || !isFinite(fin)) return null;
+    const waitMin = Math.max(0, Math.round((fin - debut) / 60000));
+    const att = gtfAttente(clientId);
+    if (!att || !att.tranches) return null;
+    const dep = gNorm(c.depart || c.lieu || ''), arr = gNorm(c.arrivee || '');
+    const aero = function(s){ return /\b(cdg|roissy|orly|beauvais|aeroport|airport|terminal|charles de gaulle)\b/.test(s); };
+    const gare = function(s){ return /\bgare\b|chessy/.test(s); };
+    const type = (c.recupAeroport === true || aero(dep) || aero(arr)) ? 'aeroport' : ((gare(dep) || gare(arr)) ? 'gare' : 'standard');
+    const cfg = att.tranches[type] || att.tranches.standard;
+    if (typeof attFraisTranches !== 'function' || !cfg) return null;
+    const cl = attFraisTranches(cfg, 'c', waitMin), ch = attFraisTranches(cfg, 'h', waitMin);
+    if (!cl && !ch) return null;
+    return { waitMin: waitMin, type: type, client: cl ? cl.fee : 0, chauffeur: ch ? ch.fee : 0 };
+  } catch (e) { return null; }
+}
+window.gtfAjouterAttente = function(id, cl, ch) {
+  window.gaModifier(id);
+  setTimeout(function(){
+    const a = document.getElementById('gam-prix'), b = document.getElementById('gam-prixch');
+    if (a) a.value = Math.round(((parseFloat(a.value) || 0) + (parseFloat(cl) || 0)) * 100) / 100;
+    if (b) b.value = Math.round(((parseFloat(b.value) || 0) + (parseFloat(ch) || 0)) * 100) / 100;
+    showToast('⏱️ Attente ajoutée aux prix — vérifiez puis enregistrez');
+  }, 250);
+};
+// ── Écran : 3 blocs comme la page Tarifs de MOBILEA
+function gtfDessiner() {
+  const root = document.getElementById('gtf-root'); if (!root) return;
+  const VEHS = GTF_VEHS();
+  const IN = 'background:var(--dark);border:1px solid var(--border2);border-radius:6px;padding:7px 8px;color:var(--white);font-size:12px';
+  const zs = gtfZones(), hz = gtfHorsZone() || {}, km = hz.km || {};
+  const cl = GT.client ? GP.clients.find(function(c){ return c._id === GT.client; }) : null;
+  const att = gtfAttente(GT.client, true) || {}, tr = att.tranches || {};
+  const v = function(x){ return x == null ? '' : E(String(x)); };
+  let h = '';
+  // 1) Zones tarifaires fixes
+  h += '<div class="sec" style="margin-top:16px"><div class="sec-h"><div class="sec-t"><i class="fas fa-map-marked-alt" style="color:var(--gold)"></i> Zones tarifaires fixes</div>'
+    + '<button class="btn btn-p btn-sm" onclick="gtfZoneEditer(\'\')"><i class="fas fa-plus"></i> Ajouter une zone</button></div>'
+    + '<div style="padding:12px 16px"><div style="font-size:12px;color:var(--muted);margin-bottom:10px">Si le trajet n\'est pas dans votre grille, la zone fixe qui correspond s\'applique (mots-clés départ / arrivée). Sinon, le prix est calculé au km.</div>'
+    + (zs.length ? zs.map(function(z){
+        return '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--card2);border:1px solid var(--border);border-radius:8px;padding:9px 12px;margin-bottom:6px">'
+          + '<div style="flex:1;min-width:180px"><div style="font-weight:700;font-size:13px">' + E(z.nom || 'Zone') + '</div>'
+          + '<div style="font-size:11px;color:var(--muted)">Départ : ' + E((z.depKeys || []).join(', ') || 'tous') + ' ' + (z.bidir !== false ? '↔' : '→') + ' Arrivée : ' + E((z.arrKeys || []).join(', ') || 'tous') + '</div></div>'
+          + '<div style="display:flex;gap:8px;flex-wrap:wrap;font-size:12px">' + VEHS.filter(function(x){ return z.prix && parseFloat(z.prix[x.key]) > 0; }).map(function(x){ return '<span>' + x.label.split(' ')[0] + ' <b style="color:var(--gold)">' + z.prix[x.key] + '€</b>' + (z.prixCh && parseFloat(z.prixCh[x.key]) > 0 ? ' <span style="color:var(--green)">/ ' + z.prixCh[x.key] + '€</span>' : '') + '</span>'; }).join('') + '</div>'
+          + '<button class="btn btn-ghost btn-xs" onclick="gtfZoneEditer(\'' + z._id + '\')" aria-label="Modifier"><i class="fas fa-edit"></i></button>'
+          + '<button class="btn btn-ghost btn-xs" onclick="gtfSupprimer(\'' + z._id + '\')" aria-label="Supprimer" style="color:var(--red)"><i class="fas fa-trash"></i></button></div>';
+      }).join('') : '<div style="font-size:12px;color:var(--muted);font-style:italic">Aucune zone fixe pour le moment.</div>')
+    + '</div></div>';
+  // 2) Tarif hors zone (au km)
+  h += '<div class="sec" style="margin-top:16px"><div class="sec-h"><div class="sec-t"><i class="fas fa-road" style="color:var(--gold)"></i> Tarif hors zone (au km)</div></div>'
+    + '<div style="padding:12px 16px"><div style="font-size:12px;color:var(--muted);margin-bottom:10px">Utilisé quand le trajet n\'est ni dans votre grille ni dans une zone fixe. Prix = prise en charge + km × tarif, majoré la nuit (21h-7h) et le week-end, avec un minimum.</div>'
+    + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px">'
+    + VEHS.map(function(x){ return '<label style="font-size:11px;color:var(--muted);text-transform:uppercase">' + x.label + ' (€/km)<input type="number" step="0.01" min="0" id="gtf-km-' + x.key + '" value="' + v(km[x.key]) + '" style="' + IN + ';width:100%;margin-top:4px"></label>'; }).join('')
+    + '<label style="font-size:11px;color:var(--muted);text-transform:uppercase">Prise en charge (€)<input type="number" step="0.5" min="0" id="gtf-pec" value="' + v(hz.pec) + '" style="' + IN + ';width:100%;margin-top:4px"></label>'
+    + '<label style="font-size:11px;color:var(--muted);text-transform:uppercase">Nuit / week-end (+%)<input type="number" step="1" min="0" id="gtf-maj" value="' + v(hz.majoration) + '" style="' + IN + ';width:100%;margin-top:4px"></label>'
+    + '<label style="font-size:11px;color:var(--muted);text-transform:uppercase">Minimum facturé (€)<input type="number" step="1" min="0" id="gtf-min" value="' + v(hz.min) + '" style="' + IN + ';width:100%;margin-top:4px"></label>'
+    + '<label style="font-size:11px;color:var(--muted);text-transform:uppercase">Part chauffeur (%)<input type="number" step="1" min="0" max="100" id="gtf-chpct" value="' + v(hz.chPct) + '" placeholder="ex : 70" style="' + IN + ';width:100%;margin-top:4px"></label>'
+    + '</div><button class="btn btn-p btn-sm" style="margin-top:12px" onclick="gtfHorsZoneEnregistrer()"><i class="fas fa-save"></i> Enregistrer les tarifs hors zone</button></div></div>';
+  // 3) Attente & majorations (client choisi dans la grille, sinon général)
+  const lieux = [['standard', 'Standard', 'adresse classique'], ['gare', '🚉 Gare', 'Nord, Est, Lyon, Chessy…'], ['aeroport', '✈️ Aéroport', 'CDG, Orly, Beauvais…']];
+  h += '<div class="sec" style="margin-top:16px"><div class="sec-h"><div class="sec-t"><i class="fas fa-stopwatch" style="color:var(--gold)"></i> Attente & majorations — ' + (cl ? E(cl.nom || '') : 'grille générale (tous clients)') + '</div></div>'
+    + '<div style="padding:12px 16px"><div style="font-size:12px;color:var(--muted);margin-bottom:10px">Choisissez un client dans « Grille tarifaire par client » pour lui donner ses propres règles ; sinon la grille générale s\'applique. Attente : prix fixe par tranche commencée (case vide = même prix que la tranche précédente).</div>';
+  lieux.forEach(function(L){
+    const c = tr[L[0]] || {}, d = parseFloat(c.d) > 0 ? parseFloat(c.d) : 30;
+    const lib = ['1re tranche (0 – ' + d + ' min)', '2e tranche (' + (d + 1) + ' – ' + (2 * d) + ' min)', '3e tranche (' + (2 * d + 1) + ' – ' + (3 * d) + ' min)', 'Chaque tranche suivante'];
+    h += '<details ' + (Object.keys(c).length > 1 ? 'open' : '') + ' style="background:var(--dark);border:1px solid var(--border);border-radius:8px;margin-bottom:6px"><summary style="cursor:pointer;padding:10px 12px;font-size:12px;color:var(--white)">' + L[1] + ' <span style="color:var(--muted);font-size:10px">(' + L[2] + ')</span></summary><div style="padding:4px 12px 12px">'
+      + '<label style="font-size:11px;color:var(--muted)">Durée d\'une tranche (min) <input type="number" min="1" id="gtf-tr-' + L[0] + '-d" value="' + v(c.d) + '" placeholder="30" style="' + IN + ';width:80px"></label>'
+      + '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:6px"><thead><tr><th style="text-align:left;padding:4px;color:var(--muted);font-size:10px">Tranche</th><th style="padding:4px;color:var(--muted);font-size:10px">👤 Client (€)</th><th style="padding:4px;color:var(--green);font-size:10px">🚕 Chauffeur (€)</th></tr></thead><tbody>'
+      + ['1', '2', '3', 'n'].map(function(i, k){ return '<tr style="border-top:1px solid var(--border)"><td style="padding:6px 4px;font-size:11px">' + lib[k] + '</td>'
+          + '<td style="padding:4px"><input type="number" min="0" step="0.01" id="gtf-tr-' + L[0] + '-c' + i + '" value="' + v(c['c' + i]) + '" placeholder="' + (k ? '=' : 'ex : 30') + '" style="' + IN + ';width:100%;text-align:center"></td>'
+          + '<td style="padding:4px"><input type="number" min="0" step="0.01" id="gtf-tr-' + L[0] + '-h' + i + '" value="' + v(c['h' + i]) + '" placeholder="' + (k ? '=' : 'ex : 0') + '" style="' + IN + ';width:100%;text-align:center"></td></tr>'; }).join('')
+      + '</tbody></table></div></details>';
+  });
+  h += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:10px">'
+    + '<label style="font-size:11px;color:var(--muted);text-transform:uppercase">Majoration nuit (+%)<input type="number" min="0" step="1" id="gtf-mn-pct" value="' + v(att.majoNuitPct) + '" style="' + IN + ';width:100%;margin-top:4px"></label>'
+    + '<label style="font-size:11px;color:var(--muted);text-transform:uppercase">Nuit : de<input type="time" id="gtf-mn-deb" value="' + v(att.majoNuitDebut || '') + '" style="' + IN + ';width:100%;margin-top:4px"></label>'
+    + '<label style="font-size:11px;color:var(--muted);text-transform:uppercase">à<input type="time" id="gtf-mn-fin" value="' + v(att.majoNuitFin || '') + '" style="' + IN + ';width:100%;margin-top:4px"></label>'
+    + '<label style="font-size:11px;color:var(--muted);text-transform:uppercase">Majoration week-end (+%)<input type="number" min="0" step="1" id="gtf-mw-pct" value="' + v(att.majoWeekendPct) + '" style="' + IN + ';width:100%;margin-top:4px"></label>'
+    + '</div><div style="display:flex;gap:16px;margin-top:8px;font-size:12px"><label><input type="checkbox" id="gtf-mw-sat"' + (att.weekSat === true ? ' checked' : '') + '> Samedi</label><label><input type="checkbox" id="gtf-mw-sun"' + (att.weekSun !== false ? ' checked' : '') + '> Dimanche</label></div>'
+    + '<div style="font-size:11px;color:var(--muted);margin-top:6px">Les majorations s\'ajoutent au prix client et au prix chauffeur calculés automatiquement dans « Nouveau transfert ».</div>'
+    + '<button class="btn btn-p btn-sm" style="margin-top:12px" onclick="gtfAttenteEnregistrer()"><i class="fas fa-save"></i> Enregistrer attente & majorations</button></div></div>';
+  root.innerHTML = h;
+}
+window.gtfDessiner = gtfDessiner;
+async function gtfSauver(id, data) {
+  if (!gOpt('clients')) { showToast('Option non activée par l\'administrateur', true); return false; }
+  data.updatedAt = new Date().toISOString();
+  try {
+    if (id) await gRest('PATCH', gpChemin('tarifs/' + id), data); else { data.createdAt = data.updatedAt; await gRest('POST', gpChemin('tarifs'), data); }
+    await gpCharger(true); gtfDessiner(); return true;
+  } catch (e) { showToast(gErrServ(e), true); return false; }
+}
+const gtfNum = function(id){ const x = String(gVal(id) || '').replace(',', '.').trim(); if (x === '') return ''; const n = parseFloat(x); return (isFinite(n) && n >= 0) ? n : ''; };
+window.gtfZoneEditer = function(id) {
+  const z = id ? (gtfZones().find(function(x){ return x._id === id; }) || {}) : { bidir: true, prio: 10 };
+  const VEHS = GTF_VEHS();
+  const h = gChamp('Nom de la zone *', '<input type="text" id="gtfz-nom" maxlength="80" value="' + E(z.nom || '') + '" placeholder="ex : CDG → Paris" style="' + G_IN + '">')
+    + gChamp('Mots-clés départ (séparés par des virgules)', '<input type="text" id="gtfz-dep" maxlength="300" value="' + E((z.depKeys || []).join(', ')) + '" placeholder="cdg, roissy, charles de gaulle" style="' + G_IN + '">')
+    + gChamp('Mots-clés arrivée', '<input type="text" id="gtfz-arr" maxlength="300" value="' + E((z.arrKeys || []).join(', ')) + '" placeholder="paris, 75" style="' + G_IN + '">')
+    + '<div style="display:flex;gap:16px;align-items:center;margin:10px 0;font-size:13px"><label><input type="checkbox" id="gtfz-bidir"' + (z.bidir !== false ? ' checked' : '') + '> Aller-retour (dans les deux sens)</label>'
+    + '<label>Priorité <input type="number" id="gtfz-prio" min="1" max="99" value="' + E(String(z.prio || 10)) + '" style="' + G_IN + ';width:70px;display:inline-block"></label></div>'
+    + '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th style="text-align:left;padding:6px">Véhicule</th><th style="padding:6px">Prix client (€)</th><th style="padding:6px;color:#16a34a">Prix chauffeur (€)</th></tr></thead><tbody>'
+    + VEHS.map(function(x){ return '<tr style="border-top:1px solid #eee"><td style="padding:6px">' + x.label + '</td>'
+        + '<td style="padding:4px"><input type="number" min="0" step="0.01" id="gtfz-p-' + x.key + '" value="' + E(String((z.prix || {})[x.key] != null ? z.prix[x.key] : '')) + '" style="' + G_IN + ';text-align:center"></td>'
+        + '<td style="padding:4px"><input type="number" min="0" step="0.01" id="gtfz-h-' + x.key + '" value="' + E(String((z.prixCh || {})[x.key] != null ? z.prixCh[x.key] : '')) + '" style="' + G_IN + ';text-align:center"></td></tr>'; }).join('')
+    + '</tbody></table><div style="margin-top:16px">' + gBtn('💾 Enregistrer la zone', 'gtfZoneEnregistrer(\'' + (id || '') + '\')', '#16a34a', true) + '</div>';
+  gSheet('gtf-sheet', id ? 'Modifier la zone' : 'Nouvelle zone fixe', h);
+};
+window.gtfZoneEnregistrer = async function(id) {
+  const nom = sanitize(gVal('gtfz-nom'), 80);
+  const dep = gtfMots(gVal('gtfz-dep')).slice(0, 20), arr = gtfMots(gVal('gtfz-arr')).slice(0, 20);
+  if (!nom) { showToast('Nom de la zone obligatoire', true); return; }
+  if (!dep.length && !arr.length) { showToast('Indiquez au moins un mot-clé de départ ou d\'arrivée', true); return; }
+  const prix = {}, prixCh = {};
+  GTF_VEHS().forEach(function(x){ const a = gtfNum('gtfz-p-' + x.key), b = gtfNum('gtfz-h-' + x.key); if (a !== '') prix[x.key] = a; if (b !== '') prixCh[x.key] = b; });
+  if (!Object.keys(prix).length) { showToast('Indiquez au moins un prix client', true); return; }
+  const cb = document.getElementById('gtfz-bidir');
+  const ok = await gtfSauver(id, { type: 'zone', nom: nom, depKeys: dep, arrKeys: arr, bidir: !!(cb && cb.checked), prio: Math.min(99, Math.max(1, parseInt(gVal('gtfz-prio'), 10) || 10)), prix: prix, prixCh: prixCh });
+  if (ok) { gSheetFermer('gtf-sheet'); gJT('✅ Zone enregistrée'); }
+};
+window.gtfSupprimer = async function(id) {
+  const z = (GP.tcfg || []).find(function(x){ return x._id === id; }); if (!z) return;
+  if (!confirm('Supprimer la zone « ' + (z.nom || '') + ' » ?')) return;
+  try { await gRest('DELETE', gpChemin('tarifs/' + id)); await gpCharger(true); gtfDessiner(); gJT('Zone supprimée'); }
+  catch (e) { showToast(gErrServ(e), true); }
+};
+window.gtfHorsZoneEnregistrer = async function() {
+  const km = {};
+  GTF_VEHS().forEach(function(x){ const n = gtfNum('gtf-km-' + x.key); if (n !== '') km[x.key] = n; });
+  const hz = gtfHorsZone();
+  const cp = gtfNum('gtf-chpct');
+  const ok = await gtfSauver(hz ? hz._id : '', { type: 'horszone', km: km, pec: gtfNum('gtf-pec'), majoration: gtfNum('gtf-maj'), min: gtfNum('gtf-min'), chPct: cp === '' ? '' : Math.min(100, cp) });
+  if (ok) gJT('✅ Tarifs hors zone enregistrés');
+};
+window.gtfAttenteEnregistrer = async function() {
+  const tranches = {};
+  ['standard', 'gare', 'aeroport'].forEach(function(k){
+    const o = {};
+    const d = gtfNum('gtf-tr-' + k + '-d'); if (d !== '' && d > 0) o.d = d;
+    ['1', '2', '3', 'n'].forEach(function(i){ const c = gtfNum('gtf-tr-' + k + '-c' + i), h = gtfNum('gtf-tr-' + k + '-h' + i); if (c !== '') o['c' + i] = c; if (h !== '') o['h' + i] = h; });
+    if (Object.keys(o).length) tranches[k] = o;
+  });
+  const hm = function(id){ const x = String(gVal(id) || ''); return /^\d{2}:\d{2}$/.test(x) ? x : ''; };
+  const sat = document.getElementById('gtf-mw-sat'), sun = document.getElementById('gtf-mw-sun');
+  const ex = gtfAttente(GT.client, true);
+  const ok = await gtfSauver(ex ? ex._id : '', { type: 'attente', clientId: GT.client || '', tranches: tranches,
+    majoNuitPct: gtfNum('gtf-mn-pct'), majoNuitDebut: hm('gtf-mn-deb'), majoNuitFin: hm('gtf-mn-fin'),
+    majoWeekendPct: gtfNum('gtf-mw-pct'), weekSat: !!(sat && sat.checked), weekSun: !!(sun && sun.checked) });
+  if (ok) gJT('✅ Attente & majorations enregistrées');
 };
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -31191,7 +31485,7 @@ function gclDessiner() {
     + '<div class="sec"><div class="sec-h"><div class="sec-t"><i class="fas fa-users"></i> Clients</div><div class="sec-a">'
     +   '<div class="sbw"><i class="fas fa-search"></i><input type="text" placeholder="Rechercher..." value="' + E(window._gclQ || '') + '" oninput="window._gclQ=this.value;gclListe()" maxlength="200"></div>'
     +   '<button class="btn btn-p btn-sm" onclick="gclEditer(\'\')"><i class="fas fa-plus"></i> Ajouter</button></div></div>'
-    +   '<div class="tw"><table><thead><tr><th>Société</th><th>Contact</th><th>Téléphone</th><th>Email</th><th>Infos légales</th><th>Activité</th><th>Actions</th></tr></thead><tbody id="gcl-liste"></tbody></table></div></div>'
+    +   '<div class="tw"><table><thead><tr><th>Société</th><th>Contact</th><th>Téléphone</th><th>Email</th><th>Infos légales</th><th>Facturation</th><th>Activité</th><th>Actions</th></tr></thead><tbody id="gcl-liste"></tbody></table></div></div>'
     + '<div class="sec" style="margin-top:16px"><div class="sec-h"><div class="sec-t"><i class="fas fa-building" style="color:var(--gold)"></i> Grille tarifaire par client</div>'
     +   '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
     +     '<select id="gt-client" onchange="gtChoisir(this.value)" style="background:var(--dark);border:1px solid var(--border2);border-radius:8px;padding:8px 12px;color:var(--white);font-size:13px;max-width:220px">'
@@ -31204,29 +31498,32 @@ function gclDessiner() {
     +   '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">'
     +     '<button class="btn btn-ghost btn-sm" onclick="gtAjouterTrajet()"><i class="fas fa-plus"></i> Ajouter un trajet</button>'
     +     '<button class="btn btn-ghost btn-sm" onclick="gtTypes()"><i class="fas fa-list"></i> Ajouter les trajets types</button>'
-    +     '<button class="btn btn-p btn-sm" onclick="gtEnregistrer()" style="margin-left:auto"><i class="fas fa-save"></i> Enregistrer la grille</button></div></div></div>';
+    +     '<button class="btn btn-p btn-sm" onclick="gtEnregistrer()" style="margin-left:auto"><i class="fas fa-save"></i> Enregistrer la grille</button></div></div></div>'
+    + '<div id="gtf-root"></div>';
   window.gclListe();
   gtDessiner();
+  try { gtfDessiner(); } catch (e) { console.warn('gtfDessiner', e); }
 }
 window.gclListe = function() {
   const tb = document.getElementById('gcl-liste'); if (!tb) return;
   const q = gNorm(window._gclQ || '');
   const clients = GP.clients.filter(function(c){ return !q || gNorm((c.nom||'') + ' ' + (c.contact||'') + ' ' + (c.tel||'') + ' ' + (c.email||'') + ' ' + (c.siret||'')).indexOf(q) >= 0; });
-  if (!clients.length) { tb.innerHTML = '<tr><td colspan="7" class="t-empty"><i class="fas fa-building"></i><p>' + (GP.clients.length ? 'Aucun client trouvé' : 'Aucun client') + '</p></td></tr>'; return; }
+  if (!clients.length) { tb.innerHTML = '<tr><td colspan="8" class="t-empty"><i class="fas fa-building"></i><p>' + (GP.clients.length ? 'Aucun client trouvé' : 'Aucun client') + '</p></td></tr>'; return; }
   tb.innerHTML = clients.map(function(c){
     const mes = (GA.liste || []).filter(function(x){ return x._priv && x._priv.clientId === c._id && G_MORTS.indexOf(x.statut) < 0; });
     const ca = mes.filter(function(x){ return G_FINIS.indexOf(x.statut) >= 0; }).reduce(function(s, x){ return s + (parseFloat(x.prix) || 0); }, 0);
     const nbT = GP.tarifs.filter(function(t){ return t.clientId === c._id; }).length;
     return '<tr><td><div style="display:flex;align-items:center;gap:8px">'
       + '<div style="width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,var(--blue),var(--purple));display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#fff;flex-shrink:0">' + E(String(c.nom || '?').slice(0,2).toUpperCase()) + '</div>'
-      + '<div><div style="font-weight:700;font-size:13px">' + E(c.nom || '') + '</div>' + (c.notes ? '<div style="font-size:10px;color:var(--muted);max-width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + E(c.notes) + '</div>' : '') + '</div></div></td>'
-      + '<td style="font-size:11px">' + E(c.contact || '—') + '</td>'
+      + '<div><div style="font-weight:700;font-size:13px">' + E(c.nom || '') + '</div>' + (c.commercial ? '<div style="font-size:10px;color:var(--muted)">' + E(c.commercial) + '</div>' : '') + (c.ref ? '<div style="font-size:10px;color:var(--gold)">' + E(c.ref) + '</div>' : '') + (c.notes ? '<div style="font-size:10px;color:var(--muted);max-width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + E(c.notes) + '</div>' : '') + '</div></div></td>'
+      + '<td><div style="font-size:11px">' + E(c.contact || '—') + '</div>' + (c.poste ? '<div style="font-size:10px;color:var(--muted)">' + E(c.poste) + '</div>' : '') + '</td>'
       + '<td style="font-size:11px;white-space:nowrap">' + E(c.tel || '—') + '</td>'
-      + '<td style="font-size:11px">' + E(c.email || '—') + '</td>'
-      + '<td>' + (c.siret ? '<div style="font-size:10px;color:var(--muted2)">SIRET: ' + E(c.siret) + '</div>' : '') + (c.tva ? '<div style="font-size:10px;color:var(--muted2)">TVA: ' + E(c.tva) + '</div>' : '') + (c.adresse ? '<div style="font-size:10px;color:var(--muted2)">📍 ' + E(c.adresse) + '</div>' : '') + ((!c.siret && !c.tva && !c.adresse) ? '<span style="font-size:11px;color:var(--muted)">—</span>' : '') + '</td>'
+      + '<td style="font-size:11px">' + (c.email ? '<div>' + E(c.email) + '</div>' : '') + (c.emailFac ? '<div style="color:var(--muted)">' + E(c.emailFac) + '</div>' : '') + ((!c.email && !c.emailFac) ? '—' : '') + '</td>'
+      + '<td>' + (c.siret ? '<div style="font-size:10px;color:var(--muted2)">SIRET: ' + E(c.siret) + '</div>' : '') + (c.tva ? '<div style="font-size:10px;color:var(--muted2)">TVA: ' + E(c.tva) + '</div>' : '') + ((c.ville || c.cp) ? '<div style="font-size:10px;color:var(--muted2)">📍 ' + E(c.cp || '') + ' ' + E(c.ville || '') + '</div>' : (c.adresse ? '<div style="font-size:10px;color:var(--muted2)">📍 ' + E(c.adresse) + '</div>' : '')) + ((!c.siret && !c.tva && !c.adresse && !c.ville && !c.cp) ? '<span style="font-size:11px;color:var(--muted)">—</span>' : '') + '</td>'
+      + '<td>' + (c.type ? sBdg(c.type) : '') + (c.modeFac ? '<div style="font-size:10px;color:var(--muted);margin-top:3px">' + ({ mensuel:'📅 Mensuel', hebdo:'📅 Hebdo', course:'🚗 Par course', prepaye:'💳 Prépayé' }[c.modeFac] || E(c.modeFac)) + '</div>' : '') + (c.commission ? '<div style="font-size:10px;color:var(--gold)">Commission: ' + E(c.commission) + '%</div>' : '') + (c.delai !== undefined && c.delai !== '' && c.delai !== null ? '<div style="font-size:10px;color:var(--muted)">Délai: ' + (String(c.delai) === '0' ? 'immédiat' : E(c.delai) + 'j') + '</div>' : '') + ((!c.type && !c.modeFac) ? '<span style="font-size:11px;color:var(--muted)">—</span>' : '') + '</td>'
       + '<td style="white-space:nowrap"><div style="font-size:12px;font-weight:700">' + mes.length + ' transfert' + (mes.length > 1 ? 's' : '') + '</div><div style="font-size:10px;color:var(--gold)">' + gEur(ca) + ' CA</div><div style="font-size:10px;color:var(--muted)">' + nbT + ' tarif' + (nbT > 1 ? 's' : '') + '</div>' + (gcAcces(c._id).length ? '<div style="font-size:10px;color:var(--green)">🔑 ' + gcAcces(c._id).length + ' accès espace client</div>' : '') + '</td>'
-      + '<td style="white-space:nowrap"><button class="btn btn-ghost btn-xs" onclick="gcGerer(\'' + c._id + '\')" title="Espace client (accès de ce client)" aria-label="Espace client"><i class="fas fa-user-lock"></i></button> '
-      +   '<button class="btn btn-ghost btn-xs" onclick="gclEditer(\'' + c._id + '\')" title="Modifier" aria-label="Modifier"><i class="fas fa-edit"></i></button> '
+      + '<td style="white-space:nowrap"><button class="btn btn-s btn-xs" onclick="gclEditer(\'' + c._id + '\')" title="Modifier"><i class="fas fa-edit"></i> Modifier</button> '
+      +   '<button class="btn btn-ghost btn-xs" onclick="gcGerer(\'' + c._id + '\')" title="Espace client (accès de ce client)" aria-label="Espace client"><i class="fas fa-user-lock"></i></button> '
       +   '<button class="btn btn-ghost btn-xs" onclick="gtChoisir(\'' + c._id + '\',true)" title="Sa grille tarifaire" aria-label="Grille tarifaire"><i class="fas fa-euro-sign"></i></button> '
       +   '<button class="btn btn-ghost btn-xs" onclick="gclSupprimer(\'' + c._id + '\')" title="Supprimer" aria-label="Supprimer" style="color:var(--red)"><i class="fas fa-trash"></i></button></td></tr>';
   }).join('');
@@ -31474,6 +31771,36 @@ window.gaSuivi = async function(id) {
     + '</div>');
   try { gJournal('Lien de suivi passager créé', id); } catch (e) {}
 };
+// MOBILEA (admin / dispatch) : même lien de suivi passager que les gérants.
+window.mobSuivi = async function(id) {
+  const c = (D.courses || []).find(function(x){ return x._id === id; });
+  if (!c) { showToast('Course introuvable', true); return; }
+  let jeton = c.suiviToken;
+  if (!jeton) {
+    jeton = gsJeton();
+    let ok = false;
+    try { ok = (await fbUpdate('courses', id, { suiviToken: jeton })) === true; } catch (e) { ok = false; }
+    if (!ok) { showToast('Lien non enregistré (connexion ou droits) — réessayez', true); return; }
+    c.suiviToken = jeton;
+  }
+  const lien = GS_PAGE + '#' + jeton;
+  let soc = 'MOBILEA';
+  try { if (typeof estMarqueBL === 'function' && estMarqueBL()) soc = 'Black Limousine'; } catch (e) {}
+  const msg = soc + ' : suivez votre chauffeur en direct ici ' + lien;
+  const pass = (c.passagers && c.passagers[0]) || {};
+  const tel = String(pass.tel || c.clientTel || c.tel || '').replace(/[^\d+]/g, '');
+  const telWa = tel.replace(/^\+/, '').replace(/^0(\d{9})$/, '33$1');
+  gSheet('mob-suivi-sheet', '📲 Lien de suivi passager',
+    '<div style="font-size:13px;color:#374151;line-height:1.5;margin-bottom:12px">Le passager suit son chauffeur en direct (nom, véhicule, plaque, position) sans compte ni application. Le lien ne montre ni prix ni autre transfert, et s\'arrête à la fin de la course.</div>'
+    + '<div style="background:#f8fafc;border:1px solid #e5e7eb;border-radius:10px;padding:10px 12px;font-size:13px;word-break:break-all;user-select:all">' + E(lien) + '</div>'
+    + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px">'
+    +   gBtn('📋 Copier', 'gsCopier(\'' + E(lien) + '\')', '#475569')
+    +   '<a href="sms:' + E(tel) + '?&body=' + encodeURIComponent(msg) + '" style="display:block;text-align:center;background:#2563eb;color:#fff;border-radius:10px;padding:12px;font-weight:700;text-decoration:none;font-size:14px">💬 SMS</a>'
+    +   '<a href="https://wa.me/' + E(telWa) + '?text=' + encodeURIComponent(msg) + '" target="_blank" rel="noopener" style="display:block;text-align:center;background:#16a34a;color:#fff;border-radius:10px;padding:12px;font-weight:700;text-decoration:none;font-size:14px">WhatsApp</a>'
+    +   gBtn('Fermer', 'gSheetFermer(\'mob-suivi-sheet\')', '#6b7280')
+    + '</div>');
+  try { const pl = addLog('Lien de suivi passager créé', id); if (pl && pl.catch) pl.catch(function(){}); } catch (e) {}
+};
 window.gsCopier = async function(lien) {
   try { await navigator.clipboard.writeText(lien); showToast('Lien copié ✓'); }
   catch (e) { try { prompt('Copiez le lien :', lien); } catch (_) {} }
@@ -31515,6 +31842,7 @@ window.gtChoisir = function(id, descendre) {
   GT.client = id || ''; GT.extra = [];
   const s = document.getElementById('gt-client'); if (s) s.value = GT.client;
   gtDessiner();
+  try { gtfDessiner(); } catch (e) {}
   if (descendre && s) { try { s.scrollIntoView({ behavior:'smooth', block:'start' }); } catch(e) {} }
 };
 window.gtAjouterTrajet = function() {
@@ -31614,21 +31942,74 @@ window.gclOuvrir = function(id) {
 };
 window.gclEditer = function(id) {
   const c = id ? (GP.clients.find(function(x){ return x._id === id; }) || {}) : {};
-  const f = function(lab, k, type, max){ return gChamp(lab, '<input type="' + (type || 'text') + '" id="gcl-' + k + '" value="' + E(c[k] || '') + '" maxlength="' + (max || 200) + '" style="' + G_IN + '">'); };
-  const h = f('Nom du client / société *', 'nom') + f('Contact', 'contact') + f('Téléphone', 'tel', 'tel', 30) + f('Email', 'email', 'email')
-    + f('Adresse de facturation', 'adresse', 'text', 300) + f('SIRET', 'siret', 'text', 20) + f('N° TVA intracommunautaire', 'tva', 'text', 20)
-    + gChamp('Notes', '<textarea id="gcl-notes" rows="2" maxlength="1000" style="' + G_IN + ';resize:vertical">' + E(c.notes || '') + '</textarea>')
+  window._gclAdr = Array.isArray(c.adressesFrequentes) ? c.adressesFrequentes.map(function(a){ return { nom: a.nom || '', adresse: a.adresse || '' }; }) : [];
+  const inp = function(k, type, max, ph, val){ return '<input type="' + (type || 'text') + '" id="gcl-' + k + '" value="' + E(val != null ? val : (c[k] != null ? c[k] : '')) + '" maxlength="' + (max || 200) + '" placeholder="' + E(ph || '') + '" style="' + G_IN + '">'; };
+  const f = function(lab, k, type, max, ph, val){ return gChamp(lab, inp(k, type, max, ph, val)); };
+  const bloc = function(x){ return '<div style="min-width:0">' + x + '</div>'; };
+  const deux = function(a, b){ return '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0 10px">' + bloc(a) + bloc(b) + '</div>'; };
+  const trois = function(a, b, d){ return '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:0 10px">' + bloc(a) + bloc(b) + bloc(d) + '</div>'; };
+  const titre = function(t){ return '<div style="font-size:12px;font-weight:800;color:#b8860b;text-transform:uppercase;letter-spacing:.6px;margin:16px 0 4px">' + t + '</div>'; };
+  const sel = function(k, opts, val){ return '<select id="gcl-' + k + '" style="' + G_IN + '">' + opts.map(function(o){ return '<option value="' + o[0] + '"' + (String(val) === String(o[0]) ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>'; };
+  const h = titre('🏢 Informations société')
+    + deux(f('Raison sociale *', 'nom', 'text', 200, 'DUEMEA SAS'), f('Nom commercial', 'commercial', 'text', 200, 'DUEMEA'))
+    + deux(f('SIRET', 'siret', 'text', 20, '123 456 789 00012'), f('N° TVA intracommunautaire', 'tva', 'text', 20, 'FR12345678901'))
+    + f('📍 Adresse principale (remplit le départ auto)', 'adresse', 'text', 300, 'Ex : 40 Av. de la Fosse des Pressoirs, 77700 Magny-le-Hongre')
+    + gChamp('📍 Autres adresses fréquentes (départ rapide)',
+        '<div id="gcl-adr-liste"></div>'
+        + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">'
+        +   '<input type="text" id="gcl-adr-nom" maxlength="40" placeholder="Nom court (ex : Université)" style="' + G_IN + ';flex:1;min-width:120px">'
+        +   '<input type="text" id="gcl-adr-full" maxlength="250" placeholder="Adresse complète" style="' + G_IN + ';flex:2;min-width:160px">'
+        +   '<button type="button" onclick="gclAdrAjouter()" style="background:#b8860b;color:#fff;border:none;border-radius:10px;padding:0 14px;font-weight:700;cursor:pointer">+ Ajouter</button>'
+        + '</div><div style="font-size:11px;color:#6b7280;margin-top:4px">Ces adresses seront proposées quand vous choisirez ce client pour un transfert.</div>')
+    + trois(f('Code postal', 'cp', 'text', 10, '75001'), f('Ville', 'ville', 'text', 100, 'Paris'), f('Pays', 'pays', 'text', 60, 'France', c.pays || 'France'))
+    + titre('👤 Contact principal')
+    + deux(f('Nom & prénom', 'contact', 'text', 200, 'Jean Dupont'), f('Poste', 'poste', 'text', 100, 'Responsable transport'))
+    + deux(f('Téléphone', 'tel', 'tel', 30, '+33 1 23 45 67 89'), f('Email', 'email', 'email', 200, 'contact@societe.com'))
+    + f('Email facturation', 'emailFac', 'email', 200, 'compta@societe.com')
+    + titre('💶 Facturation')
+    + trois(gChamp('Type', sel('type', [['corporate','🏢 Corporate'],['premium','⭐ Premium'],['standard','Standard']], c.type || 'corporate')),
+            gChamp('Mode facturation', sel('modeFac', [['mensuel','Mensuel'],['hebdo','Hebdomadaire'],['course','Par course'],['prepaye','Prépayé']], c.modeFac || 'mensuel')),
+            gChamp('Délai paiement', sel('delai', [['30','30 jours'],['45','45 jours'],['60','60 jours'],['0','Immédiat']], c.delai != null && c.delai !== '' ? c.delai : '30')))
+    + deux(f('Commission appliquée (%)', 'commission', 'number', 5, 'ex : 10'), f('Référence client interne', 'ref', 'text', 60, 'CLI-001'))
+    + gChamp('Notes internes', '<textarea id="gcl-notes" rows="2" maxlength="1000" placeholder="Informations importantes, conditions particulières…" style="' + G_IN + ';resize:vertical">' + E(c.notes || '') + '</textarea>')
     + '<div style="margin-top:16px">' + gBtn('💾 Enregistrer', 'gclEnregistrer(\'' + (id || '') + '\')', '#16a34a', true) + '</div>';
-  gSheet('gcl-sheet', id ? 'Modifier le client' : 'Nouveau client', h);
+  gSheet('gcl-sheet', id ? 'Modifier le client' : 'Ajouter un client', h);
+  gclAdrDessiner();
 };
+function gclAdrDessiner() {
+  const box = document.getElementById('gcl-adr-liste'); if (!box) return;
+  const l = window._gclAdr || [];
+  box.innerHTML = l.length ? l.map(function(a, i){
+    return '<div style="display:flex;align-items:center;gap:8px;background:#f8fafc;border:1px solid #e5e7eb;border-radius:8px;padding:6px 10px;margin-bottom:4px;font-size:12px">'
+      + '<b style="white-space:nowrap">' + E(a.nom || 'Adresse') + '</b><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#4b5563">' + E(a.adresse || '') + '</span>'
+      + '<button type="button" onclick="gclAdrRetirer(' + i + ')" style="background:none;border:none;color:#dc2626;cursor:pointer;font-size:14px" aria-label="Retirer">✕</button></div>';
+  }).join('') : '<div style="font-size:12px;color:#9ca3af;font-style:italic">Aucune adresse supplémentaire</div>';
+}
+window.gclAdrAjouter = function() {
+  const nom = sanitize(gVal('gcl-adr-nom'), 40), adr = sanitize(gVal('gcl-adr-full'), 250);
+  if (!adr) { showToast('Saisissez l\'adresse complète', true); return; }
+  window._gclAdr = (window._gclAdr || []).concat([{ nom: nom || adr.slice(0, 30), adresse: adr }]).slice(0, 20);
+  const a = document.getElementById('gcl-adr-nom'), b = document.getElementById('gcl-adr-full');
+  if (a) a.value = ''; if (b) b.value = '';
+  gclAdrDessiner();
+};
+window.gclAdrRetirer = function(i) { (window._gclAdr || []).splice(i, 1); gclAdrDessiner(); };
 window.gclEnregistrer = async function(id) {
   const nom = sanitize(gVal('gcl-nom'), 200);
   if (!nom) { showToast('Nom du client obligatoire', true); return; }
   const email = gVal('gcl-email');
   if (email && !isValidEmail(email)) { showToast('Email invalide', true); return; }
+  const emailFac = gVal('gcl-emailFac');
+  if (emailFac && !isValidEmail(emailFac)) { showToast('Email de facturation invalide', true); return; }
+  const com = parseFloat(gVal('gcl-commission'));
   const data = { nom: nom, contact: sanitize(gVal('gcl-contact'), 200), tel: sanitize(gVal('gcl-tel'), 30), email: sanitize(email, 200),
     adresse: sanitize(gVal('gcl-adresse'), 300), siret: sanitize(gVal('gcl-siret'), 20), tva: sanitize(gVal('gcl-tva'), 20),
-    notes: sanitize(gVal('gcl-notes'), 1000), updatedAt: new Date().toISOString() };
+    notes: sanitize(gVal('gcl-notes'), 1000),
+    commercial: sanitize(gVal('gcl-commercial'), 200), cp: sanitize(gVal('gcl-cp'), 10), ville: sanitize(gVal('gcl-ville'), 100), pays: sanitize(gVal('gcl-pays'), 60),
+    poste: sanitize(gVal('gcl-poste'), 100), emailFac: sanitize(emailFac, 200), type: sanitize(gVal('gcl-type'), 20), modeFac: sanitize(gVal('gcl-modeFac'), 20),
+    delai: sanitize(gVal('gcl-delai'), 4), commission: (isFinite(com) && com >= 0 && com <= 100) ? com : '', ref: sanitize(gVal('gcl-ref'), 60),
+    adressesFrequentes: (window._gclAdr || []).slice(0, 20),
+    updatedAt: new Date().toISOString() };
   try {
     if (id) await gRest('PATCH', gpChemin('clients/' + id), data);
     else { data.createdAt = data.updatedAt; await gRest('POST', gpChemin('clients'), data); }
@@ -31643,6 +32024,7 @@ window.gclSupprimer = async function(id) {
   try {
     await gRest('DELETE', gpChemin('clients/' + id));
     for (const t of GP.tarifs.filter(function(t){ return t.clientId === id; })) { try { await gRest('DELETE', gpChemin('tarifs/' + t._id)); } catch(e) {} }
+    for (const t of (GP.tcfg || []).filter(function(t){ return t.clientId === id; })) { try { await gRest('DELETE', gpChemin('tarifs/' + t._id)); } catch(e) {} }
     gSheetFermer('gcl-sheet'); gJT('Client supprimé');
     await gpCharger(true); gclDessiner();
   } catch(e) { showToast('Suppression impossible', true); }
