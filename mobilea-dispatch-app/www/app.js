@@ -596,8 +596,11 @@ function cliEcouteCourses() {
   if (window._cliEcoute || !(SESSION && SESSION.role === 'client') || !window.fbDB) return;
   const uid = (window.fbAuth && window.fbAuth.currentUser && window.fbAuth.currentUser.uid) || '';
   const req = [];
+  if (SESSION.isGClient) { if (SESSION.gcle) req.push(['gClient', SESSION.gcle]); }
+  else {
   if (SESSION.isPartenaire) { const soc = window._partSocServeur || SESSION.societe; if (soc) req.push(['client', soc]); }
   if (uid) req.push(['createdByUid', uid]);
+  }
   if (!req.length) return;
   const parReq = {}, refs = [];
   let ok = 0, rendu = null;
@@ -2144,7 +2147,10 @@ async function loadAll() {
       // Un fbGet('courses') global lui renverrait 401. On utilise donc la query
       // filtrée serveur ; le client normal garde la lecture complète.
       let courses;
-      if(SESSION.isPartenaire && SESSION.societe) {
+      if(SESSION.isGClient) {
+        courses = await fbGetCoursesGClient();
+        if(courses === null) courses = D.courses || [];
+      } else if(SESSION.isPartenaire && SESSION.societe) {
         courses = await fbGetCoursesPartenaire(SESSION.societe);
       } else {
         // Particulier : requête filtrée sur SES courses (seule lecture autorisée).
@@ -2152,7 +2158,7 @@ async function loadAll() {
         courses = await fbGetCoursesClient(_cuid);
         if(courses === null) courses = D.courses || []; // échec réseau : on garde l'existant
       }
-      const messages = await fbGet('messages');
+      const messages = SESSION.isGClient ? [] : await fbGet('messages');
       D.courses = (courses||[]).sort((a,b) => new Date(b.datetime||0) - new Date(a.datetime||0));
       // Anti-écrasement : garde l'ancien état si fbGet renvoie vide (token expiré, coupure)
       D.messages = (Array.isArray(messages) && messages.length > 0) ? messages : (D.messages || []);
@@ -3266,6 +3272,7 @@ function startApp() {
   // App Black Limousine : seuls les comptes de la société Black Limousine.
   if (marqueRefuserCompte()) return;
   try { marqueAccueil(); } catch (e) {}
+  try { gcAppliquer(); } catch (e) {}
   // Identifiant de compte client : il n'était jamais renseigné, donc les
   // courses n'étaient pas reliées au compte et les notifications au client
   // (« chauffeur en route », « arrivé »…) ne partaient jamais. On prend son
@@ -3423,7 +3430,7 @@ function startApp() {
     if(roleEl){roleEl.textContent=SESSION.societe||'Client';roleEl.className='sb-role role-dispatch';}
     gp('clientportal', btn);
     // Espace sécurité (agent) / gestion des agents (compte principal du client)
-    try { secuNavClient(); } catch(e){}
+    try { if(!SESSION.isGClient) secuNavClient(); } catch(e){}
   } else if (SESSION.role === 'chauffeur') {
     document.querySelectorAll('.ni').forEach(n => n.style.display = 'none');
     document.querySelectorAll('.nsec').forEach(n => n.style.display = 'none');
@@ -17198,6 +17205,13 @@ function startMsgRefresh() {
       // PARTENAIRE : lecture cloisonnée par partenaireUid (un fbGet('courses')
       // global renverrait 401 et viderait la liste → "affiche puis disparaît").
       // On ne charge pas non plus la liste chauffeurs (interdite/inutile pour lui).
+      if(SESSION.isGClient) {
+        try {
+          const courses = await fbGetCoursesGClient();
+          if(Array.isArray(courses)) { D.courses = courses.sort((a,b)=>new Date(b.datetime||0)-new Date(a.datetime||0)); renderClientPortal(); }
+        } catch(e) { /* silencieux */ }
+        return;
+      }
       if(SESSION.isPartenaire && SESSION.societe) {
         try {
           const courses = await fbGetCoursesPartenaire(SESSION.societe, _limite);
@@ -18125,6 +18139,116 @@ window.proposerGroupeATous = async function() {
 // ══════════════════════════════════════════
 
 // NOUVELLE connexion client : email + mot de passe (Firebase Auth)
+// ══════════════════════════════════════════
+// CLIENTS DES GÉRANTS : même espace que les partenaires MOBILEA, au nom du
+// gérant, limité aux transferts du client (champ gClient = sa clé).
+// ══════════════════════════════════════════
+function gcEntree() { try { return (new URLSearchParams(location.search).get('gc') || '').trim().slice(0, 120); } catch (e) { return ''; } }
+function gcActif() { return !!(SESSION && SESSION.isGClient); }
+window.gcActif = gcActif;
+function gcStyle() {
+  try { document.documentElement.classList.add('gc-mode'); } catch (e) {}
+  if (document.getElementById('gc-style')) return;
+  const st = document.createElement('style');
+  st.id = 'gc-style';
+  const cache = ['clPayerCourse','retryStripePayment','clPourboire','openDriverChatFromClient','openEditBooking','generateCourseReceipt','clNoterChauffeur','clPartagerCourse','openCancelCourseModal']
+    .map(function (f) { return 'html.gc-mode [onclick*="' + f + '("]'; }).join(',');
+  st.textContent = [
+    'html.gc-mode [data-p="messagerie"],html.gc-mode [data-p="clientcartes"],html.gc-mode [data-p="clientprofil"]{display:none!important}',
+    'html.gc-mode #page-clientportal button[onclick^="gp(\'messagerie\'"]{display:none!important}',
+    cache + '{display:none!important}',
+    'html.gc-mode #cb-prix-wrap,html.gc-mode #cb-prix-estimate,html.gc-mode #cb-prix-detail,html.gc-mode #cb-recap-prix,html.gc-mode #cb-final-prix,html.gc-mode #cb-paiement-wrap,html.gc-mode #cb-promo,html.gc-mode #cb-promo-res{display:none!important}',
+    'html.gc-mode #cl-tab-signup{display:none!important}'
+  ].join('\n');
+  (document.head || document.body).appendChild(st);
+}
+function gcMarque(soc, tel) {
+  soc = String(soc || '').trim();
+  if (!soc) return;
+  gcStyle();
+  const txt = function (sel, t) { document.querySelectorAll(sel).forEach(function (e) { e.textContent = t; }); };
+  txt('#login .llogo .brand', soc.toUpperCase());
+  txt('#login .llogo .sub', 'Espace client');
+  txt('.sb-brand', soc.toUpperCase());
+  txt('.sb-sub', 'Espace client');
+  try {
+    const ld = document.querySelectorAll('#loading > div:not(.ld-ring)');
+    if (ld[0]) ld[0].textContent = soc.toUpperCase();
+    if (ld[1]) ld[1].textContent = 'Espace client';
+  } catch (e) {}
+  const pied = document.getElementById('rgpd-login-footer');
+  if (pied) pied.textContent = 'Espace client de ' + soc + ' · Données hébergées en Europe · Conforme RGPD';
+  try {
+    const note = document.getElementById('cl-partenaire-note');
+    if (note) note.innerHTML = '📝 Votre accès est créé par <b>' + E(soc) + '</b>. Pour toute question, contactez-les directement.';
+  } catch (e) {}
+  // Bandeau « Assistance 24h/24 » : le numéro du gérant (sinon on le masque).
+  try {
+    document.querySelectorAll('a[href^="tel:0033164395554"],a[data-gc-tel]').forEach(function (a) {
+      const num = String(tel || '').replace(/[^\d+]/g, '');
+      if (!num) { a.style.display = 'none'; return; }
+      a.setAttribute('data-gc-tel', '1');
+      a.href = 'tel:' + num;
+      if (a.style.display === 'none') a.style.display = 'flex';
+      const zone = a.querySelectorAll(':scope > div')[1];
+      const l = zone ? zone.children : [];
+      if (l[0]) l[0].textContent = 'Une question sur un transfert ?';
+      if (l[1]) l[1].textContent = 'Appelez ' + soc + ' : ' + tel;
+    });
+  } catch (e) {}
+  try { document.title = soc + ' — Espace client'; } catch (e) {}
+}
+function gcAccueil() {
+  const s = gcEntree();
+  if (!s) return;
+  gcMarque(s, '');
+  setTimeout(function () { gcMarque(s, ''); }, 200);
+  try {
+    const em = (new URLSearchParams(location.search).get('e') || '').trim().slice(0, 100);
+    const el = document.getElementById('cl-login-email');
+    if (em && el && !el.value) el.value = em;
+  } catch (e) {}
+}
+window.gcAccueil = gcAccueil;
+function gcAppliquer() { if (gcActif()) gcMarque(SESSION.socNom || gcEntree(), SESSION.socTel || ''); }
+window.gcAppliquer = gcAppliquer;
+// Connexion d'un client de gérant (rôle « client_gerant » + fiche d'accès).
+async function gcSession(firebaseUid, email) {
+  const tok = await getAuthToken();
+  let role = null, acces = null;
+  try { const r = await fetch(`${FB_URL}/roles/${firebaseUid}.json${authParam(tok)}`); role = r.ok ? await r.json() : null; } catch (e) {}
+  if (role !== 'client_gerant') return null;
+  try { const r = await fetch(`${FB_URL}/gclient_acces/${firebaseUid}.json${authParam(tok)}`); acces = r.ok ? await r.json() : null; } catch (e) {}
+  if (!acces || !acces.cle || !acces.gerant) return null;
+  const nom = `${acces.prenom || ''} ${acces.nom || ''}`.trim();
+  return {
+    role: 'client', isPartenaire: true, isGClient: true, partenaireUid: null,
+    gcle: String(acces.cle), gerantUid: String(acces.gerant),
+    name: nom || String(email || '').split('@')[0],
+    uid: firebaseUid, societe: String(acces.clientNom || nom || 'Mon espace'),
+    email: email, type: 'partner', source: 'client_gerant',
+    socNom: String(acces.soc || ''), socTel: String(acces.socTel || ''), socEmail: String(acces.socEmail || '')
+  };
+}
+// Transferts du client du gérant : seule lecture autorisée par les règles.
+async function fbGetCoursesGClient() {
+  if (!gcActif() || !SESSION.gcle) return [];
+  try {
+    const token = await getAuthToken();
+    const p = new URLSearchParams();
+    if (token) p.set('auth', token);
+    p.set('orderBy', JSON.stringify('gClient'));
+    p.set('equalTo', JSON.stringify(SESSION.gcle));
+    const r = await fetch(`${FB_URL}/courses.json?${p.toString()}`);
+    if (!r.ok) throw new Error('lecture gClient refusée: ' + r.status);
+    const d = await r.json();
+    return d ? Object.entries(d).map(([k, v]) => ({ _id: k, ...v })) : [];
+  } catch (e) {
+    console.log('[client gérant] lecture courses échouée:', e);
+    return null;
+  }
+}
+
 window.doClientLogin = async function() {
   const email = (document.getElementById('cl-login-email')?.value||'').trim();
   const pass = document.getElementById('cl-login-pass').value;
@@ -18166,6 +18290,16 @@ window.doClientLogin = async function() {
   // L'UID est attribué par Firebase et ne peut pas appartenir à quelqu'un d'autre
   // Lecture CIBLÉE de son propre profil (par UID, sinon par l'email du compte
   // Firebase) : les règles RTDB n'autorisent plus la lecture de toute la liste.
+  // Client d'un gérant : session « partenaire » cloisonnée sur ses transferts.
+  try {
+    const _gs = await gcSession(firebaseUid, (firebaseUser.email || email));
+    if (_gs) { SESSION = _gs; localStorage.setItem(ADMIN_KEY, JSON.stringify(SESSION)); startApp(); return; }
+  } catch (e) { console.warn('[client gérant] session:', e); }
+  if (gcEntree()) {
+    await window.fbAuth.signOut();
+    err.textContent = 'Ce compte n\'a pas accès à cet espace client.';
+    return;
+  }
   const byUid = await fbQueryEq('client_accounts', 'uid', firebaseUid) || [];
   let found = byUid.find(a => a.uid === firebaseUid);
 
@@ -18284,7 +18418,7 @@ window.clShowTab = function(tab) {
       note = document.createElement('div');
       note.id = 'cl-partenaire-note';
       note.style.cssText = 'margin-top:14px;padding:12px 14px;background:rgba(200,169,110,0.08);border-left:3px solid var(--gold);border-radius:6px;font-size:12px;color:var(--white);line-height:1.5';
-      note.innerHTML = '📝 <b>Nouveau partenaire ?</b><br>'
+      note.innerHTML = gcEntree() ? ('📝 Votre accès est créé par <b>' + E(gcEntree()) + '</b>. Pour toute question, contactez-les directement.') : '📝 <b>Nouveau partenaire ?</b><br>'
         + 'La création d\'un compte partenaire se fait par MOBILEA directement. '
         + 'Contactez-nous pour ouvrir votre accès : '
         + '<a href="mailto:contact@mobilea.fr" style="color:var(--gold);text-decoration:underline">contact@mobilea.fr</a>.';
@@ -18515,7 +18649,7 @@ function computeCancellationFee(c) {
 window.openCancelCourseModal = function(courseId) {
   // Garde : un compte partenaire ne peut pas annuler (lecture seule)
   if(SESSION.type === 'partner' || window._clientType === 'partner') {
-    showToast('Pour annuler une course, contactez MOBILEA (admin/dispatch).', true); return;
+    showToast(SESSION && SESSION.isGClient ? ('Pour annuler une course, contactez ' + (SESSION.socNom || 'votre transporteur') + '.') : 'Pour annuler une course, contactez MOBILEA (admin/dispatch).', true); return;
   }
   const c = D.courses.find(x=>x._id===courseId);
   if(!c) return;
@@ -18641,6 +18775,7 @@ function renderClientPortal() {
     // pré-filtrées côté serveur par client===société ; ce test garde la
     // cohérence locale). Tous les comptes d'une même société partagent ainsi
     // les mêmes réservations, pas seulement celles créées par ce compte.
+    if(SESSION.isGClient) return !!SESSION.gcle && c.gClient === SESSION.gcle;
     if(SESSION.isPartenaire) {
       const _cu = (window.fbAuth && window.fbAuth.currentUser && window.fbAuth.currentUser.uid) || SESSION.uid;
       if(_cu && (c.createdByUid === _cu || c.partenaireUid === _cu)) return true;
@@ -21190,7 +21325,7 @@ window.submitClientBooking=async function(){
   // aucune grille ne correspond, on met une part par défaut (70% du prix client)
   // pour ne pas laisser le chauffeur sans montant.
   const clientNameForGrid = SESSION.societe || SESSION.name;
-  let prixChauffeurCourse = await computeChauffeurPriceForBooking(clientNameForGrid, vehChoisi, dep, arr);
+  let prixChauffeurCourse = SESSION.isGClient ? 0 : await computeChauffeurPriceForBooking(clientNameForGrid, vehChoisi, dep, arr);
   if(!prixChauffeurCourse && prixCourse > 0) prixChauffeurCourse = Math.round(prixCourse * 0.7);
   // Nouveaux champs : réserver pour autrui (#1), arrêts (#3), code promo (#5)
   const _bookFor = (document.getElementById('cb-other-toggle')?.checked)
@@ -21209,7 +21344,7 @@ window.submitClientBooking=async function(){
   let _clientCourse = SESSION.societe || SESSION.name;
   const _tokRes = await getAuthToken();
   const _uidRes = (window.fbAuth && window.fbAuth.currentUser && window.fbAuth.currentUser.uid) || SESSION.uid || '';
-  if(SESSION.isPartenaire && _uidRes) {
+  if(SESSION.isPartenaire && !SESSION.isGClient && _uidRes) {
     try {
       const rs = await fetch(`${FB_URL}/partner_societies/${_uidRes}.json${authParam(_tokRes)}`);
       const soc = rs.ok ? await rs.json() : null;
@@ -21217,6 +21352,33 @@ window.submitClientBooking=async function(){
     } catch(e){}
   }
   const _corpsCourse = {type:'transfert',client:_clientCourse,datetime:dt,depart:dep,arrivee:arr,vehicule:vehChoisi,pax:parseInt(document.getElementById('cb-pax').value)||1,bagages:parseInt(document.getElementById('cb-bagages').value)||0,options,vol:sanitize(document.getElementById('cb-vol').value,20),notes:sanitize(document.getElementById('cb-notes').value,500),passagers,statut:'nouvelle',source:SESSION.isPartenaire?'partenaire':'client',prix:((_remisePromo>0?_prixApresPromo:prixCourse)||null),prixBrut:(_remisePromo>0?(prixCourse||null):null),remisePromo:(_remisePromo||null),prixChauffeur:prixChauffeurCourse||null,mode_paiement:modePaiement,paiement_statut:paiementEnLigne?'en_attente':'',createdByClient:SESSION.name,clientUser:(SESSION.clientUser||SESSION.email||null),createdByUid:((window.fbAuth&&window.fbAuth.currentUser&&window.fbAuth.currentUser.uid)||SESSION.uid||null),partenaireUid:SESSION.isPartenaire?SESSION.partenaireUid:null,createdAt:new Date().toISOString(),pickupLat:pickupCoords?.lat||null,pickupLng:pickupCoords?.lng||null,dropLat:dropCoords?.lat||null,dropLng:dropCoords?.lng||null,passagerAutre:_bookFor,etapes:(_etapes.length?_etapes:null),codePromo:(_promo||null)};
+  if(SESSION.isGClient) {
+    const _p0 = (passagers && passagers[0]) || {};
+    const _gc = {
+      type:'transfert', datetime:dt, depart:dep.slice(0,200), arrivee:arr.slice(0,200), lieu:'', duree:'',
+      vehicule:vehChoisi, pax:_corpsCourse.pax, bagages:_corpsCourse.bagages, bags:_corpsCourse.bagages,
+      options:(options && options.length ? options : null), vol:_corpsCourse.vol || '', notes:_corpsCourse.notes || '',
+      passagers:(passagers && passagers.length ? passagers : null), client:String(SESSION.societe || '').slice(0,120), tel:_p0.tel || '',
+      statut:'nouvelle', source:'client_gerant', creePar:'gerant', gPrive:true,
+      gClient:SESSION.gcle, createdByUid:SESSION.gerantUid, soc_nom:SESSION.socNom || '',
+      createdBy:String(SESSION.name || '').slice(0,80), clientDemandeurUid:(_uidRes || SESSION.uid),
+      donneurOrdre:{ nom:SESSION.socNom || '', contact:'' },
+      pickupLat:pickupCoords?.lat||null, pickupLng:pickupCoords?.lng||null, dropLat:dropCoords?.lat||null, dropLng:dropCoords?.lng||null,
+      passagerAutre:_bookFor, etapes:(_etapes.length ? _etapes : null), createdAt:new Date().toISOString()
+    };
+    Object.keys(_gc).forEach(function(k){ if(_gc[k] === null || _gc[k] === undefined) delete _gc[k]; });
+    const _rg = await fetch(`${FB_URL}/courses.json${authParam(_tokRes)}`, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(_gc)
+    });
+    if(!_rg.ok) {
+      showToast('❌ La demande n\'a pas pu être envoyée (code R'+(_rg.status||0)+'). Réessayez ou contactez '+(SESSION.socNom||'votre transporteur')+'.', true);
+      try { openMo('client-booking'); } catch(e){}
+      return;
+    }
+    await loadAll();
+    showToast('✓ Demande envoyée à '+(SESSION.socNom||'votre transporteur')+' — vous serez prévenu dès qu\'un chauffeur est attribué');
+    return;
+  }
   let pushResult = await fetch(`${FB_URL}/courses.json${authParam(_tokRes)}`, {
     method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(_corpsCourse)
   });
@@ -23761,6 +23923,7 @@ window.refreshClientMap = function() {
   // Position visible seulement quand le chauffeur a indiqué « Je suis en route ».
   const trackingStatuses = ['en_route','sur_place','onboard'];
   const matchesClient = (c) => {
+    if(SESSION.isGClient) return !!SESSION.gcle && c.gClient === SESSION.gcle;
     if(c.clientUser && SESSION.clientUser && c.clientUser===SESSION.clientUser) return true;
     const cn=(c.client||'').trim().toUpperCase();
     const sn=(societe||'').trim().toUpperCase();
@@ -27950,6 +28113,7 @@ function applyLoginMode() {
 window.addEventListener('hashchange', applyLoginMode);
 try { marqueAppliquer(); } catch(e){}
 applyLoginMode();
+try { gcAccueil(); } catch(e){}
 window.switchTab=switchTab;
 
 function openMo(n){document.getElementById('mo-'+n).classList.add('on');}

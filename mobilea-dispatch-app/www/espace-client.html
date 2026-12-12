@@ -207,6 +207,10 @@
 
   // ── Lien « choisir mon mot de passe » reçu par e-mail ──────────────────
   var mode = params.get('mode'), oob = params.get('oobCode');
+  // L'espace client est désormais celui des partenaires MOBILEA, au nom du
+  // gérant. Cette page ne sert plus qu'au choix du mot de passe (lien d'invitation).
+  var versEspace = function (email) { location.replace('/?gc=' + encodeURIComponent(socParam) + (email ? '&e=' + encodeURIComponent(email) : '') + '#partenaire'); };
+  if (!(mode === 'resetPassword' && oob)) { versEspace(''); return; }
   if (mode === 'resetPassword' && oob) {
     vue('v-login');
     $('f-login').hidden = true; $('f-reset').hidden = false;
@@ -219,8 +223,9 @@
     if (a.length < 8) { $('rs-err').textContent = '8 caractères minimum.'; return; }
     if (a !== b) { $('rs-err').textContent = 'Les deux mots de passe sont différents.'; return; }
     auth.confirmPasswordReset(oob, a).then(function () {
-      history.replaceState(null, '', location.pathname + (socParam ? '?s=' + encodeURIComponent(socParam) : ''));
-      if (S.emailReset) return auth.signInWithEmailAndPassword(S.emailReset, a);
+      toast('Mot de passe enregistré ✓ Connectez-vous.');
+      setTimeout(function () { versEspace(S.emailReset || ''); }, 900);
+      return;
       $('f-reset').hidden = true; $('f-login').hidden = false; toast('Mot de passe enregistré ✓ Connectez-vous.');
     }).catch(function (e) {
       $('rs-err').textContent = (e && e.code === 'auth/weak-password') ? 'Mot de passe trop simple.' : 'Ce lien n\'est plus valable. Demandez-en un nouveau.';
