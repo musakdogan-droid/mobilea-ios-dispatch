@@ -1147,6 +1147,7 @@ function mcModifsAlerter(modifs) {
 }
 // Transfert modifié : bandeau « ✏️ MODIFIÉ » sur sa carte pendant 15 min.
 function mcSurlignerModifs() {
+  return; // 13/12/2026 : bandeau jaune retiré de la carte du chauffeur (demande Mustafa)
   const M = window._mcModif || {};
   Object.keys(M).forEach(function(id){
     if (Date.now() - M[id].t > 15 * 60000) { delete M[id]; return; }
