@@ -15,7 +15,7 @@ const DYNAMIC_MAX_ENTRIES = 60;
 // Depuis le 13/12/2026, app.js est découpé en modules : ils sont préchargés avec lui pour
 // que le hors-ligne garde un jeu de fichiers complet et cohérent. À CHAQUE nouveau module :
 // l'ajouter ici ET changer JEU_FICHIERS (cela relance le préchargement chez les utilisateurs).
-const JEU_FICHIERS = '2026-12-13-5-modules';
+const JEU_FICHIERS = '2026-12-14-6-modules';
 const PRECACHE_URLS = [
   '/index.html',
   '/app.js',
@@ -24,6 +24,7 @@ const PRECACHE_URLS = [
   '/modules/import-excel.js',
   '/modules/securite-rgpd.js',
   '/modules/espace-securite.js',
+  '/modules/espace-gerant.js',
 ];
 
 async function fetchWithTimeout(url, ms) {
