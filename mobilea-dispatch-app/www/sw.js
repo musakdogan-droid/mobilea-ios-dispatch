@@ -12,9 +12,17 @@ const DYNAMIC_MAX_ENTRIES = 60;
 // Les fichiers absolument nécessaires pour fonctionner hors-ligne — on les
 // garde minimaux : juste la coquille HTML + l'app.js. Le pré-cache a un
 // timeout individuel pour qu'un seul fetch lent ne gèle pas l'install.
+// Depuis le 13/12/2026, app.js est découpé en modules : ils sont préchargés avec lui pour
+// que le hors-ligne garde un jeu de fichiers complet et cohérent. À CHAQUE nouveau module :
+// l'ajouter ici ET changer JEU_FICHIERS (cela relance le préchargement chez les utilisateurs).
+const JEU_FICHIERS = '2026-12-13-4-modules';
 const PRECACHE_URLS = [
   '/index.html',
   '/app.js',
+  '/modules/gestion-paie.js',
+  '/modules/rapport-ca.js',
+  '/modules/import-excel.js',
+  '/modules/securite-rgpd.js',
 ];
 
 async function fetchWithTimeout(url, ms) {
