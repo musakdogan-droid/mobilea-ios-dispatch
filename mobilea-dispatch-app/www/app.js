@@ -3269,16 +3269,39 @@ function marqueAccueil() {
   setTimeout(essai, 800);
 }
 
-// ── GARDE-FOU (14/12/2026) ─────────────────────────────────────────────────
-// Le contrôle des droits du chauffeur (déconnexion d'un compte bloqué, mise à
-// jour des menus) est dans modules/droits-chauffeur.js. Si ce fichier n'a pas pu
-// se charger, rien ne plante et rien ne se voit : on recharge donc l'app UNE fois,
-// puis on prévient le chauffeur si le problème persiste.
-function chDroitsGardeFou() {
+// ── GARDE-FOU GÉNÉRAL (14/12/2026) ─────────────────────────────────────────
+// Des parties de l'application sont dans des fichiers séparés (dossier modules/).
+// Si l'un d'eux n'a pas pu se charger, rien ne plante au démarrage et rien ne se
+// voit : un écran casserait plus tard, sans explication. Au démarrage, pour TOUS
+// les comptes, on vérifie donc que chaque module est bien là. S'il en manque un,
+// on recharge l'app UNE fois, puis on prévient si le problème persiste.
+// Pour chaque module : deux fonctions témoins (la première et la dernière du fichier).
+// À CHAQUE NOUVEAU MODULE : ajouter sa ligne ici (le test de non-régression le vérifie).
+var MODULES_TEMOINS = {
+  'messagerie-gerant': ['gmFil', 'gmEnvoyer'],
+  'droits-chauffeur':  ['chDroitsVerifier', 'chDroitsSync'],
+  'outils-divers':     ['partenairesReparer', 'pacCacher'],
+  'gestion-paie':      ['rgP2', 'rgFraisChauffeur'],
+  'rapport-ca':        ['rcD', 'rcExporter'],
+  'import-excel':      ['impClientsListe', 'importExcel'],
+  'securite-rgpd':     ['_srEsc', 'gpsPurgeRgpd'],
+  'espace-securite':   ['secuNorm', 'checkArriveeSecurite'],
+  'espace-gerant':     ['estZoneChessy', 'gerantSetVan']
+};
+function modulesManquants() {
+  var manque = [];
+  for (var nom in MODULES_TEMOINS) {
+    var t = MODULES_TEMOINS[nom];
+    for (var i = 0; i < t.length; i++) { if (typeof window[t[i]] !== 'function') { manque.push(nom); break; } }
+  }
+  return manque;
+}
+function modulesGardeFou() {
   try {
-    if (!(SESSION && SESSION.role === 'chauffeur')) return;
-    var CLE = 'mobilea_droits_recharge';
-    if (typeof chDroitsVerifier === 'function' && typeof chDroitsSync === 'function') { try { sessionStorage.removeItem(CLE); } catch(e){} return; }
+    var CLE = 'mobilea_modules_recharge';
+    var manque = modulesManquants();
+    if (!manque.length) { try { sessionStorage.removeItem(CLE); } catch(e){} return; }
+    try { console.warn('Modules non chargés : ' + manque.join(', ')); } catch(e){}
     var deja = '1'; try { deja = sessionStorage.getItem(CLE); } catch(e){}
     if (!deja) {
       try { sessionStorage.setItem(CLE, '1'); } catch(e){ deja = '1'; }
@@ -3303,7 +3326,7 @@ function startApp() {
   }
   document.getElementById('login').style.display = 'none';
   document.getElementById('app').style.display = 'block';
-  try { chDroitsGardeFou(); } catch(e){}
+  try { modulesGardeFou(); } catch(e){}
   // Identifier cet appareil auprès du service de notifications (OneSignal), pour
   // que les notifications de course assignée arrivent bien à CE chauffeur précis
   // (vibration + son + notification, même application fermée)
