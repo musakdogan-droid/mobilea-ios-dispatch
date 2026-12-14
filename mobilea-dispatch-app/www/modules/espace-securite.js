@@ -314,8 +314,20 @@ async function secuPositions() {
   for (const c of actifs) {
     try {
       let g = null;
-      if (c.chauffeurId) { const ch = await secuReq('GET', 'chauffeurs/' + c.chauffeurId); if (ch) { g = ch.gps; c._vehJour = ch.vehImmatJour; } }
-      else if (c.chauffeurUid) { const r = secuListe(await secuReq('GET', 'chauffeurs', undefined, { orderBy: '"uid"', equalTo: JSON.stringify(c.chauffeurUid) })); if (r[0]) { g = r[0].gps; c._vehJour = r[0].vehImmatJour; } }
+      // Audit sécurité H1 : la fiche PUBLIQUE d'abord (prénom, véhicule, position) ;
+      // la fiche complète seulement en secours (elle sera fermée aux agents).
+      const lire = async function(dossier) {
+        try {
+          if (c.chauffeurId) return await secuReq('GET', dossier + '/' + c.chauffeurId);
+          if (c.chauffeurUid) return secuListe(await secuReq('GET', dossier, undefined, { orderBy: '"uid"', equalTo: JSON.stringify(c.chauffeurUid) }))[0] || null;
+        } catch (e) {}
+        return null;
+      };
+      if (c.chauffeurId || c.chauffeurUid) {
+        let ch = await lire('chauffeurs_pub');
+        if (!ch || !(ch.gps && ch.gps.lat) || ch.vehImmatJour === undefined) { const full = await lire('chauffeurs'); if (full) ch = Object.assign({}, ch || {}, full, (ch && ch.gps && ch.gps.lat) ? { gps: ch.gps } : {}); }
+        if (ch) { g = ch.gps; c._vehJour = ch.vehImmatJour; }
+      }
       if (!g && parseFloat(c.extLastLat)) g = { lat: parseFloat(c.extLastLat), lng: parseFloat(c.extLastLng), at: c.extLastPos };
       if (g && g.lat) SECU.ch[c._id] = g;
     } catch (e) {}

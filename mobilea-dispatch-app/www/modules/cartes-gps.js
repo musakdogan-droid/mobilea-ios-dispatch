@@ -1276,7 +1276,7 @@ window.prixClientFinal = prixClientFinal;
 async function chPubMaj(ch, gps, actif) {
   if (!ch || !ch._id) return;
   const o = { gpsActive: !!actif, gps: gps || null, majAt: new Date().toISOString() };
-  ['prenom','nom','tel','uid','vehicule','immat','marque','modele','couleur','photo','statut','note','langues'].forEach(function(k){
+  ['prenom','nom','tel','uid','vehicule','immat','marque','modele','couleur','photo','statut','note','langues','vehImmatJour'].forEach(function(k){
     const v = ch[k]; if (v !== undefined && v !== null && typeof v !== 'object' && String(v).length <= 300) o[k] = v;
   });
   if (!actif) o.statut = 'indisponible';
