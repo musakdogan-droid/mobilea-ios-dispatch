@@ -1,0 +1,617 @@
+// MOBILEA — module « Tarification et zones tarifaires » (blocs du milieu de app.js), extrait le 14/12/2026.
+// Contenu identique, déclarations seulement. Chargé après app.js, avant les modules précédents (ordre d'origine du fichier).
+// app.js vérifie sa présence au démarrage (garde-fou général, MODULES_TEMOINS).
+// ─── bloc d'origine : lignes 18970 à 19414 de app.js (version du 14/12/2026, 14 modules) ───
+// ═══════════════════════════════════════════════════════════════════
+// MOBILEA — Système de tarification Uber-style
+// ═══════════════════════════════════════════════════════════════════
+
+let cbCurrentVeh = 'berline';
+let cbCurrentPrix = 0;
+let cbCurrentDist = 0;
+let cbMap = null;
+let cbDirectionsRenderer = null;
+let cbEstimateTimeout = null;
+
+// Zones par défaut (seront surchargées par Firebase)
+const DEFAULT_ZONES = [
+  { nom:'CDG → Paris', depKeys:['charles de gaulle','cdg','roissy','terminal'], arrKeys:['paris','75','chatelet','opera','gare','louvre','bastille','republique','nation'], berline:100, van:130, sprinter:180, bidir:true, prio:10 },
+  { nom:'CDG → Disneyland', depKeys:['charles de gaulle','cdg','roissy'], arrKeys:['disneyland','disney','marne-la-vallee','chessy'], berline:100, van:130, sprinter:180, bidir:true, prio:10 },
+  { nom:'Orly → Paris', depKeys:['orly','orly sud','orly ouest'], arrKeys:['paris','75'], berline:80, van:110, sprinter:160, bidir:true, prio:10 },
+  { nom:'Orly → Disneyland', depKeys:['orly'], arrKeys:['disneyland','disney','chessy'], berline:90, van:120, sprinter:170, bidir:true, prio:10 },
+  { nom:'Paris → Disneyland', depKeys:['paris','75'], arrKeys:['disneyland','disney','chessy','marne-la-vallee'], berline:75, van:100, sprinter:150, bidir:true, prio:8 },
+];
+
+const DEFAULT_HORS_ZONE = { berline:1.8, van:2.2, sprinter:2.8, pec:5, majoration:20, min:30 };
+
+// Récupérer les zones depuis Firebase (ou utiliser les défauts)
+async function getZones() {
+  try {
+    const zones = await fbGet('zones_tarif');
+    return zones && zones.length ? zones : DEFAULT_ZONES;
+  } catch(e) { return DEFAULT_ZONES; }
+}
+
+async function getHorsZone() {
+  try {
+    const hz = await fbGet('config_tarif');
+    return (hz && hz[0]) ? hz[0] : DEFAULT_HORS_ZONE;
+  } catch(e) { return DEFAULT_HORS_ZONE; }
+}
+
+// Matcher une zone avec les adresses
+function matchZone(zones, dep, arr) {
+  const depL = dep.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
+  const arrL = arr.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
+  const sorted = [...zones].sort((a,b)=>(b.prio||10)-(a.prio||10));
+  for(const z of sorted) {
+    const depKeys = (z.depKeys||[]).map(k=>k.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,''));
+    const arrKeys = (z.arrKeys||[]).map(k=>k.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,''));
+    const depMatch = !depKeys.length || depKeys.some(k=>depL.includes(k));
+    const arrMatch = !arrKeys.length || arrKeys.some(k=>arrL.includes(k));
+    if(depMatch && arrMatch) return { zone:z, dir:'normal' };
+    // Bidirectionnel
+    if(z.bidir) {
+      const depMatchR = !arrKeys.length || arrKeys.some(k=>depL.includes(k));
+      const arrMatchR = !depKeys.length || depKeys.some(k=>arrL.includes(k));
+      if(depMatchR && arrMatchR) return { zone:z, dir:'reverse' };
+    }
+  }
+  return null;
+}
+
+// Estimation de secours quand Google Maps n'est pas disponible / échoue.
+// Vérifie d'abord les zones fixes ; sinon estime une distance approximative
+// (à vol d'oiseau via géocodage) pour toujours proposer un prix "hors zone".
+async function cbEstimatePrixFallback(dep, arr, zonesArg, horsZoneArg) {
+  try {
+    const zones = zonesArg || await getZones();
+    const horsZone = horsZoneArg || await getHorsZone();
+    // 1) Zone fixe ?
+    const match = matchZone(zones, dep, arr);
+    if(match) {
+      const prix = match.zone[cbCurrentVeh] || 0;
+      cbCurrentDist = 0; cbCurrentPrix = prix;
+      cbUpdatePrixUI(prix, 0, 0, match.zone.nom, zones, horsZone, dep, arr, false);
+      return;
+    }
+    // 2) Hors zone : estimer la distance via géocodage (à vol d'oiseau × 1.3
+    //    pour approcher la distance routière).
+    let distKm = 0;
+    try {
+      const [c1, c2] = await Promise.all([geocodeAddress(dep), geocodeAddress(arr)]);
+      if(c1 && c2) {
+        const R=6371, toRad=x=>x*Math.PI/180;
+        const dLat=toRad(c2.lat-c1.lat), dLng=toRad(c2.lng-c1.lng);
+        const a=Math.sin(dLat/2)**2 + Math.cos(toRad(c1.lat))*Math.cos(toRad(c2.lat))*Math.sin(dLng/2)**2;
+        distKm = Math.round(R*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a)) * 1.3);
+      }
+    } catch(e) {}
+    const now = new Date();
+    const isNuit = now.getHours()<7 || now.getHours()>=21 || now.getDay()===0 || now.getDay()===6;
+    const pr = calcPrixVeh(cbCurrentVeh, zones, horsZone, dep, arr, distKm, isNuit);
+    cbCurrentDist = distKm; cbCurrentPrix = pr.prix;
+    cbUpdatePrixUI(pr.prix, distKm, 0, pr.zoneName, zones, horsZone, dep, arr, isNuit);
+  } catch(e) { console.warn('Fallback prix KO:', e); }
+}
+
+// Calcule le prix CHAUFFEUR d'une réservation client via la grille tarifaire du
+// client (même logique de détection de zone que autoFillPrix). Retourne 0 si
+// aucune grille ne correspond — dans ce cas on gardera un fallback.
+async function computeChauffeurPriceForBooking(clientName, veh, dep, arr) {
+  if(!clientName) return 0;
+  try {
+    const depTxt = (dep||'').toLowerCase();
+    const arrTxt = (arr||'').toLowerCase();
+    // Récupérer la grille du client
+    const gridC = clientGrids[clientName] || (await (async()=>{ try{ await getClientGridPrice(clientName,'R','berline',1);}catch(e){} return clientGrids[clientName]||{}; })());
+
+    // 1) Zones personnalisées (mots-clés de l'admin)
+    const customZones = Array.isArray(gridC._custom) ? gridC._custom : [];
+    for(const zone of customZones) {
+      const kwDep = zone.kwDep||[], kwArr = zone.kwArr||[];
+      const m = (kwDep.some(k=>depTxt.includes(k)) && kwArr.some(k=>arrTxt.includes(k))) ||
+                (kwArr.some(k=>depTxt.includes(k)) && kwDep.some(k=>arrTxt.includes(k)));
+      if(m && zone.prix && zone.prix[veh] && zone.prix[veh].chauffeur > 0) return zone.prix[veh].chauffeur;
+    }
+
+    // 2) Zones prédéfinies (R/G/C/PC/PO/CO) — même détection que autoFillPrix
+    const isCDG = s => s.includes('cdg')||s.includes('roissy')||s.includes('charles');
+    const isOrly = s => s.includes('orly');
+    const isParis = s => s.includes('paris')||s.includes('gare')||s.includes('nord')||s.includes('lyon')||s.includes('montparnasse')||s.includes('austerlitz')||s.includes('bercy');
+    const isDisney = s => s.includes('chessy')||s.includes('disney')||s.includes('val d')||s.includes('vallée')||s.includes('vallee')||s.includes('serris')||s.includes('lvv')||s.includes('village');
+    const paris = isParis(depTxt)||isParis(arrTxt);
+    const cdg = isCDG(depTxt)||isCDG(arrTxt);
+    const orly = isOrly(depTxt)||isOrly(arrTxt);
+    const disney = isDisney(depTxt)||isDisney(arrTxt);
+    let dl = null;
+    if(!disney && paris && cdg) dl='PC';
+    else if(!disney && paris && orly) dl='PO';
+    else if(!disney && cdg && orly) dl='CO';
+    else if(disney && (cdg||orly)) dl='R';
+    else if(disney && paris) dl='G';
+    else if(disney) dl='C';
+    else if(cdg||orly) dl='R';
+    else if(paris) dl='G';
+    if(dl) {
+      const dp = await getClientGridPrice(clientName, dl, veh, 1);
+      if(dp && dp.chauffeur > 0) return dp.chauffeur;
+    }
+  } catch(e) { console.warn('computeChauffeurPriceForBooking:', e); }
+  return 0;
+}
+
+// Jumelle : renvoie le prix CLIENT (ce que le partenaire paie) depuis sa grille.
+async function computeClientPriceForBooking(clientName, veh, dep, arr) {
+  if(!clientName) return 0;
+  try {
+    const depTxt = (dep||'').toLowerCase();
+    const arrTxt = (arr||'').toLowerCase();
+    const gridC = clientGrids[clientName] || (await (async()=>{ try{ await getClientGridPrice(clientName,'R','berline',1);}catch(e){} return clientGrids[clientName]||{}; })());
+    const customZones = Array.isArray(gridC._custom) ? gridC._custom : [];
+    for(const zone of customZones) {
+      const kwDep = zone.kwDep||[], kwArr = zone.kwArr||[];
+      const m = (kwDep.some(k=>depTxt.includes(k)) && kwArr.some(k=>arrTxt.includes(k))) ||
+                (kwArr.some(k=>depTxt.includes(k)) && kwDep.some(k=>arrTxt.includes(k)));
+      if(m && zone.prix && zone.prix[veh] && zone.prix[veh].client > 0) return zone.prix[veh].client;
+    }
+    const isCDG = s => s.includes('cdg')||s.includes('roissy')||s.includes('charles');
+    const isOrly = s => s.includes('orly');
+    const isParis = s => s.includes('paris')||s.includes('gare')||s.includes('nord')||s.includes('lyon')||s.includes('montparnasse')||s.includes('austerlitz')||s.includes('bercy');
+    const isDisney = s => s.includes('chessy')||s.includes('disney')||s.includes('val d')||s.includes('vallée')||s.includes('vallee')||s.includes('serris')||s.includes('lvv')||s.includes('village');
+    const paris = isParis(depTxt)||isParis(arrTxt);
+    const cdg = isCDG(depTxt)||isCDG(arrTxt);
+    const orly = isOrly(depTxt)||isOrly(arrTxt);
+    const disney = isDisney(depTxt)||isDisney(arrTxt);
+    let dl = null;
+    if(!disney && paris && cdg) dl='PC';
+    else if(!disney && paris && orly) dl='PO';
+    else if(!disney && cdg && orly) dl='CO';
+    else if(disney && (cdg||orly)) dl='R';
+    else if(disney && paris) dl='G';
+    else if(disney) dl='C';
+    else if(cdg||orly) dl='R';
+    else if(paris) dl='G';
+    if(dl) {
+      const dp = await getClientGridPrice(clientName, dl, veh, 1);
+      if(dp && dp.client > 0) return dp.client;
+    }
+  } catch(e) { console.warn('computeClientPriceForBooking:', e); }
+  return 0;
+}
+
+// Calculer le prix pour un véhicule
+function calcPrixVeh(veh, zones, horsZone, dep, arr, distKm, isNuit) {
+  const match = matchZone(zones, dep, arr);
+  if(match) {
+    const prix = match.zone[veh] || 0;
+    return { prix, source:'zone', zoneName:match.zone.nom };
+  }
+  // Hors zone — calcul au km
+  const tarifKm = horsZone[veh] || 1.8;
+  const pec = horsZone.pec || 5;
+  let prix = pec + (distKm * tarifKm);
+  if(isNuit) prix *= (1 + (horsZone.majoration||20)/100);
+  prix = Math.max(prix, horsZone.min||30);
+  return { prix: Math.round(prix*2)/2, source:'km', zoneName:null };
+}
+
+// Estimer le prix avec Google Maps Distance Matrix
+window.cbEstimatePrix = async function() {
+  const dep = document.getElementById('cb-dep')?.value?.trim();
+  const arr = document.getElementById('cb-arr')?.value?.trim();
+  if(!dep || dep.length < 5 || !arr || arr.length < 5) return;
+
+  // Debounce 800ms
+  clearTimeout(cbEstimateTimeout);
+  cbEstimateTimeout = setTimeout(async()=>{
+    try {
+      // Google Maps peut etre absent (script defer non charge, cle restreinte,
+      // hors ligne) OU charge sans le service DistanceMatrix. Dans les deux cas
+      // on bascule sur l'estimation de secours : le client doit TOUJOURS voir
+      // un prix, jamais un ecran vide.
+      const gmapsPret = (typeof google !== 'undefined')
+        && google.maps
+        && typeof google.maps.DistanceMatrixService === 'function';
+      if(!gmapsPret) { cbEstimatePrixFallback(dep, arr); return; }
+
+      const [zones, horsZone] = await Promise.all([getZones(), getHorsZone()]);
+
+      // Vérifier d'abord si zone fixe (sans appel API)
+      const matchDirect = matchZone(zones, dep, arr);
+      if(matchDirect) {
+        cbCurrentDist = 0;
+        const veh = cbCurrentVeh;
+        const prix = matchDirect.zone[veh] || 0;
+        cbCurrentPrix = prix;
+        cbUpdatePrixUI(prix, 0, 0, matchDirect.zone.nom, zones, horsZone, dep, arr, false);
+        cbDrawRoute(dep, arr);
+        return;
+      }
+
+      // Pas en zone fixe → appel Distance Matrix
+      const svc = new google.maps.DistanceMatrixService();
+      svc.getDistanceMatrix({
+        origins: [dep], destinations: [arr],
+        travelMode: google.maps.TravelMode.DRIVING,
+        unitSystem: google.maps.UnitSystem.METRIC,
+        language: 'fr',
+      }, function(res, status) {
+        // Si l'appel Google échoue (quota, clé restreinte, réseau...), on ne
+        // laisse PAS le client sans prix : on bascule sur une estimation de
+        // secours (distance approximative). Un prix "hors zone" doit toujours
+        // s'afficher.
+        if(status !== 'OK' || !res.rows[0]?.elements[0] || res.rows[0].elements[0].status !== 'OK') {
+          console.warn('Distance Matrix KO ('+status+') → estimation de secours');
+          cbEstimatePrixFallback(dep, arr, zones, horsZone);
+          return;
+        }
+        const el = res.rows[0].elements[0];
+        const distKm = el.distance.value / 1000;
+        const dureeMin = Math.round(el.duration.value / 60);
+        cbCurrentDist = distKm;
+        const now = new Date();
+        const isNuit = now.getHours() < 7 || now.getHours() >= 21 || now.getDay()===0 || now.getDay()===6;
+        const prix = calcPrixVeh(cbCurrentVeh, zones, horsZone, dep, arr, distKm, isNuit);
+        cbCurrentPrix = prix.prix;
+        cbUpdatePrixUI(prix.prix, distKm, dureeMin, prix.zoneName, zones, horsZone, dep, arr, isNuit);
+        cbDrawRoute(dep, arr);
+      });
+    } catch(e) { console.warn('Prix estimate error:', e); cbEstimatePrixFallback(dep, arr); }
+  }, 800);
+};
+
+async function cbUpdatePrixUI(prix, distKm, dureeMin, zoneName, zones, horsZone, dep, arr, isNuit) {
+  const fmt = p => p ? new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR',minimumFractionDigits:0}).format(p) : '—';
+
+  // Partenaire : on privilégie SA grille tarifaire (prix négociés société).
+  const _hasSoc = !!(SESSION && SESSION.societe && String(SESSION.societe).trim());
+  const isPartner = window._clientType === 'partner' || SESSION?.type === 'partner' || _hasSoc;
+  const partnerClient = isPartner ? (SESSION?.societe || SESSION?.client || '') : '';
+
+  // Mettre à jour les 3 cartes véhicule
+  const vehs = ['berline','van','sprinter'];
+  let prixPartenaireLabel = null;
+  for(const v of vehs) {
+    let p = 0;
+    // 1) Prix de la grille du partenaire (si dispo) — prix CLIENT
+    if(isPartner && partnerClient && typeof computeClientPriceForBooking === 'function') {
+      try { p = await computeClientPriceForBooking(partnerClient, v, dep, arr) || 0; } catch(e){ p = 0; }
+    }
+    // 2) Sinon zone / hors-zone habituel
+    if(!p) {
+      if(zoneName) { const match = matchZone(zones, dep, arr); p = match ? (match.zone[v]||0) : 0; }
+      else { p = distKm ? calcPrixVeh(v, zones, horsZone, dep, arr, distKm, isNuit).prix : 0; }
+    }
+    const el = document.getElementById(`veh-${v}-prix`);
+    if(el) el.textContent = p ? fmt(p) : '—';
+    if(v === 'berline' && p) prixPartenaireLabel = p;
+  }
+  // Si un prix partenaire a été trouvé pour la berline, l'utiliser comme prix principal
+  if(isPartner && prixPartenaireLabel) { prix = prixPartenaireLabel; zoneName = zoneName || 'Tarif société'; }
+
+  // Afficher l'estimation
+  const estWrap = document.getElementById('cb-prix-estimate');
+  if(estWrap) estWrap.style.display = 'block';
+  const lbl = document.getElementById('cb-prix-label');
+  if(lbl) lbl.textContent = fmt(prix);
+  // Sécuriser distKm/dureeMin : s'ils sont undefined/null, un .toFixed() planterait
+  // et empêcherait TOUT l'affichage du prix (c'était la cause du prix invisible).
+  const dk = (typeof distKm === 'number' && !isNaN(distKm)) ? distKm : 0;
+  const dm = (typeof dureeMin === 'number' && !isNaN(dureeMin)) ? dureeMin : 0;
+  const det = document.getElementById('cb-prix-detail');
+  if(det) det.textContent = zoneName ? `Zone fixe · Prix garanti` : (dk ? `Hors zone · ${dk.toFixed(1)} km` : `Prix estimé`);
+  const distLbl = document.getElementById('cb-dist-label');
+  if(distLbl) distLbl.textContent = dk ? `${dk.toFixed(1)} km` : '';
+  const dureeLbl = document.getElementById('cb-duree-label');
+  if(dureeLbl) dureeLbl.textContent = dm ? `≈ ${dm} min` : '';
+  const zoneLbl = document.getElementById('cb-zone-label');
+  if(zoneLbl) zoneLbl.textContent = zoneName ? `📍 ${zoneName}` : '';
+
+  cbCurrentPrix = prix;
+}
+
+function cbDrawRoute(dep, arr) {
+  if(typeof google === 'undefined') return;
+  if(!cbMap) {
+    const mapEl = document.getElementById('cb-map');
+    if(!mapEl) return;
+    cbMap = new google.maps.Map(mapEl, {
+      zoom:10, center:{lat:48.85,lng:2.35},
+      styles:[{featureType:'all',elementType:'geometry',stylers:[{color:'#1a1d27'}]},{featureType:'road',elementType:'geometry',stylers:[{color:'#2a2d3a'}]},{featureType:'water',elementType:'geometry',stylers:[{color:'#0f1117'}]},{featureType:'all',elementType:'labels.text.fill',stylers:[{color:'#888'}]}],
+      disableDefaultUI:true, zoomControl:true,
+    });
+    cbDirectionsRenderer = new google.maps.DirectionsRenderer({suppressMarkers:false,polylineOptions:{strokeColor:'#c8a96e',strokeWeight:4}});
+    cbDirectionsRenderer.setMap(cbMap);
+  }
+  const ds = new google.maps.DirectionsService();
+  ds.route({origin:dep, destination:arr, travelMode:google.maps.TravelMode.DRIVING}, function(res,status){
+    if(status==='OK') cbDirectionsRenderer.setDirections(res);
+  });
+}
+
+window.cbSelectVeh = async function(veh) {
+  cbCurrentVeh = veh;
+  document.getElementById('cb-veh').value = veh;
+  ['berline','van','sprinter'].forEach(v=>{
+    const el = document.getElementById(`veh-${v}`);
+    if(el) {
+      const isActive = v===veh;
+      el.style.background = isActive ? 'var(--gold-dim)' : 'var(--card2)';
+      el.style.borderColor = isActive ? 'var(--gold)' : 'transparent';
+    }
+  });
+  // Vérifier la capacité (berline limitée) et avertir le client si dépassement
+  checkVehCapacityClient();
+  // Recalculer le prix pour ce véhicule
+  await cbEstimatePrix();
+};
+
+// Capacités maximales par type de véhicule (côté client)
+const VEH_CAPACITY = { berline: 4, van: 8, sprinter: 16, bus: 60 };
+
+// Vérifie que le nombre de passagers est compatible avec le véhicule choisi.
+// Pour un CLIENT : au-delà de la capacité berline, on bloque et on suggère un
+// véhicule plus grand. (Admin/dispatch ne passent pas par ici.)
+function checkVehCapacityClient() {
+  const pax = parseInt(document.getElementById('cb-pax')?.value) || 1;
+  const veh = cbCurrentVeh;
+  const cap = VEH_CAPACITY[veh] || 99;
+  const warnEl = document.getElementById('cb-capacity-warn');
+  if(pax > cap) {
+    if(warnEl) {
+      warnEl.style.display = 'block';
+      warnEl.textContent = `⚠️ Une ${veh} accueille ${cap} passagers maximum. Pour ${pax} passagers, choisissez un véhicule plus grand (Van ou Sprinter).`;
+    }
+    return false;
+  }
+  if(warnEl) warnEl.style.display = 'none';
+  return true;
+}
+
+window.cbStep2 = function() {
+  const dep = document.getElementById('cb-dep')?.value?.trim();
+  const arr = document.getElementById('cb-arr')?.value?.trim();
+  if(!dep || !arr) { showToast('Veuillez saisir les adresses de départ et d\'arrivée', true); return; }
+  if(!cbCurrentPrix) { showToast('Veuillez attendre l\'estimation du prix', true); return; }
+
+  // Remplir le récap
+  document.getElementById('cb-recap-dep').textContent = dep;
+  document.getElementById('cb-recap-arr').textContent = arr;
+  const fmt = new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR',minimumFractionDigits:0}).format(cbCurrentPrix);
+  document.getElementById('cb-recap-prix').textContent = fmt;
+  document.getElementById('cb-final-prix').textContent = fmt;
+
+  // Date par défaut
+  const now = new Date();
+  now.setMinutes(now.getMinutes()-now.getTimezoneOffset());
+  const nowStr = now.toISOString().slice(0,16);
+  document.getElementById('cb-dt').value = nowStr;
+  // Empêche le client de choisir une date/heure déjà passée (admin/dispatch n'ont pas cette limite)
+  document.getElementById('cb-dt').setAttribute('min', nowStr);
+
+  // Type de client — un partenaire a une SOCIÉTÉ (Value Retail...) ou vient
+  // du portail #partner. On ne se fie PAS seulement à SESSION.type qui peut
+  // être mal renseigné ('particulier' alors que c'est un compte société).
+  const _hasSociete = !!(SESSION && SESSION.societe && String(SESSION.societe).trim());
+  const isPartner = window._clientType === 'partner' || SESSION?.type === 'partner' || _hasSociete;
+  const isParticulier = !isPartner && (SESSION?.type === 'particulier' || SESSION?.source === 'auto_inscription' || window._clientType === 'particulier');
+  const paiementWrap = document.getElementById('cb-paiement-wrap');
+  const submitLabel = document.getElementById('cb-submit-label');
+  const submitBtn = document.getElementById('cb-submit-btn');
+
+  // MODIF 1 : masquer l'option "chauffeur immédiatement" pour les partenaires.
+  const immediateWrap = document.getElementById('cb-immediate')?.closest('.fld');
+  if(immediateWrap) immediateWrap.style.display = isPartner ? 'none' : '';
+  if(isPartner){ const cbi = document.getElementById('cb-immediate'); if(cbi) cbi.checked = false; }
+
+  // MODIF 2 : les partenaires ne paient PAS en ligne (Carte/PayPal). On ne leur
+  // propose que "En compte" (facturation société) ou "Paiement à bord".
+  const pmCarte = document.getElementById('cb-pm-carte');
+  const pmPaypal = document.getElementById('cb-pm-paypal');
+  const pmOnboard = document.getElementById('cb-pm-onboard');
+  let pmCompte = document.getElementById('cb-pm-compte');
+  if(isParticulier) {
+    if(paiementWrap) paiementWrap.style.display = 'block';
+    if(pmCarte) pmCarte.style.display = '';
+    if(pmPaypal) pmPaypal.style.display = 'none'; // PayPal désactivé (pas de Client ID) — pour réactiver : remettre '' + décommenter le SDK PayPal en tête de fichier
+    if(pmOnboard) pmOnboard.style.display = '';
+    if(pmCompte) pmCompte.style.display = 'none';
+    if(submitLabel) submitLabel.textContent = 'Réserver et payer';
+    if(submitBtn) submitBtn.innerHTML = '<i class="fas fa-lock" style="margin-right:6px"></i> Réserver et payer';
+  } else {
+    // Partenaire : afficher le bloc paiement, mais seulement Compte + PAB.
+    if(paiementWrap) paiementWrap.style.display = 'block';
+    if(pmCarte) pmCarte.style.display = 'none';
+    if(pmPaypal) pmPaypal.style.display = 'none';
+    if(pmOnboard) pmOnboard.style.display = '';
+    // Créer le bouton "En compte" s'il n'existe pas encore.
+    if(!pmCompte && pmOnboard && pmOnboard.parentNode) {
+      pmCompte = document.createElement('button');
+      pmCompte.type = 'button';
+      pmCompte.id = 'cb-pm-compte';
+      pmCompte.className = 'cb-pm-btn';
+      pmCompte.setAttribute('onclick', "cbSelectPaiement('compte')");
+      pmCompte.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:12px 14px;background:var(--card2);border:2px solid var(--border);border-radius:10px;color:var(--white);cursor:pointer;text-align:left';
+      pmCompte.innerHTML = '<span style="display:flex;align-items:center;gap:10px"><span style="font-size:18px">🧾</span><span><span style="font-size:13px;font-weight:700;display:block">Sur le compte de la société</span><span style="font-size:11px;color:var(--muted)">Facturé à votre société</span></span></span><span class="cb-pm-check" style="font-size:16px;color:var(--gold);opacity:0">✓</span>';
+      pmOnboard.parentNode.insertBefore(pmCompte, pmOnboard);
+    }
+    if(pmCompte) pmCompte.style.display = '';
+    // Sélection par défaut : "En compte".
+    if(typeof cbSelectPaiement === 'function') { try { cbSelectPaiement('compte'); } catch(e){} }
+    if(submitLabel) submitLabel.textContent = 'Envoyer la demande';
+    if(submitBtn) submitBtn.innerHTML = '<i class="fas fa-paper-plane" style="margin-right:6px"></i> Envoyer la demande';
+  }
+
+  document.getElementById('cb-step1').style.display = 'none';
+  document.getElementById('cb-step2').style.display = 'block';
+};
+
+// ─── bloc d'origine : lignes 19683 à 19849 de app.js (version du 14/12/2026, 14 modules) ───
+// ── ADMIN — Zones tarifaires ────────────────────────────────────────────────
+
+window.openZoneModal = function(zone) {
+  const isEdit = zone && zone._id;
+  document.getElementById('zt-title').textContent = isEdit ? 'Modifier la zone' : 'Ajouter une zone tarifaire';
+  document.getElementById('zt-id').value = isEdit ? zone._id : '';
+  document.getElementById('zt-nom').value = zone?.nom || '';
+  document.getElementById('zt-dep-keys').value = (zone?.depKeys||[]).join(', ');
+  document.getElementById('zt-arr-keys').value = (zone?.arrKeys||[]).join(', ');
+  document.getElementById('zt-berline').value = zone?.berline || '';
+  document.getElementById('zt-van').value = zone?.van || '';
+  document.getElementById('zt-sprinter').value = zone?.sprinter || '';
+  document.getElementById('zt-limousine').value = zone?.limousine || '';
+  document.getElementById('zt-bidir').value = zone?.bidir ? '1' : '0';
+  document.getElementById('zt-prio').value = zone?.prio || 10;
+  openMo('zone-tarif');
+};
+
+window.saveZoneTarif = async function() {
+  const id = document.getElementById('zt-id').value;
+  const nom = document.getElementById('zt-nom').value.trim();
+  if(!nom) { showToast('Nom de zone obligatoire', true); return; }
+  const data = {
+    nom,
+    depKeys: document.getElementById('zt-dep-keys').value.split(',').map(s=>s.trim().toLowerCase()).filter(Boolean),
+    arrKeys: document.getElementById('zt-arr-keys').value.split(',').map(s=>s.trim().toLowerCase()).filter(Boolean),
+    berline: parseFloat(document.getElementById('zt-berline').value)||0,
+    van: parseFloat(document.getElementById('zt-van').value)||0,
+    sprinter: parseFloat(document.getElementById('zt-sprinter').value)||0,
+    limousine: parseFloat(document.getElementById('zt-limousine').value)||0,
+    bidir: document.getElementById('zt-bidir').value === '1',
+    prio: parseInt(document.getElementById('zt-prio').value)||10,
+    updatedAt: new Date().toISOString(),
+  };
+  if(id) { await fbUpdate('zones_tarif', id, data); showToast('Zone mise à jour ✓'); }
+  else { await fbPush('zones_tarif', data); showToast('Zone ajoutée ✓'); }
+  closeMo('zone-tarif');
+  renderZonesList();
+};
+
+// ══ ZONES DE GÉOFENCE (alertes d'approche) ═══════════════════════════════
+window.renderGeofenceZones = function() {
+  const box = document.getElementById('gz-list');
+  if(!box) return;
+  const zones = D.geofence_zones || [];
+  if(!zones.length) {
+    box.innerHTML = '<div style="padding:16px;color:var(--muted2);font-size:13px;text-align:center">Aucune zone. Ajoutez-en une pour être alerté quand un chauffeur approche.</div>';
+    return;
+  }
+  box.innerHTML = zones.map(z => `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;background:var(--card2);border:1px solid var(--border);border-radius:var(--r-sm);margin-bottom:8px">
+    <div style="min-width:0">
+      <div style="font-size:13px;font-weight:700">${z.actif===false?'⚪':'🟢'} ${E(z.nom||'Zone')}${z.client?` · <span style="color:var(--gold)">${E(z.client)}</span>`:''}</div>
+      <div style="font-size:11px;color:var(--muted2);margin-top:2px">📍 ${(z.lat||0).toFixed(5)}, ${(z.lng||0).toFixed(5)} · rayon ${z.rayonKm||7} km${z.delaiMin?` · délai ${z.delaiMin} min`:''}</div>
+      ${(()=>{const d=[];if(z.notifierDispatch!==false)d.push('Dispatch');if(z.notifierPartenaire&&z.client)d.push(E(z.client));const arr=(z.notifierPartenaire&&z.alerteArriveeMin)?`<div style="font-size:10px;color:var(--gold);margin-top:2px">⏱️ ${E(z.client||'client')} prévenu ~${z.alerteArriveeMin} min avant l'arrivée</div>`:'';return (d.length?`<div style="font-size:10px;color:var(--gold);margin-top:3px">🔔 Alerte : ${d.join(' + ')}</div>`:`<div style="font-size:10px;color:var(--muted2);margin-top:3px">🔕 Aucun destinataire</div>`)+arr;})()}
+    </div>
+    <div style="display:flex;gap:6px;flex-shrink:0">
+      <button onclick="openGeofenceZone('${z._id}')" style="padding:6px 10px;background:rgba(200,169,110,0.12);border:1px solid rgba(200,169,110,0.4);border-radius:6px;color:#c8a96e;font-size:11px;font-weight:600;cursor:pointer">Modifier</button>
+      <button onclick="deleteGeofenceZone('${z._id}')" style="padding:6px 10px;background:rgba(231,76,60,0.12);border:1px solid rgba(231,76,60,0.4);border-radius:6px;color:#e74c3c;font-size:11px;font-weight:600;cursor:pointer">Suppr</button>
+    </div>
+  </div>`).join('');
+};
+
+window.openGeofenceZone = function(id) {
+  const z = id ? (D.geofence_zones||[]).find(x=>x._id===id) : null;
+  document.getElementById('gz-edit-id').value = id||'';
+  document.getElementById('gz-nom').value = z ? (z.nom||'') : '';
+  document.getElementById('gz-lat').value = z ? (z.lat||'') : '';
+  document.getElementById('gz-lng').value = z ? (z.lng||'') : '';
+  document.getElementById('gz-rayon').value = z ? (z.rayonKm||7) : 7;
+  document.getElementById('gz-delai').value = z ? (z.delaiMin||'') : '';
+  document.getElementById('gz-client').value = z ? (z.client||'') : '';
+  document.getElementById('gz-actif').checked = z ? (z.actif !== false) : true;
+  var _nd=document.getElementById('gz-notif-dispatch'); if(_nd) _nd.checked = z ? (z.notifierDispatch !== false) : true;
+  var _np=document.getElementById('gz-notif-partenaire'); if(_np) _np.checked = z ? (z.notifierPartenaire === true) : false;
+  var _npn=document.getElementById('gz-notif-part-nom'); if(_npn) _npn.textContent = z && z.client ? ('('+z.client+')') : '';
+  var _am=document.getElementById('gz-arrivee-min'); if(_am) _am.value = z && z.alerteArriveeMin ? z.alerteArriveeMin : '';
+  document.getElementById('gz-modal-title').textContent = id ? 'Modifier la zone' : 'Nouvelle zone';
+  openMo('geofence-zone');
+};
+
+window.saveGeofenceZone = async function() {
+  const id = document.getElementById('gz-edit-id').value;
+  const nom = document.getElementById('gz-nom').value.trim();
+  const lat = parseFloat(document.getElementById('gz-lat').value);
+  const lng = parseFloat(document.getElementById('gz-lng').value);
+  const rayonKm = parseFloat(document.getElementById('gz-rayon').value) || 7;
+  const delaiMin = parseInt(document.getElementById('gz-delai').value) || null;
+  const client = document.getElementById('gz-client').value.trim();
+  const actif = document.getElementById('gz-actif').checked;
+  const notifierDispatch = document.getElementById('gz-notif-dispatch') ? document.getElementById('gz-notif-dispatch').checked : true;
+  const notifierPartenaire = document.getElementById('gz-notif-partenaire') ? document.getElementById('gz-notif-partenaire').checked : false;
+  const alerteArriveeMin = parseInt(document.getElementById('gz-arrivee-min') ? document.getElementById('gz-arrivee-min').value : '') || null;
+  if(!nom) { showToast('Nom de zone requis', true); return; }
+  if(isNaN(lat) || isNaN(lng)) { showToast('Coordonnées (lat, lng) requises', true); return; }
+  if(notifierPartenaire && !client) { showToast('Renseignez le « Client associé » pour l\'alerter', true); return; }
+  const data = { nom, lat, lng, rayonKm, delaiMin, client: client||null, actif, notifierDispatch, notifierPartenaire, alerteArriveeMin, updatedAt: new Date().toISOString() };
+  if(id) { await fbUpdate('geofence_zones', id, data); showToast('Zone mise à jour ✓'); }
+  else { await fbPush('geofence_zones', data); showToast('Zone ajoutée ✓'); }
+  closeMo('geofence-zone');
+  try { D.geofence_zones = await fbGet('geofence_zones') || []; } catch(e){}
+  renderGeofenceZones();
+};
+
+window.deleteGeofenceZone = function(id) {
+  showConfirm('Supprimer cette zone ?', '', async () => {
+    await fbDelete('geofence_zones', id);
+    try { D.geofence_zones = await fbGet('geofence_zones') || []; } catch(e){}
+    renderGeofenceZones();
+    showToast('Zone supprimée');
+  });
+};
+
+// ENVOI MANUEL par l'admin/dispatch : prévenir le client d'une course de
+// l'arrivée imminente du chauffeur (ex. Value Retail). Déclenché à la main
+// depuis le dispatch, en un clic sur la cloche.
+window.notifierClientArrivee = async function(courseId){
+  if(!SESSION || (SESSION.role!=='admin' && SESSION.role!=='dispatch')){ showToast('Réservé à l\'admin / dispatch', true); return; }
+  const c = (D.courses||[]).find(x => x._id === courseId); if(!c){ showToast('Course introuvable', true); return; }
+  const soc = (c.client||'').trim();
+  if(!soc){ showToast('Aucun client sur cette course', true); return; }
+  const titre = '🚗 Arrivée imminente';
+  const msg = (c.chauffeur||'Votre chauffeur') + ' arrive bientôt' + (c.arrivee ? (' à ' + c.arrivee) : '') + (c.datetime ? ' — ' + fdt(c.datetime) : '');
+  try {
+    await sendPushNotification(titre, msg, null, null, { key:'societe', value: soc.toLowerCase().slice(0,40) });
+    showToast('🔔 ' + soc + ' prévenu de l\'arrivée');
+  } catch(e){ showToast('Échec de l\'envoi', true); }
+};
+
+// ★ BROADCAST — Envoyer une notification manuelle à tous les chauffeurs.
+// Réservé admin/dispatch. Ouvre une modale avec champ titre + message.
+window.openBroadcastChauffeurs = function(){
+  if(!SESSION || (SESSION.role!=='admin' && SESSION.role!=='dispatch')){ showToast('Réservé à l\'admin / dispatch', true); return; }
+  const existing = document.getElementById('bc-ov'); if(existing) existing.remove();
+  const ov = document.createElement('div');
+  ov.id = 'bc-ov';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px';
+  ov.innerHTML = `
+    <div style="background:#fff;border-radius:16px;padding:20px;max-width:460px;width:100%;box-shadow:0 10px 40px rgba(0,0,0,.3)">
+      <div style="font-size:18px;font-weight:700;margin-bottom:4px">📢 Message à tous les chauffeurs</div>
+      <div style="font-size:12px;color:#666;margin-bottom:16px">Push instantanée aux chauffeurs connectés via l'app Driver</div>
+      <label style="font-size:12px;font-weight:600;color:#333">Titre</label>
+      <input id="bc-title" type="text" placeholder="📢 Info équipe" value="📢 Info équipe" maxlength="60" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:14px;margin:4px 0 12px;box-sizing:border-box">
+      <label style="font-size:12px;font-weight:600;color:#333">Message</label>
+      <textarea id="bc-msg" placeholder="Votre message aux chauffeurs..." maxlength="300" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:14px;margin:4px 0 16px;box-sizing:border-box;resize:vertical;min-height:90px;font-family:inherit"></textarea>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button onclick="document.getElementById('bc-ov').remove()" style="background:#eee;border:none;padding:10px 18px;border-radius:8px;font-size:14px;cursor:pointer">Annuler</button>
+        <button onclick="window.sendBroadcastChauffeurs()" style="background:#0b1538;color:#fff;border:none;padding:10px 18px;border-radius:8px;font-size:14px;font-weight:700;cursor:pointer">Envoyer</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(ov);
+  setTimeout(function(){ try{ document.getElementById('bc-msg').focus(); }catch(e){} }, 100);
+};
+
+window.sendBroadcastChauffeurs = async function(){
+  if(!SESSION || (SESSION.role!=='admin' && SESSION.role!=='dispatch')){ showToast('Réservé à l\'admin / dispatch', true); return; }
+  const titre = (document.getElementById('bc-title')?.value || '📢 Info équipe').trim().slice(0, 60);
+  const msg = (document.getElementById('bc-msg')?.value || '').trim().slice(0, 300);
+  if(!msg){ showToast('Entrez un message', true); return; }
+  try {
+    await sendPushNotification(titre, msg, null, null, { key:'role', value:'chauffeur' });
+    try { await addLog(`📢 Broadcast chauffeurs par ${SESSION.name||SESSION.role} : « ${msg} »`); } catch(e){}
+    showToast('📢 Envoyé à tous les chauffeurs ✓');
+    const ov = document.getElementById('bc-ov'); if(ov) ov.remove();
+  } catch(e){ showToast('Échec de l\'envoi', true); }
+};
+

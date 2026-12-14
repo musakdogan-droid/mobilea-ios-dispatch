@@ -1,0 +1,1344 @@
+// MOBILEA — module « Portail client : annulation, favoris, cartes, avis, compte, reçu, reproduire » (blocs du milieu de app.js), extrait le 14/12/2026.
+// Contenu identique, déclarations seulement. Chargé après app.js, avant les modules précédents (ordre d'origine du fichier).
+// app.js vérifie sa présence au démarrage (garde-fou général, MODULES_TEMOINS).
+// ─── bloc d'origine : lignes 17471 à 17485 de app.js (version du 14/12/2026, 14 modules) ───
+// ═══════════════════════════════════════════════════════════════════════
+// ── ANNULATION CÔTÉ CLIENT (façon Uber) ──
+// Le client peut annuler tant que le trajet n'a pas commencé. On lui demande
+// un motif (comme chez Uber), et on l'avertit si un chauffeur est déjà en
+// route ou arrivé sur place (frais possibles, comme sur Uber).
+// ═══════════════════════════════════════════════════════════════════════
+const CANCEL_REASONS = [
+  'Chauffeur trop en retard',
+  'Changement de plan',
+  'Je n\'ai plus besoin du transport',
+  'Erreur dans la réservation',
+  'Trouvé un autre moyen de transport',
+  'Autre raison'
+];
+
+// ─── bloc d'origine : lignes 17486 à 17855 de app.js (version du 14/12/2026, 14 modules) ───
+// ── CALCUL DES FRAIS D'ANNULATION (barème Option B, style Uber) ──────────────
+// - Aucun chauffeur accepté (nouvelle/en_attente/offre_en_cours) → gratuit
+// - Chauffeur accepté depuis < 5 min → gratuit
+// - Chauffeur accepté depuis ≥ 5 min → 15 €
+// - Chauffeur "sur place" (no-show) → 100 % du prix
+// Ne s'applique qu'aux réservations immédiates des particuliers.
+function computeCancellationFee(c) {
+  const prix = parseFloat(c.prix||0);
+  const isImmediateParticulier = c.mode_paiement && c.mode_paiement !== 'facture';
+  // No-show : chauffeur arrivé sur place → 100 %
+  if(c.statut === 'sur_place') {
+    return { fee: prix, reason: 'Chauffeur arrivé sur place (no-show)', level: 'noshow' };
+  }
+  // Aucun chauffeur encore assigné/accepté → gratuit
+  const notYetAccepted = ['nouvelle','en_attente','offre_en_cours'].includes(c.statut);
+  if(notYetAccepted || !c.acceptedAt) {
+    return { fee: 0, reason: 'Aucun chauffeur n\'a encore accepté', level: 'free' };
+  }
+  // Chauffeur a accepté : dépend du temps écoulé depuis l'acceptation
+  const minutesSince = (Date.now() - new Date(c.acceptedAt).getTime()) / 60000;
+  if(minutesSince < 5) {
+    return { fee: 0, reason: 'Chauffeur accepté depuis moins de 5 min', level: 'free' };
+  }
+  return { fee: 15, reason: 'Chauffeur accepté depuis plus de 5 min', level: 'fee15' };
+}
+
+window.openCancelCourseModal = function(courseId) {
+  // Garde : un compte partenaire ne peut pas annuler (lecture seule)
+  if(SESSION.type === 'partner' || window._clientType === 'partner') {
+    showToast(SESSION && SESSION.isGClient ? ('Pour annuler une course, contactez ' + (SESSION.socNom || 'votre transporteur') + '.') : 'Pour annuler une course, contactez MOBILEA (admin/dispatch).', true); return;
+  }
+  const c = D.courses.find(x=>x._id===courseId);
+  if(!c) return;
+  document.getElementById('cancel-course-overlay')?.remove();
+  // Calcul des frais d'annulation (barème Option B) — uniquement pour les
+  // réservations immédiates de particuliers (paiement carte/paypal/à bord).
+  const feeInfo = (c.mode_paiement && c.mode_paiement !== 'facture')
+    ? computeCancellationFee(c)
+    : { fee: 0, reason: '', level: 'free' };
+  const fmtFee = new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR'}).format(feeInfo.fee);
+  let warning;
+  if(feeInfo.level === 'free') {
+    warning = `<div style="background:rgba(34,197,94,0.1);border:1px solid rgba(34,197,94,0.35);border-radius:8px;padding:10px 12px;font-size:12px;color:#22c55e;margin-bottom:14px">✅ Annulation <strong>gratuite</strong>${feeInfo.reason?` — ${feeInfo.reason}.`:'.'}</div>`;
+  } else if(feeInfo.level === 'noshow') {
+    warning = `<div style="background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.4);border-radius:8px;padding:10px 12px;font-size:12px;color:#ef4444;margin-bottom:14px">⚠️ Votre chauffeur est <strong>déjà arrivé sur place</strong> et vous attend. Cette annulation entraîne des frais de <strong>${fmtFee}</strong> (montant total du transfert).</div>`;
+  } else {
+    warning = `<div style="background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.35);border-radius:8px;padding:10px 12px;font-size:12px;color:#ef4444;margin-bottom:14px">⚠️ Un chauffeur a déjà accepté votre course. Cette annulation entraîne des frais de <strong>${fmtFee}</strong>.</div>`;
+  }
+  const overlay = document.createElement('div');
+  overlay.id = 'cancel-course-overlay';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:999999;background:rgba(0,0,0,0.6);display:flex;align-items:flex-end;justify-content:center';
+  overlay.innerHTML = `
+    <div style="background:var(--card);border-radius:20px 20px 0 0;padding:20px;max-width:480px;width:100%;max-height:85vh;overflow-y:auto">
+      <div style="width:36px;height:4px;background:var(--border2);border-radius:2px;margin:0 auto 16px"></div>
+      <div style="font-family:'Inter',sans-serif;font-size:17px;font-weight:800;margin-bottom:4px">Annuler cette course ?</div>
+      <div style="font-size:12px;color:var(--muted2);margin-bottom:14px">${E(c.depart||c.lieu||'')} → ${E(c.arrivee||c.duree||'')} — ${c.datetime?.slice(11,16)||''}</div>
+      ${warning}
+      <div style="font-size:12px;color:var(--white2);margin-bottom:8px;font-weight:600">Pourquoi annulez-vous ?</div>
+      <div id="cancel-reasons-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px">
+        ${CANCEL_REASONS.map(r=>`<button onclick="selectCancelReason(this)" data-reason="${E(r)}" style="text-align:left;padding:12px 14px;background:var(--card2);border:1px solid var(--border);border-radius:10px;color:var(--white);font-size:13px;cursor:pointer">${E(r)}</button>`).join('')}
+      </div>
+      <div style="display:flex;gap:10px">
+        <button onclick="document.getElementById('cancel-course-overlay').remove()" style="flex:1;padding:14px;background:var(--card2);border:1px solid var(--border);border-radius:12px;color:var(--white);font-weight:700;font-size:14px;cursor:pointer">Retour</button>
+        <button id="confirm-cancel-btn" disabled onclick="confirmClientCancel('${courseId}')" style="flex:1;padding:14px;background:#666;border:none;border-radius:12px;color:#fff;font-weight:700;font-size:14px;cursor:not-allowed" data-course="${courseId}">Confirmer l'annulation</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+};
+
+window.selectCancelReason = function(btn) {
+  document.querySelectorAll('#cancel-reasons-list button').forEach(b=>{
+    b.style.background='var(--card2)'; b.style.borderColor='var(--border)';
+  });
+  btn.style.background = 'rgba(200,169,110,0.15)'; btn.style.borderColor = 'var(--gold)';
+  window._selectedCancelReason = btn.dataset.reason;
+  const confirmBtn = document.getElementById('confirm-cancel-btn');
+  if(confirmBtn) { confirmBtn.disabled = false; confirmBtn.style.background = '#ef4444'; confirmBtn.style.cursor = 'pointer'; }
+};
+
+window.confirmClientCancel = async function(courseId) {
+  const reason = window._selectedCancelReason || 'Non précisé';
+  const c = D.courses.find(x=>x._id===courseId);
+  document.getElementById('cancel-course-overlay')?.remove();
+  if(!c) return;
+  // Calcul et enregistrement des frais d'annulation
+  const feeInfo = (c.mode_paiement && c.mode_paiement !== 'facture')
+    ? computeCancellationFee(c)
+    : { fee: 0, reason: '', level: 'free' };
+  await fbUpdate('courses', courseId, {
+    statut: 'annulee',
+    cancelledBy: 'client',
+    cancelReason: reason,
+    cancelledAt: new Date().toISOString(),
+    cancellationFee: feeInfo.fee,
+    cancellationFeeReason: feeInfo.reason,
+    cancellationFeeStatut: feeInfo.fee > 0 ? 'à_payer' : 'aucun',
+    offerCandidateIds: null, offerIndex: null, offerChauffeurId: null, offerExpiresAt: null,
+    updatedAt: new Date().toISOString()
+  });
+  await addLog(`Course annulée par le client "${c.client||''}" — motif : ${reason}${feeInfo.fee>0?` — frais : ${feeInfo.fee}€ (${feeInfo.reason})`:' — sans frais'}`, courseId);
+  // Prévenir le chauffeur si un chauffeur était déjà assigné
+  if(c.chauffeur) {
+    let drvInfo = getChauffeurByName ? getChauffeurByName(c.chauffeur) : null;
+    let drvId = getChauffeurIdByName(c.chauffeur);
+    // Côté client la liste des chauffeurs peut être vide au démarrage : on la
+    // relit pour retrouver le bon chauffeur (par nom ou par UID).
+    if(!drvId) {
+      try {
+        const _chs = await fbChauffeursPourClient();
+        const _n = _normNom(c.chauffeur);
+        const _f = _chs.find(x => _normNom((x.prenom||'')+' '+(x.nom||'')) === _n || (c.chauffeurUid && x.uid === c.chauffeurUid));
+        if(_f) { drvId = _f._id; drvInfo = drvInfo || _f; }
+      } catch(e){}
+    }
+    if(drvId) await sendPushNotification(
+      '❌ Course annulée par le client',
+      `${c.client||''} | ${c.datetime?.slice(11,16)||''} | ${c.depart||c.lieu||''} → ${c.arrivee||c.duree||''}`,
+      'https://musakdogan-droid.github.io/Simplycab-',
+      [drvId], null, { courseId: c._id }
+    );
+    if(drvInfo?.tel) await sendTwilioSMS(drvInfo.tel, `❌ MOBILEA — La course de ${c.client||''} prévue à ${c.datetime?.slice(11,16)||''} a été annulée par le client. Vous n'avez plus besoin de vous y rendre.`, true);
+  }
+  await loadAll();
+  // Si des frais s'appliquent, on informe le client et on propose de les régler.
+  if(feeInfo.fee > 0) {
+    const fmtFee = new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR'}).format(feeInfo.fee);
+    showToast(`Course annulée — frais d'annulation : ${fmtFee}`, true);
+    // Bouton Stripe prêt pour plus tard : ne se déclenche que si Stripe est
+    // configuré. Sinon, les frais restent enregistrés pour facturation manuelle.
+    setTimeout(()=>{
+      if(typeof openStripePayment === 'function') {
+        openStripePayment({
+          courseId: courseId,
+          clientName: SESSION.societe || SESSION.name || 'Client',
+          amount: feeInfo.fee,
+          desc: 'Frais d\'annulation — ' + (c.depart||'') + ' → ' + (c.arrivee||''),
+        });
+      }
+    }, 800);
+  } else {
+    showToast('Course annulée — sans frais ✓');
+  }
+};
+
+function renderClientPortal() {
+  try { xtBoutonClient(); } catch(e) {}
+  if(SESSION.role!=='client') return;
+  const societe = SESSION.societe;
+  const cpName=document.getElementById('cp-company-name');const cpUser=document.getElementById('cp-user-name');
+  if(cpName)cpName.textContent=societe||'Mon espace';if(cpUser)cpUser.textContent=SESSION.name;
+  const myCourses=D.courses.filter(c=>{
+    // PARTENAIRE : correspondance par société (les courses sont déjà
+    // pré-filtrées côté serveur par client===société ; ce test garde la
+    // cohérence locale). Tous les comptes d'une même société partagent ainsi
+    // les mêmes réservations, pas seulement celles créées par ce compte.
+    if(SESSION.isGClient) return !!SESSION.gcle && c.gClient === SESSION.gcle;
+    if(SESSION.isPartenaire) {
+      const _cu = (window.fbAuth && window.fbAuth.currentUser && window.fbAuth.currentUser.uid) || SESSION.uid;
+      if(_cu && (c.createdByUid === _cu || c.partenaireUid === _cu)) return true;
+      const _cn = (c.client||'').trim().toUpperCase();
+      return _cn === (societe||'').trim().toUpperCase() || (!!window._partSocServeur && _cn === window._partSocServeur.trim().toUpperCase());
+    }
+    // Correspondance par identifiant de compte client (le plus fiable)
+    if(c.createdByUid && SESSION.uid && c.createdByUid===SESSION.uid) return true;
+    if(c.clientUser && SESSION.clientUser && c.clientUser===SESSION.clientUser) return true;
+    const cn=(c.client||'').trim().toUpperCase();
+    const sn=(societe||'').trim().toUpperCase();
+    const un=(SESSION.name||'').trim().toUpperCase();
+    // Correspondance par nom de société (clients corporate)
+    if(cn && sn) {
+      if(cn===sn || cn.startsWith(sn+' ') || cn.endsWith(' '+sn) || cn.includes(' '+sn+' ')) return true;
+    }
+    // Correspondance par nom du client (particuliers sans société — le champ
+    // "client" contient alors leur nom, pas une société)
+    if(cn && un && cn===un) return true;
+    // Filet de sécurité : course créée par cet utilisateur
+    if(c.createdByClient && SESSION.name && c.createdByClient===SESSION.name) return true;
+    return false;
+  });
+  // Appliquer les pourboires déclarés (stockés localement) pour l'affichage « merci ».
+  try { var _tips=JSON.parse(localStorage.getItem('mobilea_tips')||'{}'); myCourses.forEach(function(c){ if(_tips[c._id]!=null && c.pourboireClient==null) c.pourboireClient=_tips[c._id]; }); } catch(e){}
+  const active=myCourses.filter(c=>!['terminee','annulee','noshow','payee'].includes(c.statut));
+  const done=myCourses.filter(c=>['terminee','payee'].includes(c.statut));
+  const e1=document.getElementById('cp-total');const e2=document.getElementById('cp-active');const e3=document.getElementById('cp-done');
+  if(e1)e1.textContent=myCourses.length;if(e2)e2.textContent=active.length;if(e3)e3.textContent=done.length;
+  const activeList=document.getElementById('cp-active-list');
+  // ── Barre de jours (comme le dispatch) ────────────────────────────────
+  // On liste les jours qui ont au moins un transfert actif, et on n'affiche
+  // que ceux du jour sélectionné. Par défaut : le premier jour à venir.
+  const _ymdOf = c => (c.datetime||'').slice(0,10);
+  const joursDispo = [...new Set(active.map(_ymdOf).filter(Boolean))].sort();
+  // PARTENAIRE : barre de jours CALENDAIRE continue (comme le dispatch) — 7 jours
+  // consécutifs centrés sur le jour sélectionné, jour du jour en or, même les
+  // jours sans transfert. On construit UNIQUEMENT la barre ici ; le rendu des
+  // cartes (timeline, chauffeur, suivi géoloc) est laissé au code d'origine
+  // ci-dessous, identique aux clients.
+  if(SESSION.isPartenaire) {
+    const stripP = document.getElementById('cp-day-strip');
+    const todayStrP = new Date().toISOString().slice(0,10);
+    if(!window._cpDay) window._cpDay = todayStrP;
+    const selP = new Date(window._cpDay + 'T12:00:00');
+    const joursLP = ['D','L','M','M','J','V','S'];
+    if(stripP) {
+      const btns = [];
+      btns.push(`<button onclick="(function(){const d=new Date('${window._cpDay}T12:00:00');d.setDate(d.getDate()-7);window._cpDay=d.toISOString().slice(0,10);renderClientPortal();})()" style="flex-shrink:0;width:34px;border-radius:10px;border:1px solid var(--border2);background:transparent;color:var(--white2);cursor:pointer">\u2039</button>`);
+      for(let i=-3;i<=3;i++){
+        const d=new Date(selP); d.setDate(selP.getDate()+i);
+        const ds=d.toISOString().slice(0,10);
+        const isSel = ds===window._cpDay;
+        const isToday = ds===todayStrP;
+        const nb = active.filter(c=>_ymdOf(c)===ds).length;
+        btns.push(`<button onclick="window._cpDay='${ds}';renderClientPortal()" style="flex-shrink:0;min-width:64px;padding:8px 10px;border-radius:12px;border:1px solid ${isSel?'var(--gold)':'var(--border2)'};background:${isSel?'var(--gold)':'transparent'};color:${isSel?'#111':(isToday?'var(--gold)':'var(--white2)')};font-size:12px;font-weight:${isSel?800:600};cursor:pointer;white-space:nowrap;text-align:center"><span style="display:block;font-size:10px;opacity:0.85">${joursLP[d.getDay()]}</span><span style="display:block;font-size:16px;font-weight:800">${d.getDate()}</span>${nb?`<span style="display:block;font-size:9px;opacity:0.85">${nb} transf.</span>`:'<span style="display:block;font-size:9px;opacity:0.4">\u2014</span>'}</button>`);
+      }
+      btns.push(`<button onclick="(function(){const d=new Date('${window._cpDay}T12:00:00');d.setDate(d.getDate()+7);window._cpDay=d.toISOString().slice(0,10);renderClientPortal();})()" style="flex-shrink:0;width:34px;border-radius:10px;border:1px solid var(--border2);background:transparent;color:var(--white2);cursor:pointer">\u203a</button>`);
+      stripP.innerHTML = btns.join('');
+    }
+    // Retitre la page tableau + options de filtre (une fois)
+    const _secTP = document.querySelector('#page-clienthistorique .sec-t');
+    if(_secTP) _secTP.innerHTML = '<i class="fas fa-list"></i> Mes transferts';
+    const _fltP = document.getElementById('cp-filter');
+    if(_fltP && !_fltP.dataset.partnerOpts){
+      _fltP.dataset.partnerOpts='1';
+      _fltP.innerHTML = '<option value="">Tous</option><option value="nouvelle">Demande</option><option value="attribuee">Assignée</option><option value="en_route">En route</option><option value="terminee">Terminés</option><option value="annulee">Annulés</option>';
+    }
+  } else
+  if(!window._cpDay || !joursDispo.includes(window._cpDay)) {
+    const todayStr = new Date().toISOString().slice(0,10);
+    window._cpDay = joursDispo.find(j => j >= todayStr) || joursDispo[0] || todayStr;
+  }
+  const strip = document.getElementById('cp-day-strip');
+  if(strip && !SESSION.isPartenaire) {
+    if(!joursDispo.length) { strip.innerHTML=''; }
+    else strip.innerHTML = joursDispo.map(j=>{
+      const d = new Date(j+'T12:00:00');
+      const lbl = d.toLocaleDateString('fr-FR',{weekday:'short',day:'numeric',month:'short'});
+      const sel = (j===window._cpDay);
+      const nb = active.filter(c=>_ymdOf(c)===j).length;
+      return `<button onclick="window._cpDay='${j}';renderClientPortal()" style="flex-shrink:0;padding:8px 12px;border-radius:10px;border:1px solid ${sel?'var(--gold)':'var(--border2)'};background:${sel?'var(--gold-dim)':'transparent'};color:${sel?'var(--gold)':'var(--white2)'};font-size:12px;font-weight:${sel?700:500};cursor:pointer;white-space:nowrap">${lbl}<span style="display:block;font-size:10px;opacity:0.8">${nb} transfert${nb>1?'s':''}</span></button>`;
+    }).join('');
+  }
+  // Ne garder que les transferts du jour sélectionné
+  // Partenaire : toutes ses courses du jour (y compris terminées), pour que les
+  // jours passés ne paraissent pas vides.
+  // Recherche passager : quand du texte est saisi, on cherche PARMI TOUS LES
+  // JOURS (pas seulement celui sélectionné) — facilite de retrouver un client
+  // déjà réservé sans devoir naviguer jour par jour.
+  const _searchTxt = (document.getElementById('cp-search')?.value||'').trim().toLowerCase();
+  const _matchPassager = (c) => {
+    if(!_searchTxt) return true;
+    const dansPax = (c.passagers||[]).some(p => `${p.prenom||''} ${p.nom||''}`.toLowerCase().includes(_searchTxt) || (p.tel||'').includes(_searchTxt));
+    const dansNomClient = (c.client||'').toLowerCase().includes(_searchTxt);
+    return dansPax || dansNomClient;
+  };
+  const stripEl = document.getElementById('cp-day-strip');
+  const _datePicker = document.getElementById('cp-date-picker');
+  if(_datePicker && window._cpDay && _datePicker.value !== window._cpDay) _datePicker.value = window._cpDay;
+  if(_searchTxt) {
+    // Recherche active : masquer la barre de jours, montrer tous les résultats.
+    if(stripEl) stripEl.style.display = 'none';
+  } else if(stripEl) {
+    stripEl.style.display = '';
+  }
+  const activeJour = _searchTxt
+    ? (SESSION.isPartenaire ? myCourses : active).filter(_matchPassager).sort((a,b)=>(b.datetime||'').localeCompare(a.datetime||''))
+    : (SESSION.isPartenaire ? myCourses : active).filter(c=>_ymdOf(c)===window._cpDay);
+  if(activeList){
+    if(!activeJour.length){
+      activeList.innerHTML = SESSION.isPartenaire
+        ? `<div style="text-align:center;padding:60px 20px;color:var(--muted)"><i class="fas fa-calendar-check" style="font-size:48px;opacity:0.3;display:block;margin-bottom:12px"></i><div style="font-family:'Inter',sans-serif;font-size:16px;font-weight:700;margin-bottom:4px;color:var(--white2)">Aucune course</div><div style="font-size:12px">Pas de transfert planifié pour cette journée</div><button class="btn btn-p btn-sm" style="margin-top:16px" onclick="openClientBooking()"><i class="fas fa-plus"></i> Ajouter une course</button></div>`
+        : `<div style="text-align:center;padding:20px;color:var(--muted);font-size:12px"><i class="fas fa-check-circle" style="font-size:24px;display:block;margin-bottom:8px;opacity:0.5;color:var(--green)"></i>${joursDispo.length?'Aucun transfert ce jour':t('no_active')}</div>`;
+    }
+    else {
+      activeList.innerHTML=activeJour.sort((a,b)=>a.datetime?.localeCompare(b.datetime||'')||0).map(c=>{
+        try {
+        const color=getClientColor(c.client,c);const dirIcon=getDirectionIcon(c);
+        const vehIco={berline:'🚗',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[c.vehicule]||'🚗';
+        const time=c.datetime?.slice(11,16)||'—';
+        const date=c.datetime?parseLocalDT(c.datetime).toLocaleDateString('fr-FR',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'}):'—';
+        const tsl=t('status_labels');const steps=[{k:'nouvelle',l:tsl.nouvelle||'Demande'},{k:'attribuee',l:tsl.attribuee||'Assignée'},{k:'acceptee',l:tsl.acceptee||'Acceptée'},{k:'en_route',l:tsl.en_route||'En route'},{k:'sur_place',l:tsl.sur_place||'Sur place'},{k:'onboard',l:tsl.onboard||'À bord'},{k:'depose',l:tsl.depose||'Déposé'},{k:'terminee',l:tsl.terminee||'Terminée'}];
+        const statusOrder=steps.map(s=>s.k);const currentIdx=Math.max(statusOrder.indexOf(c.statut),0);
+        const timeline=`<div style="display:flex;align-items:center;margin-top:10px;overflow-x:auto;padding-bottom:2px">
+          ${steps.map((s,i)=>{const done2=i<=currentIdx;const cur=i===currentIdx;return`<div style="display:flex;align-items:center;flex-shrink:0"><div style="display:flex;flex-direction:column;align-items:center;gap:2px"><div style="width:${cur?12:8}px;height:${cur?12:8}px;border-radius:50%;background:${done2?color:'var(--border2)'};${cur?'box-shadow:0 0 0 3px '+color+'44':''}"></div><div style="font-size:8px;color:${done2?'var(--white2)':'var(--muted)'};white-space:nowrap;font-weight:${cur?700:400}">${s.l}</div></div>${i<steps.length-1?`<div style="width:18px;height:2px;background:${i<currentIdx?color:'var(--border2)'};flex-shrink:0;margin-bottom:12px"></div>`:''}</div>`;}).join('')}
+        </div>`;
+        const estPartenaire = (SESSION.type === 'partner') && SESSION.source !== 'auto_inscription';
+        const canEdit = !estPartenaire && ['nouvelle','attribuee'].includes(c.statut);
+        const paymentFailed = c.paiement_statut === 'échoué';
+        const paymentPending = c.paiement_statut === 'en_attente' || (!c.paiement_statut && c.stripe_payment_intent);
+        const aCreeLaCourse = c.createdByClient && (c.clientUser === SESSION.uid || (c.createdByClient||'').toLowerCase() === (SESSION.name||'').toLowerCase());
+        const canCancel = estPartenaire
+          ? (aCreeLaCourse && ['nouvelle','en_attente'].includes(c.statut))  // partenaire : uniquement tant que le dispatch n'a pas pris la main (règles RTDB)
+          : ['nouvelle','en_attente','offre_en_cours','attribuee','acceptee','en_route','sur_place'].includes(c.statut);
+        const actionBtns = `<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+          ${canEdit ? `<button onclick="openEditBooking('${c._id}')" style="flex:1;padding:7px 10px;background:rgba(200,169,110,0.12);border:1px solid rgba(200,169,110,0.4);border-radius:6px;color:#c8a96e;font-size:12px;font-weight:600;cursor:pointer">${t('modify')}</button>` : ''}
+          ${paymentFailed ? `<button onclick="retryStripePayment('${c._id}')" style="flex:1;padding:7px 10px;background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.4);border-radius:6px;color:#ef4444;font-size:12px;font-weight:600;cursor:pointer">${t('retry_payment')}</button>` : ''}
+          ${paymentPending && !paymentFailed ? `<button onclick="retryStripePayment('${c._id}')" style="flex:1;padding:7px 10px;background:rgba(34,197,94,0.12);border:1px solid rgba(34,197,94,0.4);border-radius:6px;color:#22c55e;font-size:12px;font-weight:600;cursor:pointer">${t('pay_now')}</button>` : ''}
+          ${(!paymentFailed && !paymentPending && !stripeCoursePayee(c) && parseFloat(c.prix)>0 && !['annulee','noshow'].includes(c.statut)) ? `<button onclick="clPayerCourse('${c._id}')" style="flex:1;padding:7px 10px;background:rgba(34,197,94,0.12);border:1px solid rgba(34,197,94,0.4);border-radius:6px;color:#16a34a;font-size:12px;font-weight:600;cursor:pointer">💳 Payer par carte</button>` : ''}
+          ${canCancel ? `<button onclick="openCancelCourseModal('${c._id}')" style="flex:1;padding:7px 10px;background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.3);border-radius:6px;color:#ef4444;font-size:12px;font-weight:600;cursor:pointer">✕ Annuler la course</button>` : ''}
+          <button onclick="clPartagerCourse('${c._id}')" style="flex:1;padding:7px 10px;background:rgba(37,99,235,0.1);border:1px solid rgba(37,99,235,0.35);border-radius:6px;color:#2563eb;font-size:12px;font-weight:600;cursor:pointer">📤 Partager</button>
+        </div>`;
+        const drvInfo = getDriverContactInfo(c);
+        const driverCard = (drvInfo && drvInfo.masque) ? `<div style="display:flex;align-items:center;gap:10px;margin-top:10px;padding:10px 12px;background:rgba(255,255,255,0.03);border-radius:var(--r-xs);border:1px dashed ${color}55;font-size:12px;color:var(--muted2);line-height:1.45">
+          <span style="font-size:18px">✅</span><div><b style="color:var(--white2)">Chauffeur assigné</b><br>Son nom, sa plaque et son téléphone s'afficheront dès qu'il sera en route vers vous.</div></div>`
+          : drvInfo ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding:10px 12px;background:rgba(255,255,255,0.03);border-radius:var(--r-xs);border:1px solid ${color}33">
+          <div style="min-width:0">
+            <div style="font-size:13px;font-weight:700">${vehIco} ${E(drvInfo.name)}</div>
+            ${(drvInfo.marque||drvInfo.modele)?`<div style="font-size:11px;color:var(--muted2);margin-top:3px">🚘 ${E(((drvInfo.marque||'')+(drvInfo.modele?' '+drvInfo.modele:'')+(drvInfo.couleur?' · '+drvInfo.couleur:'')).trim())}</div>`:''}
+            ${drvInfo.immat?`<div style="display:inline-block;font-size:12px;color:#111;background:#fff;border:1.5px solid #1f3a93;border-radius:4px;margin-top:5px;padding:1px 7px;font-weight:800;letter-spacing:1px;font-family:monospace">${E(drvInfo.immat)}</div>`:''}
+            ${(drvInfo.tel && !drvInfo.apres)?`<div style="font-size:11px;margin-top:4px"><a href="tel:${E(drvInfo.tel).replace(/\s/g,'')}" style="color:var(--green);font-weight:700;text-decoration:none">📞 ${E(drvInfo.tel)}</a></div>`:''}
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0">
+            ${drvInfo.tel?`<a href="tel:${E(drvInfo.tel).replace(/\\s/g,'')}" style="width:36px;height:36px;border-radius:50%;background:#22c55e;display:flex;align-items:center;justify-content:center;color:#fff;text-decoration:none;font-size:14px" title="Appeler le chauffeur"><i class="fas fa-phone"></i></a>`:''}
+            ${drvInfo.id?`<button onclick="openDriverChatFromClient('drv_${drvInfo.id}','${E(drvInfo.name)}')" style="width:36px;height:36px;border-radius:50%;background:${color};border:none;color:#fff;cursor:pointer;font-size:14px" title="Message au chauffeur" aria-label="Message au chauffeur"><i class="fas fa-comment" aria-hidden="true"></i></button>`:''}
+          </div>
+        </div>` : '';
+        const cliNavAddr = encodeURIComponent(c.depart||c.lieu||'');
+        // Waze/Maps : inutiles pour un partenaire (il ne conduit pas). On les masque.
+        const clientNavBtn = (cliNavAddr && !SESSION.isPartenaire) ? `<div style="margin-top:10px">
+          <div style="font-size:10px;color:var(--muted2);margin-bottom:5px">📍 Rejoindre le point de prise en charge</div>
+          <div style="display:flex;gap:8px">
+            <button onclick="openNav('waze',${parseFloat(c.pickupLat)||'null'},${parseFloat(c.pickupLng)||'null'},'${JA(c.depart||c.lieu||'')}')" style="flex:1;display:flex;align-items:center;justify-content:center;gap:6px;background:rgba(0,180,255,0.12);border:1px solid rgba(0,180,255,0.4);border-radius:8px;padding:9px;color:#00b4ff;font-size:12px;font-weight:700;cursor:pointer">🗺️ Waze</button>
+            <button onclick="openNav('gmaps',${parseFloat(c.pickupLat)||'null'},${parseFloat(c.pickupLng)||'null'},'${JA(c.depart||c.lieu||'')}')" style="flex:1;display:flex;align-items:center;justify-content:center;gap:6px;background:rgba(52,168,83,0.12);border:1px solid rgba(52,168,83,0.4);border-radius:8px;padding:9px;color:#34a853;font-size:12px;font-weight:700;cursor:pointer">🗺️ Maps</button>
+          </div>
+        </div>` : '';
+        const autoAssignNote = (c.autoDispatched || c.autoDispatchDone) ? `<div style="margin-top:8px;font-size:10px;color:var(--gold)"><i class="fas fa-robot"></i> Chauffeur assigné automatiquement — le plus proche disponible${c.etaMinutes?` • arrivée estimée ~${c.etaMinutes} min (Google Maps)`:''}</div>` : '';
+        const waitingBanner = (c.statut==='nouvelle' || c.statut==='en_attente') ? `<div style="margin-top:10px;padding:10px 12px;background:rgba(200,169,110,0.08);border:1px solid rgba(200,169,110,0.3);border-radius:var(--r-xs);font-size:11px;color:var(--muted2);line-height:1.5">✅ Nous avons bien reçu votre demande. Un chauffeur va vous être assigné sous peu.</div>` : (c.statut==='offre_en_cours') ? `<div style="margin-top:10px;padding:10px 12px;background:rgba(200,169,110,0.12);border:1px solid rgba(200,169,110,0.4);border-radius:var(--r-xs);font-size:11px;color:var(--muted2);line-height:1.5">🚨 Votre demande est proposée au chauffeur le plus proche.</div>` : '';
+        // Alerte proximité La Vallée Village (chauffeur à moins de 5 km).
+        const lvvAlert = (c.alerteLVV && ['acceptee','attribuee','en_route','sur_place','onboard'].includes(c.statut)) ? `<div style="margin-top:10px;padding:11px 13px;background:rgba(34,197,94,0.12);border:1px solid rgba(34,197,94,0.45);border-radius:var(--r-xs);font-size:12px;color:#22c55e;font-weight:700;line-height:1.5">🚗 Le chauffeur est à moins de 5 km — arrivée estimée dans ~${c.alerteLVV.etaMin} min<span style="display:block;font-size:10px;color:var(--muted2);font-weight:400;margin-top:2px">Distance : ${c.alerteLVV.dist} km du parking · Préparez l'accueil</span></div>` : '';
+        return`<div style="background:${color}11;border:1px solid ${color}44;border-radius:var(--r-sm);padding:14px;margin-bottom:10px;border-left:4px solid ${color}">
+          <div onclick="openClientCourseDetail('${c._id}')" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;cursor:pointer">
+            <div><div style="font-size:14px;font-weight:700">${dirIcon} ${date} à ${time}</div>
+              <div style="font-size:12px;color:var(--white2);margin-top:3px">${E(c.depart||c.lieu||'—')} → ${E(c.arrivee||c.duree||'—')}</div>
+              ${c.terminaux?`<div style="font-size:11px;color:var(--muted2)">📍 ${E(c.terminaux)}</div>`:''}
+              ${(c.passagers && c.passagers.length)?`<div style="font-size:11px;color:var(--white2);margin-top:3px">👤 ${E(c.passagers.map(p=>`${p.prenom||''} ${p.nom||''}`.trim()).filter(Boolean).slice(0,3).join(', '))}${c.passagers.length>3?` +${c.passagers.length-3}`:''}</div>`:''}
+              <div style="font-size:10px;color:var(--gold);margin-top:4px">Voir le détail ›</div>
+            </div>
+            <div style="text-align:right">${sBdg(c.statut)}<div style="font-size:11px;color:var(--muted2);margin-top:4px">${vehIco} ${E(c.chauffeur ? (['attribuee','acceptee','offre_en_cours'].includes(c.statut) ? 'Chauffeur assigné' : c.chauffeur) : t('assignment_pending'))}</div>${c.ref?`<div style="font-size:10px;color:var(--gold)">${E(c.ref)}</div>`:''}</div>
+          </div>${timeline}${lvvAlert}${waitingBanner}${driverCard}${clientNavBtn}${autoAssignNote}${actionBtns}
+          ${c.createdByClient?`<div style="font-size:10px;color:var(--muted);margin-top:6px;border-top:1px solid ${color}22;padding-top:6px">Créé par ${c.createdByClient}</div>`:''}
+        </div>`;
+        } catch(err) {
+          console.error('Course non affichable:', c?._id, err);
+          return `<div onclick="openClientCourseDetail('${c._id}')" style="background:var(--card2);border:1px solid var(--border);border-radius:var(--r-sm);padding:14px;margin-bottom:10px;cursor:pointer">
+            <div style="font-size:13px;font-weight:700">${E(c.depart||c.lieu||'Course')} → ${E(c.arrivee||c.duree||'')}</div>
+            <div style="font-size:11px;color:var(--muted2);margin-top:4px">${c.datetime?fdt(c.datetime):''} — ${E(c.chauffeur||'En attente')}</div>
+            <div style="font-size:10px;color:var(--gold);margin-top:6px">Voir le détail ›</div>
+          </div>`;
+        }
+      }).join('');
+    }
+  }
+  const filterS=document.getElementById('cp-filter')?.value||'';
+  const tb=document.getElementById('cp-hist-list');
+  // Partenaire : la page "Mes transferts" liste TOUS ses transferts (pas
+  // seulement les terminés) ; client normal : historique (terminés/annulés).
+  const hist=myCourses.filter(c=>(SESSION.isPartenaire ? true : ['terminee','annulee','noshow','payee','facturee'].includes(c.statut))&&(!filterS||c.statut===filterS));
+  if(tb){tb.innerHTML=hist.length?hist.sort((a,b)=>b.datetime?.localeCompare(a.datetime||'')||0).map(c=>{ try { return `<tr>
+    <td style="font-size:11px;cursor:pointer" onclick="openClientCourseDetail('${c._id}')">${fdt(c.datetime)}</td>
+    <td style="font-size:12px;cursor:pointer" onclick="openClientCourseDetail('${c._id}')">${E(c.depart||c.lieu||'—')} → ${E(c.arrivee||c.duree||'—')}</td>
+    <td style="font-size:11px">${c.pax||1} pax</td>
+    <td style="font-size:11px">${{berline:'🚗 Berline',van:'🚐 Van',sprinter:'🚌 Sprinter',bus:'🚍 Bus'}[c.vehicule]||'—'}</td>
+    <td style="font-size:11px">${E(c.chauffeur||'—')}</td>
+    <td>${sBdg(c.statut)}</td>
+    <td style="font-size:10px;color:var(--muted)"><div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end">${['terminee','facturee','payee'].includes(c.statut)?`<button onclick="generateCourseReceipt('${c._id}')" style="padding:5px 9px;background:rgba(52,168,83,0.12);border:1px solid rgba(52,168,83,0.4);border-radius:6px;color:#34a853;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap">🧾 Reçu</button>`:''}${(['terminee','facturee','payee'].includes(c.statut) && c.chauffeur && !c.pourboireClient)?`<button onclick="clPourboire('${c._id}')" style="padding:5px 9px;background:rgba(234,179,8,0.14);border:1px solid rgba(234,179,8,0.45);border-radius:6px;color:#b8860b;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap">💛 Pourboire</button>`:''}${c.pourboireClient?`<span style="padding:5px 9px;font-size:11px;color:#16a34a;white-space:nowrap">💛 ${c.pourboireClient}€ merci</span>`:''}${(['terminee','facturee','payee'].includes(c.statut) && c.chauffeur && !clHasRated(c._id))?`<button onclick="clNoterChauffeur('${c._id}')" style="padding:5px 9px;background:rgba(200,169,110,0.14);border:1px solid rgba(200,169,110,0.45);border-radius:6px;color:#c8a96e;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap">⭐ Noter</button>`:''}${clHasRated(c._id)?`<span style="padding:5px 9px;font-size:11px;color:#c8a96e;white-space:nowrap">⭐ ${clRatingOf(c._id)}/5</span>`:''}<button onclick="reproduceCourse('${c._id}')" style="padding:5px 9px;background:rgba(200,169,110,0.12);border:1px solid rgba(200,169,110,0.4);border-radius:6px;color:#c8a96e;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap">🔄 Reproduire</button></div></td>
+  </tr>`; } catch(err) { console.warn('Historique course non affichable:', c?._id, err); return `<tr><td style="font-size:11px">${c.datetime?fdt(c.datetime):'—'}</td><td style="font-size:12px" colspan="6">${E(c.depart||c.lieu||'Course')} → ${E(c.arrivee||c.duree||'')}</td></tr>`; } }).join(''):`<tr><td colspan="7" class="t-empty"><i class="fas fa-history"></i><p>${t('no_history')}</p></td></tr>`;}
+
+  // Mettre à jour la carte de suivi chauffeur
+  if(typeof refreshClientMap==='function') refreshClientMap();
+  try { clRenderFavoris(); } catch(e){}
+}
+
+// ─── bloc d'origine : lignes 17856 à 17890 de app.js (version du 14/12/2026, 14 modules) ───
+// ── CLIENT : adresses favorites (Domicile / Travail / lieux fréquents) ─────
+// Stockées localement par client (localStorage) — aucun écran blanc même hors ligne.
+function clFavKey(){ return 'mobilea_fav_' + ((SESSION&&(SESSION.clientUser||SESSION.email))||'anon'); }
+function clGetFavoris(){ try { return JSON.parse(localStorage.getItem(clFavKey())||'[]'); } catch(e){ return []; } }
+function clSetFavoris(a){ try { localStorage.setItem(clFavKey(), JSON.stringify(a.slice(0,12))); } catch(e){} }
+window.clRenderFavoris = function(){
+  var box = document.getElementById('cb-fav'); if(!box) return;
+  var favs = clGetFavoris();
+  var chips = favs.map(function(f,i){
+    return '<span style="display:inline-flex;align-items:center;gap:6px;background:var(--card2);border:1px solid var(--border2);border-radius:20px;padding:7px 12px;color:var(--white);font-size:12px;font-weight:600"><button onclick="clUseFavori('+i+')" style="background:none;border:none;color:inherit;font-size:12px;font-weight:600;cursor:pointer;padding:0">'+(f.icon||'⭐')+' '+E(f.label)+'</button><span onclick="clDelFavori('+i+')" style="color:var(--muted);cursor:pointer">✕</span></span>';
+  }).join('');
+  box.innerHTML = chips + '<button onclick="clSaveFavori()" style="display:inline-flex;align-items:center;gap:6px;background:transparent;border:1px dashed var(--border2);border-radius:20px;padding:7px 12px;color:var(--gold);font-size:12px;font-weight:700;cursor:pointer">⭐ Enregistrer</button>';
+};
+window.clUseFavori = function(i){
+  var f = clGetFavoris()[i]; if(!f) return;
+  var dep = document.getElementById('cb-dep'), arr = document.getElementById('cb-arr');
+  if(dep && !(dep.value||'').trim()){ dep.value = f.address; if(dep.dataset){ dep.dataset.lat=f.lat||''; dep.dataset.lng=f.lng||''; } }
+  else if(arr){ arr.value = f.address; if(arr.dataset){ arr.dataset.lat=f.lat||''; arr.dataset.lng=f.lng||''; } }
+  try { if(typeof cbEstimatePrix==='function') cbEstimatePrix(); } catch(e){}
+};
+window.clDelFavori = function(i){ var a=clGetFavoris(); a.splice(i,1); clSetFavoris(a); clRenderFavoris(); };
+window.clSaveFavori = function(){
+  var dep = document.getElementById('cb-dep'), arr = document.getElementById('cb-arr');
+  var addr = ((dep && (dep.value||'').trim()) || (arr && (arr.value||'').trim()) || '').trim();
+  if(!addr){ showToast('Saisissez d\'abord une adresse', true); return; }
+  var label = prompt('Nom du favori (ex. Domicile, Travail) :', '');
+  if(label===null) return;
+  label = (label || addr.split(',')[0]).trim().slice(0,30);
+  var icon = /dom|maison|home/i.test(label)?'🏠':(/trav|bureau|work|office/i.test(label)?'💼':'⭐');
+  var srcEl = (dep && (dep.value||'').trim()) ? dep : arr;
+  var a = clGetFavoris();
+  a.unshift({ label:label, address:addr, icon:icon, lat:(srcEl&&srcEl.dataset.lat)||'', lng:(srcEl&&srcEl.dataset.lng)||'' });
+  clSetFavoris(a); clRenderFavoris(); showToast('⭐ Adresse enregistrée');
+};
+
+// ─── bloc d'origine : lignes 17891 à 17904 de app.js (version du 14/12/2026, 14 modules) ───
+// ── CLIENT : partager sa course (infos + position actuelle du chauffeur) ───
+window.clPartagerCourse = async function(id){
+  var c = (D.courses||[]).find(function(x){return x._id===id;}); if(!c){ showToast('Course introuvable', true); return; }
+  var dep=c.depart||c.lieu||'', arr=c.arrivee||'', dt=c.datetime?fdt(c.datetime):'';
+  var txt = 'Ma course MOBILEA'+(dt?' du '+dt:'')+'\n'+dep+' → '+arr;
+  if(c.chauffeur) txt += '\n🚕 Chauffeur : '+c.chauffeur;
+  var drv = (D.chauffeurs||[]).find(function(x){return (x.prenom+(x.nom?' '+x.nom:''))===c.chauffeur;});
+  if(drv && drv.gps && drv.gps.lat){ txt += '\n📍 Position du chauffeur : https://www.google.com/maps?q='+drv.gps.lat+','+drv.gps.lng; }
+  else if(c.pickupLat && c.pickupLng){ txt += '\n📍 Prise en charge : https://www.google.com/maps?q='+c.pickupLat+','+c.pickupLng; }
+  try { if(navigator.share){ await navigator.share({ title:'Ma course MOBILEA', text: txt }); return; } } catch(e){ return; }
+  try { await navigator.clipboard.writeText(txt); showToast('📋 Infos copiées — collez-les pour partager'); }
+  catch(e){ showToast('Partage indisponible sur cet appareil', true); }
+};
+
+// ─── bloc d'origine : lignes 17905 à 17935 de app.js (version du 14/12/2026, 14 modules) ───
+// ── CLIENT : pourboire au chauffeur (déclaratif, transmis au dispatch) ─────
+function clTips(){ try { return JSON.parse(localStorage.getItem('mobilea_tips')||'{}'); } catch(e){ return {}; } }
+window.clPourboire = function(id){
+  var c = (D.courses||[]).find(function(x){return x._id===id;}); if(!c){ showToast('Course introuvable', true); return; }
+  var ov = document.createElement('div');
+  ov.id='tip-overlay';
+  ov.style.cssText='position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;padding:20px';
+  ov.innerHTML = '<div style="background:#14161b;border:1px solid var(--border2);border-radius:18px;max-width:380px;width:100%;padding:22px;color:var(--white)">'
+    + '<div style="font-family:Inter,sans-serif;font-size:18px;font-weight:800;margin-bottom:4px">💛 Pourboire</div>'
+    + '<div style="font-size:12px;color:var(--muted);margin-bottom:16px">Pour '+E(c.chauffeur||'votre chauffeur')+' — '+E(c.depart||c.lieu||'')+' → '+E(c.arrivee||'')+'</div>'
+    + '<div style="display:flex;gap:8px;margin-bottom:12px">'
+    +   [2,5,10].map(function(v){ return '<button onclick="clPourboireValider(\''+id+'\','+v+')" style="flex:1;background:var(--card2);border:1px solid var(--border2);border-radius:12px;padding:14px;color:var(--white);font-size:16px;font-weight:800;cursor:pointer">'+v+'€</button>'; }).join('')
+    + '</div>'
+    + '<div style="display:flex;gap:8px;align-items:center;margin-bottom:16px"><input id="tip-custom" type="number" min="1" max="200" placeholder="Autre montant" style="flex:1;background:var(--dark);border:1px solid var(--border2);border-radius:10px;padding:11px;color:var(--white);font-size:14px"><button onclick="clPourboireValider(\''+id+'\',parseInt(document.getElementById(\'tip-custom\').value)||0)" style="background:var(--gold);border:none;border-radius:10px;padding:11px 16px;color:#111;font-weight:800;cursor:pointer">OK</button></div>'
+    + '<button onclick="document.getElementById(\'tip-overlay\').remove()" style="width:100%;background:transparent;border:none;color:var(--muted);font-size:13px;padding:8px;cursor:pointer">Annuler</button>'
+    + '</div>';
+  document.body.appendChild(ov);
+};
+window.clPourboireValider = async function(id, montant){
+  montant = parseInt(montant)||0;
+  if(montant<=0 || montant>200){ showToast('Montant invalide', true); return; }
+  var c = (D.courses||[]).find(function(x){return x._id===id;}) || {};
+  var ov=document.getElementById('tip-overlay'); if(ov) ov.remove();
+  try { var t=clTips(); t[id]=montant; localStorage.setItem('mobilea_tips', JSON.stringify(t)); } catch(e){}
+  c.pourboireClient = montant;
+  try { await fbPush('messages', _msgClientVersSupport({ type:'pourboire', courseId:id, ref:c.ref||'', client:SESSION.name, chauffeur:c.chauffeur||'', montant:montant, to:'staff', createdAt:new Date().toISOString(), lu:false }, '💛 Pourboire de '+montant+' € pour '+(c.chauffeur||'le chauffeur')+(c.ref?' ('+c.ref+')':''))); } catch(e){}
+  try { await sendPushNotification('💛 Pourboire client', (SESSION.name||'Client')+' laisse '+montant+'€ pour '+(c.chauffeur||'le chauffeur')+(c.ref?' ('+c.ref+')':''), null, null, { key:'role', value:'staff' }); } catch(e){}
+  showToast('💛 Merci ! Votre pourboire de '+montant+'€ a été transmis.');
+  try { renderClientPortal(); } catch(e){}
+};
+
+// ─── bloc d'origine : lignes 17936 à 18178 de app.js (version du 14/12/2026, 14 modules) ───
+// ── MES CARTES (clients particuliers et partenaires) ─────────────────────
+// Cartes enregistrées via Stripe. Le Worker vérifie le jeton Firebase du
+// client et gère le client Stripe (par email) : setup-intent / list / delete.
+// La clé PUBLIQUE Stripe est fournie par le Worker (STRIPE_PUBLISHABLE_KEY)
+// pour qu'elle soit toujours du MÊME compte que sa clé secrète (sinon Stripe
+// répond « No such setupintent »). À défaut, on prend celle de la page.
+window.MOBILEA_CARDS_WORKER = 'https://mobilea-cards.mus-akdogan.workers.dev';
+var _ccStripe = null, _ccStripePk = '', _ccCardEl = null, _ccPkServeur = '', _ccCartes = [];
+// Clé publique du compte Stripe MOBILEA (même compte que la clé secrète des workers).
+var _ccPkDefaut = 'pk_live_51IGexVIE2Uad430gD9rKh8FU055Mq4byAUflFySR0EUlB5AdbdTQ9euolOkwzh4yVEFgBhSQdM5o3yhNrxe8fHuj00M3diEuZ5';
+
+async function _ccApi(action, extra){
+  var idToken = null;
+  try { idToken = await getAuthToken(); } catch(e){}
+  if(!idToken) throw new Error('Session expirée, reconnectez-vous');
+  var r = await fetch(window.MOBILEA_CARDS_WORKER, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(Object.assign({ idToken:idToken, action:action }, extra||{}))
+  });
+  var d = {}; try { d = await r.json(); } catch(e){}
+  if(d && d.publishableKey && /^pk_(live|test)_/.test(d.publishableKey)) _ccPkServeur = d.publishableKey;
+  if(!r.ok) throw new Error(d.error || ('Erreur '+r.status));
+  return d;
+}
+
+function _ccStyle(){
+  if(document.getElementById('mc-style')) return;
+  var st = document.createElement('style'); st.id = 'mc-style';
+  st.textContent =
+    '#mc-overlay{position:fixed;inset:0;z-index:99999;background:rgba(15,17,21,.55);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:16px;animation:ccFade .18s ease}'
+  + '@keyframes ccFade{from{opacity:0}to{opacity:1}}@keyframes ccUp{from{transform:translateY(14px);opacity:0}to{transform:none;opacity:1}}@keyframes ccShim{0%{background-position:-300px 0}100%{background-position:300px 0}}'
+  + '#mc-box{background:var(--card);color:var(--white);width:100%;max-width:480px;max-height:90vh;overflow:auto;border-radius:18px;box-shadow:0 24px 60px rgba(0,0,0,.25);animation:ccUp .22s ease;font-family:Inter,system-ui,sans-serif}'
+  + '@media(max-width:600px){#mc-overlay{align-items:flex-end;padding:0}#mc-box{border-radius:18px 18px 0 0;max-height:92vh;padding-bottom:env(safe-area-inset-bottom)}}'
+  + '.mc-head{display:flex;align-items:center;gap:12px;padding:20px 20px 16px;border-bottom:1px solid var(--border)}'
+  + '.mc-head-ic{width:40px;height:40px;border-radius:12px;background:var(--gold-dim);color:var(--gold);display:flex;align-items:center;justify-content:center;font-size:17px;flex-shrink:0}'
+  + '.mc-head h2{margin:0;font-size:17px;font-weight:800;color:var(--white);letter-spacing:-.2px}.mc-head p{margin:2px 0 0;font-size:12.5px;color:var(--muted)}'
+  + '.mc-x{margin-left:auto;background:transparent;border:1px solid var(--border2);border-radius:10px;width:34px;height:34px;color:var(--muted2);cursor:pointer;font-size:14px;flex-shrink:0}.mc-x:hover{background:var(--card2)}'
+  + '.mc-body{padding:18px 20px 20px}'
+  + '.mc-sec{font-size:11px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:var(--muted);margin:0 0 10px}'
+  + '.mc-item{display:flex;align-items:center;gap:14px;border:1px solid var(--border);border-radius:14px;padding:13px 14px;background:var(--card);transition:border-color .15s}.mc-item:hover{border-color:var(--border3)}'
+  + '.mc-brand{width:48px;height:32px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:11px;letter-spacing:.3px;flex-shrink:0;border:1px solid var(--border)}'
+  + '.mc-num{font-size:14.5px;font-weight:700;color:var(--white);font-variant-numeric:tabular-nums;letter-spacing:.4px}.mc-sub{font-size:12px;color:var(--muted);margin-top:2px}'
+  + '.mc-tag{display:inline-block;font-size:10.5px;font-weight:700;border-radius:20px;padding:2px 8px;margin-left:6px;vertical-align:1px}'
+  + '.mc-del{margin-left:auto;background:transparent;border:1px solid var(--border2);border-radius:9px;height:34px;min-width:34px;padding:0 10px;color:var(--muted2);cursor:pointer;font-size:13px;font-weight:600;white-space:nowrap}.mc-del:hover{color:var(--red);border-color:var(--red)}'
+  + '.mc-del.mc-conf{background:var(--red);border-color:var(--red);color:#fff}'
+  + '.mc-skel{height:60px;border-radius:14px;background:linear-gradient(90deg,var(--card2) 0,var(--card3) 50%,var(--card2) 100%);background-size:600px 100%;animation:ccShim 1.2s infinite linear}'
+  + '.mc-empty{text-align:center;padding:22px 12px;border:1.5px dashed var(--border2);border-radius:14px;color:var(--muted);font-size:13.5px}.mc-empty i{font-size:26px;color:var(--border3);display:block;margin-bottom:8px}'
+  + '.mc-err{display:flex;gap:10px;align-items:flex-start;background:var(--red-dim);color:var(--red);border-radius:12px;padding:12px 14px;font-size:13px;line-height:1.45}'
+  + '.mc-btn{width:100%;border:none;border-radius:12px;padding:14px;font-size:15px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;font-family:inherit}'
+  + '.mc-btn-p{background:var(--gold);color:#fff}.mc-btn-p:hover{filter:brightness(1.06)}.mc-btn-p:disabled{opacity:.6;cursor:default}'
+  + '.mc-btn-s{background:var(--card);color:var(--white);border:1px solid var(--border2)}.mc-btn-s:hover{background:var(--card2)}'
+  + '.mc-form{border:1px solid var(--border);border-radius:14px;padding:16px;background:var(--card2);margin-top:14px;animation:ccUp .18s ease}'
+  + '.mc-lbl{display:block;font-size:12.5px;font-weight:600;color:var(--white2);margin-bottom:7px}'
+  + '.mc-field{background:#fff;border:1px solid var(--border2);border-radius:10px;padding:13px 12px;transition:border-color .15s,box-shadow .15s}.mc-field.mc-focus{border-color:var(--gold);box-shadow:0 0 0 3px var(--gold-dim)}.mc-field.mc-bad{border-color:var(--red)}'
+  + '.mc-ferr{color:var(--red);font-size:12.5px;min-height:18px;margin:7px 0 4px;line-height:1.4}'
+  + '.mc-row{display:flex;gap:10px}.mc-row .mc-btn{flex:1}.mc-row .mc-btn-p{flex:1.6}'
+  + '.mc-trust{display:flex;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px solid var(--border);font-size:11.5px;color:var(--muted)}.mc-trust span{display:flex;align-items:center;gap:5px}.mc-trust b{color:#635bff;font-weight:800}'
+  + '.mc-spin{width:16px;height:16px;border:2px solid rgba(255,255,255,.45);border-top-color:#fff;border-radius:50%;animation:ccRot .7s linear infinite}@keyframes ccRot{to{transform:rotate(360deg)}}';
+  document.head.appendChild(st);
+}
+
+function _ccMarque(b){
+  b = String(b||'').toLowerCase();
+  if(b==='visa') return '<div class="mc-brand" style="background:#1a1f71;color:#fff;border-color:#1a1f71;font-style:italic;font-size:13px">VISA</div>';
+  if(b==='mastercard') return '<div class="mc-brand" style="background:#fff"><svg width="30" height="19" viewBox="0 0 30 19"><circle cx="10.5" cy="9.5" r="8.5" fill="#eb001b"/><circle cx="19.5" cy="9.5" r="8.5" fill="#f79e1b" fill-opacity=".9"/></svg></div>';
+  if(b==='amex') return '<div class="mc-brand" style="background:#2e77bc;color:#fff;border-color:#2e77bc">AMEX</div>';
+  if(b==='cartes_bancaires') return '<div class="mc-brand" style="background:linear-gradient(135deg,#0a8bc7,#1d4f91);color:#fff;border-color:#1d4f91;font-size:13px">CB</div>';
+  return '<div class="mc-brand" style="background:var(--card2);color:var(--muted2)"><i class="fas fa-credit-card"></i></div>';
+}
+function _ccNomMarque(b){
+  return ({visa:'Visa',mastercard:'Mastercard',amex:'American Express',cartes_bancaires:'Carte Bancaire'})[String(b||'').toLowerCase()] || 'Carte';
+}
+// « 3/27 » → état d'expiration
+function _ccExpEtat(exp){
+  var m = String(exp||'').match(/^(\d{1,2})\/(\d{2})$/); if(!m) return 0;
+  var fin = new Date(2000 + (+m[2]), +m[1], 1);            // 1er jour du mois suivant
+  var now = new Date();
+  if(fin <= now) return 2;                                   // expirée
+  if(fin - now < 62*24*3600*1000) return 1;                  // expire bientôt
+  return 0;
+}
+function _ccE(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
+
+window.openClientCards = function(){
+  _ccStyle();
+  var old = document.getElementById('mc-overlay'); if(old) old.remove();
+  _ccCardEl = null;
+  var ov = document.createElement('div');
+  ov.id = 'mc-overlay';
+  ov.innerHTML =
+      '<div id="mc-box" role="dialog" aria-modal="true" aria-labelledby="mc-titre">'
+    +   '<div class="mc-head">'
+    +     '<div class="mc-head-ic"><i class="fas fa-wallet"></i></div>'
+    +     '<div><h2 id="mc-titre">Moyens de paiement</h2><p>Vos cartes enregistrées pour vos réservations</p></div>'
+    +     '<button class="mc-x" onclick="ccFermer()" aria-label="Fermer"><i class="fas fa-times"></i></button>'
+    +   '</div>'
+    +   '<div class="mc-body">'
+    +     '<div class="mc-sec">Cartes enregistrées</div>'
+    +     '<div id="mc-list" style="display:flex;flex-direction:column;gap:10px"><div class="mc-skel"></div><div class="mc-skel" style="opacity:.6"></div></div>'
+    +     '<div id="mc-add-zone"></div>'
+    +     '<button id="mc-add-btn" class="mc-btn mc-btn-p" style="margin-top:16px" onclick="ccShowAddForm()"><i class="fas fa-plus"></i> Ajouter une carte</button>'
+    +     '<div class="mc-trust">'
+    +       '<span><i class="fas fa-lock"></i> Paiement sécurisé par <b>stripe</b></span>'
+    +       '<span><i class="fas fa-shield-alt"></i> Données chiffrées (PCI-DSS)</span>'
+    +     '</div>'
+    +     '<p style="text-align:center;font-size:11px;color:var(--muted);margin:8px 0 0;line-height:1.5">MOBILEA ne stocke jamais votre numéro de carte. Votre banque peut vous demander une validation (3D Secure).</p>'
+    +   '</div>'
+    + '</div>';
+  document.body.appendChild(ov);
+  ov.addEventListener('click', function(e){ if(e.target===ov) ccFermer(); });
+  ccLoadCards();
+};
+
+window.ccFermer = function(){
+  try { if(_ccCardEl){ _ccCardEl.destroy(); } } catch(e){}
+  _ccCardEl = null;
+  var ov = document.getElementById('mc-overlay'); if(ov) ov.remove();
+};
+
+window.ccLoadCards = async function(){
+  var box = document.getElementById('mc-list'); if(!box) return;
+  try {
+    var d = await _ccApi('list');
+    _ccCartes = d.cards || [];
+    if(!_ccCartes.length){
+      box.innerHTML = '<div class="mc-empty"><i class="far fa-credit-card"></i>Aucune carte enregistrée<div style="font-size:12px;margin-top:4px">Ajoutez une carte pour réserver plus rapidement.</div></div>';
+      return;
+    }
+    box.innerHTML = _ccCartes.map(function(c){
+      var et = _ccExpEtat(c.exp);
+      var tag = et===2 ? '<span class="mc-tag" style="background:var(--red-dim);color:var(--red)">Expirée</span>'
+              : et===1 ? '<span class="mc-tag" style="background:var(--orange-dim);color:var(--orange)">Expire bientôt</span>' : '';
+      return '<div class="mc-item" id="mc-it-'+_ccE(c.id)+'">'
+        +   _ccMarque(c.brand)
+        +   '<div style="min-width:0"><div class="mc-num">•••• '+_ccE(c.last4)+tag+'</div>'
+        +   '<div class="mc-sub">'+_ccNomMarque(c.brand)+(c.exp?' · Expire fin '+_ccE(c.exp):'')+'</div></div>'
+        +   '<button class="mc-del" data-pm="'+_ccE(c.id)+'" onclick="ccDelete(this.dataset.pm, this)" title="Supprimer cette carte" aria-label="Supprimer cette carte"><i class="far fa-trash-alt"></i></button>'
+        + '</div>';
+    }).join('');
+  } catch(e){
+    box.innerHTML = '<div class="mc-err"><i class="fas fa-exclamation-circle" style="margin-top:2px"></i><div><b>Impossible d\'afficher vos cartes.</b><br>'+_ccE(e.message||'Erreur de chargement')+'<div style="margin-top:8px"><a href="#" onclick="ccLoadCards();return false" style="color:inherit;font-weight:700">Réessayer</a></div></div></div>';
+  }
+};
+
+window.ccShowAddForm = async function(){
+  var zone = document.getElementById('mc-add-zone');
+  var addBtn = document.getElementById('mc-add-btn');
+  if(!zone) return;
+  var pk = _ccPkServeur || _ccPkDefaut || window.MOBILEA_STRIPE_PK;
+  if(typeof Stripe === 'undefined' || !pk){
+    showToast('Paiement indisponible pour le moment (Stripe non chargé)', true); return;
+  }
+  if(addBtn) addBtn.style.display = 'none';
+  zone.innerHTML =
+      '<div class="mc-form">'
+    +   '<label class="mc-lbl">Informations de la carte</label>'
+    +   '<div class="mc-field" id="mc-field"><div id="mc-card-element"></div></div>'
+    +   '<div id="mc-card-err" class="mc-ferr" role="alert"></div>'
+    +   '<div class="mc-row">'
+    +     '<button class="mc-btn mc-btn-s" onclick="ccCancelAdd()">Annuler</button>'
+    +     '<button id="mc-save-btn" class="mc-btn mc-btn-p" onclick="ccSaveCard()"><i class="fas fa-lock" style="font-size:13px"></i> Enregistrer la carte</button>'
+    +   '</div>'
+    + '</div>';
+  try {
+    if(!_ccStripe || _ccStripePk !== pk){ _ccStripe = Stripe(pk); _ccStripePk = pk; }
+    var elements = _ccStripe.elements({ locale:'fr' });
+    _ccCardEl = elements.create('card', {
+      style:{ base:{ fontSize:'16px', color:'#111111', fontFamily:'Inter, system-ui, -apple-system, sans-serif', fontWeight:'500', '::placeholder':{ color:'#9aa0a6' }, iconColor:'#b8860b' }, invalid:{ color:'#c0392b', iconColor:'#c0392b' } },
+      hidePostalCode:true
+    });
+    _ccCardEl.mount('#mc-card-element');
+    var f = document.getElementById('mc-field');
+    _ccCardEl.on('focus', function(){ if(f) f.classList.add('mc-focus'); });
+    _ccCardEl.on('blur',  function(){ if(f) f.classList.remove('mc-focus'); });
+    _ccCardEl.on('change', function(e){
+      var el=document.getElementById('mc-card-err'); if(el) el.textContent = e.error ? e.error.message : '';
+      if(f) f.classList.toggle('mc-bad', !!e.error);
+    });
+    setTimeout(function(){ try { _ccCardEl && _ccCardEl.focus(); } catch(e){} }, 300);
+  } catch(e){ showToast('Erreur Stripe : '+(e.message||e), true); ccCancelAdd(); }
+};
+
+window.ccCancelAdd = function(){
+  try { if(_ccCardEl){ _ccCardEl.destroy(); } } catch(e){}
+  _ccCardEl = null;
+  var zone = document.getElementById('mc-add-zone'); if(zone) zone.innerHTML='';
+  var addBtn = document.getElementById('mc-add-btn'); if(addBtn) addBtn.style.display='';
+};
+
+function _ccBtnEtat(btn, charge){
+  if(!btn) return;
+  btn.disabled = !!charge;
+  btn.innerHTML = charge ? '<span class="mc-spin"></span> Vérification…' : '<i class="fas fa-lock" style="font-size:13px"></i> Enregistrer la carte';
+}
+
+window.ccSaveCard = async function(){
+  var btn = document.getElementById('mc-save-btn');
+  var errEl = document.getElementById('mc-card-err');
+  if(!_ccStripe || !_ccCardEl){ return; }
+  if(errEl) errEl.textContent = '';
+  _ccBtnEtat(btn, true);
+  try {
+    var si = await _ccApi('setup-intent');
+    // La clé publique du Worker a changé (ou vient d'arriver) : on recrée le
+    // champ carte avec la bonne clé, sinon Stripe ne trouve pas la demande.
+    if(_ccPkServeur && _ccPkServeur !== _ccStripePk){
+      _ccBtnEtat(btn, false);
+      await ccShowAddForm();
+      var e2 = document.getElementById('mc-card-err'); if(e2) e2.textContent = 'Merci de saisir à nouveau votre carte.';
+      return;
+    }
+    var res = await _ccStripe.confirmCardSetup(si.clientSecret, { payment_method:{ card:_ccCardEl } });
+    if(res.error){
+      var msg = res.error.message || 'Carte refusée';
+      if(/no such setupintent/i.test(msg) || res.error.code === 'resource_missing'){
+        msg = 'Le service de paiement est en cours de configuration. Réessayez plus tard ou contactez MOBILEA (code C3).';
+        try { console.warn('[Mes cartes] C3 : la clé publique Stripe (pk_…) n\'est pas du même compte/mode que STRIPE_SECRET_KEY du worker mobilea-cards. Ajoutez STRIPE_PUBLISHABLE_KEY dans ce worker.'); } catch(e){}
+      }
+      if(errEl) errEl.textContent = msg;
+      _ccBtnEtat(btn, false); return;
+    }
+    showToast('✅ Carte enregistrée');
+    ccCancelAdd();
+    ccLoadCards();
+  } catch(e){
+    if(errEl) errEl.textContent = e.message || 'Erreur';
+    _ccBtnEtat(btn, false);
+  }
+};
+
+// Suppression avec confirmation dans la ligne (pas de fenêtre système)
+window.ccDelete = async function(pmId, btn){
+  if(btn && !btn.classList.contains('mc-conf')){
+    document.querySelectorAll('.mc-del.mc-conf').forEach(function(b){ b.classList.remove('mc-conf'); b.innerHTML='<i class="far fa-trash-alt"></i>'; });
+    btn.classList.add('mc-conf'); btn.innerHTML = 'Confirmer';
+    clearTimeout(btn._t); btn._t = setTimeout(function(){ btn.classList.remove('mc-conf'); btn.innerHTML='<i class="far fa-trash-alt"></i>'; }, 4000);
+    return;
+  }
+  if(btn){ clearTimeout(btn._t); btn.disabled = true; btn.innerHTML = '…'; }
+  try { await _ccApi('delete', { paymentMethodId: pmId }); showToast('Carte supprimée'); ccLoadCards(); }
+  catch(e){ showToast(e.message || 'Erreur', true); if(btn){ btn.disabled=false; btn.classList.remove('mc-conf'); btn.innerHTML='<i class="far fa-trash-alt"></i>'; } }
+};
+
+// ─── bloc d'origine : lignes 18179 à 18196 de app.js (version du 14/12/2026, 14 modules) ───
+// ══════════════════════════════════════════════════════════════════════════
+//  ENRICHISSEMENTS APP CLIENT PARTICULIER
+//  #1 réserver pour autrui · #2 trajets récurrents · #3 arrêts ·
+//  #4 note chauffeur · #5 code promo + parrainage · #6 profil modifiable
+// ══════════════════════════════════════════════════════════════════════════
+
+// Message « système » du client vers le support (pourboire, note, profil) :
+// rangé dans SON fil de conversation pour que le dispatch le retrouve dans la
+// Messagerie (et pas seulement via la notification push).
+function _msgClientVersSupport(obj, texte){
+  var key = String(SESSION.uid || SESSION.name || 'inconnu').replace(/[^a-zA-Z0-9_-]/g,'_');
+  return Object.assign({}, obj, {
+    conv: 'client_' + key, text: texte, from: SESSION.uid || SESSION.name,
+    fromName: SESSION.name || SESSION.societe || 'Client', fromRole: SESSION.role,
+    clientName: SESSION.societe || SESSION.name, at: new Date().toISOString(), read: false
+  });
+}
+
+// ─── bloc d'origine : lignes 18197 à 18201 de app.js (version du 14/12/2026, 14 modules) ───
+// ── #1 Réserver pour quelqu'un d'autre ───────────────────────────────────
+window.cbToggleOther = function(show){
+  var z = document.getElementById('cb-other-fields'); if(z) z.style.display = show ? 'block' : 'none';
+};
+
+// ─── bloc d'origine : lignes 18226 à 18270 de app.js (version du 14/12/2026, 14 modules) ───
+// ── #4 Note + avis du chauffeur ───────────────────────────────────────────
+function clRatingsStore(){ try { return JSON.parse(localStorage.getItem('mobilea_ratings')||'{}'); } catch(e){ return {}; } }
+window.clHasRated = function(id){ return clRatingsStore()[id] != null; };
+window.clRatingOf = function(id){ var r=clRatingsStore()[id]; return r ? (r.note||r) : ''; };
+window.clNoterChauffeur = function(id){
+  var c = (D.courses||[]).find(function(x){return x._id===id;}) || {};
+  var old=document.getElementById('cl-note-ov'); if(old) old.remove();
+  var ov=document.createElement('div');
+  ov.id='cl-note-ov';
+  ov.style.cssText='position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:18px';
+  ov.innerHTML =
+      '<div style="background:var(--card);width:100%;max-width:420px;border-radius:16px;padding:22px;text-align:center">'
+    +   '<div style="font-family:Inter,sans-serif;font-size:18px;font-weight:800;color:var(--white);margin-bottom:4px">⭐ Noter votre chauffeur</div>'
+    +   '<div style="font-size:13px;color:var(--muted);margin-bottom:16px">'+(c.chauffeur?E(c.chauffeur):'Course')+(c.ref?' · '+E(c.ref):'')+'</div>'
+    +   '<div id="cl-stars" style="display:flex;justify-content:center;gap:8px;margin-bottom:16px">'
+    +     [1,2,3,4,5].map(function(n){ return '<span data-n="'+n+'" onclick="clSetStars('+n+')" style="font-size:34px;cursor:pointer;filter:grayscale(1);opacity:.5">⭐</span>'; }).join('')
+    +   '</div>'
+    +   '<input type="hidden" id="cl-note-val" value="0">'
+    +   '<textarea id="cl-note-comment" rows="3" maxlength="300" placeholder="Un commentaire (optionnel)" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:10px;padding:11px;color:var(--white);font-size:13px;outline:none;resize:none;margin-bottom:14px;box-sizing:border-box"></textarea>'
+    +   '<div style="display:flex;gap:8px">'
+    +     '<button onclick="document.getElementById(\'cl-note-ov\').remove()" style="flex:1;background:var(--card2);border:1px solid var(--border2);border-radius:10px;padding:12px;color:var(--white);font-weight:700;cursor:pointer">Annuler</button>'
+    +     '<button onclick="clNoterValider(\''+id+'\')" style="flex:2;background:var(--gold);border:none;border-radius:10px;padding:12px;color:#111;font-weight:800;cursor:pointer">Envoyer</button>'
+    +   '</div>'
+    + '</div>';
+  document.body.appendChild(ov);
+  ov.onclick=function(e){ if(e.target===ov) ov.remove(); };
+};
+window.clSetStars = function(n){
+  document.getElementById('cl-note-val').value = n;
+  var stars = document.querySelectorAll('#cl-stars span');
+  stars.forEach(function(s){ var v=parseInt(s.dataset.n); s.style.filter = v<=n?'none':'grayscale(1)'; s.style.opacity = v<=n?'1':'.5'; });
+};
+window.clNoterValider = async function(id){
+  var note = parseInt(document.getElementById('cl-note-val').value)||0;
+  if(note<1){ showToast('Sélectionnez une note', true); return; }
+  var comment = (document.getElementById('cl-note-comment').value||'').trim();
+  var c = (D.courses||[]).find(function(x){return x._id===id;}) || {};
+  var ov=document.getElementById('cl-note-ov'); if(ov) ov.remove();
+  try { var r=clRatingsStore(); r[id]={note:note,comment:comment,at:new Date().toISOString()}; localStorage.setItem('mobilea_ratings', JSON.stringify(r)); } catch(e){}
+  try { await fbPush('messages', _msgClientVersSupport({ type:'note_chauffeur', courseId:id, ref:c.ref||'', client:SESSION.name, chauffeur:c.chauffeur||'', note:note, commentaire:comment, to:'staff', createdAt:new Date().toISOString(), lu:false }, '⭐ Note '+note+'/5 pour '+(c.chauffeur||'le chauffeur')+(comment?' — « '+comment+' »':''))); } catch(e){}
+  try { await sendPushNotification('⭐ Avis client', (SESSION.name||'Client')+' note '+(c.chauffeur||'le chauffeur')+' : '+note+'/5'+(comment?' — '+comment:''), null, null, { key:'role', value:'staff' }); } catch(e){}
+  showToast('⭐ Merci pour votre note !');
+  try { renderClientPortal(); } catch(e){}
+};
+
+// ─── bloc d'origine : lignes 18271 à 18277 de app.js (version du 14/12/2026, 14 modules) ───
+// ── #5 Code promo / parrainage ────────────────────────────────────────────
+window.clReferralCode = function(){
+  var seed = (SESSION.clientUser || SESSION.name || SESSION.email || 'MOBILEA')+'';
+  var h=0; for(var i=0;i<seed.length;i++){ h=((h<<5)-h+seed.charCodeAt(i))|0; }
+  return 'MOB-' + Math.abs(h).toString(36).toUpperCase().slice(0,6);
+};
+
+// ─── bloc d'origine : lignes 18345 à 18526 de app.js (version du 14/12/2026, 14 modules) ───
+// ── Suppression du compte client (exigence App Store 5.1.1(v)) ──────────
+// Particulier : suppression immédiate (profil + cartes enregistrées + compte
+// de connexion). Les courses/factures passées sont conservées pour les
+// obligations comptables légales. Partenaire (compte créé par MOBILEA) :
+// demande transmise à l'équipe.
+window.clOuvrirSuppressionCompte = function(){
+  var old=document.getElementById('cl-del-ov'); if(old) old.remove();
+  var estPart = !!(SESSION && SESSION.isPartenaire);
+  var ov=document.createElement('div');
+  ov.id='cl-del-ov';
+  ov.style.cssText='position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;padding:16px';
+  ov.innerHTML =
+      '<div style="background:var(--card);width:100%;max-width:440px;border-radius:16px;padding:20px;border:1px solid rgba(229,115,115,.4)">'
+    +   '<h2 style="font-size:17px;font-weight:800;color:#e57373;margin:0 0 10px">🗑️ Supprimer mon compte</h2>'
+    + (estPart
+      ? '<p style="color:var(--muted);font-size:13px;line-height:1.5;margin:0 0 16px">Votre compte entreprise est géré par MOBILEA. Votre demande de suppression sera transmise à notre équipe, qui la traitera et vous confirmera par email.</p>'
+        + '<button id="cl-del-go" onclick="clConfirmerSuppressionCompte()" style="width:100%;background:#e57373;border:none;border-radius:12px;padding:13px;color:#111;font-weight:800;cursor:pointer;margin-bottom:8px">Envoyer la demande de suppression</button>'
+      : '<p style="color:var(--muted);font-size:13px;line-height:1.5;margin:0 0 12px">Cette action est <b style="color:var(--white)">définitive</b> : votre profil, vos cartes enregistrées et votre accès seront supprimés. Les factures de vos courses passées sont conservées uniquement pour nos obligations comptables légales.</p>'
+        + '<div class="fld"><label>Confirmez avec votre mot de passe</label><input type="password" id="cl-del-pass" autocomplete="current-password" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:10px;padding:11px;color:var(--white);font-size:14px;outline:none;box-sizing:border-box"></div>'
+        + '<div id="cl-del-err" style="color:#e57373;font-size:12px;min-height:16px;margin:6px 0 10px"></div>'
+        + '<button id="cl-del-go" onclick="clConfirmerSuppressionCompte()" style="width:100%;background:#e57373;border:none;border-radius:12px;padding:13px;color:#111;font-weight:800;cursor:pointer;margin-bottom:8px">Supprimer définitivement</button>')
+    +   '<button onclick="document.getElementById(\'cl-del-ov\').remove()" style="width:100%;background:transparent;border:1px solid var(--border2);border-radius:12px;padding:12px;color:var(--white);cursor:pointer">Annuler</button>'
+    + '</div>';
+  document.body.appendChild(ov);
+  ov.onclick=function(e){ if(e.target===ov) ov.remove(); };
+};
+
+window.clConfirmerSuppressionCompte = async function(){
+  var btn=document.getElementById('cl-del-go');
+  var errEl=document.getElementById('cl-del-err');
+  var setErr=function(t){ if(errEl) errEl.textContent=t; else showToast(t); };
+  if(!SESSION || SESSION.role!=='client') return;
+  // Partenaire : simple demande à l'équipe
+  if(SESSION.isPartenaire){
+    if(btn){ btn.disabled=true; btn.textContent='Envoi…'; }
+    try { await fbPush('messages', _msgClientVersSupport({ type:'suppression_compte', client:SESSION.name, clientUser:SESSION.clientUser||'', email:SESSION.email||'', to:'staff', createdAt:new Date().toISOString(), lu:false }, '🗑️ Demande de suppression du compte entreprise ('+(SESSION.societe||SESSION.name||'')+' — '+(SESSION.email||'')+')')); } catch(e){}
+    try { await sendPushNotification('🗑️ Demande de suppression de compte', (SESSION.societe||SESSION.name||'Partenaire')+' demande la suppression de son compte', null, null, { key:'role', value:'staff' }); } catch(e){}
+    var o=document.getElementById('cl-del-ov'); if(o) o.remove();
+    showToast('✓ Demande envoyée — notre équipe vous confirmera la suppression par email');
+    return;
+  }
+  var pass=(document.getElementById('cl-del-pass')||{}).value||'';
+  if(!pass){ setErr('Saisissez votre mot de passe'); return; }
+  var user = window.fbAuth && window.fbAuth.currentUser;
+  if(!user){ setErr('Session expirée : reconnectez-vous puis réessayez.'); return; }
+  var uid = user.uid;
+  // Bloquer s'il reste une course en cours / à venir (sinon le chauffeur
+  // viendrait chercher un client sans compte).
+  var actifs=['nouvelle','en_attente','attribuee','acceptee','en_route','sur_place','onboard','offre_en_cours'];
+  var enCours=(D.courses||[]).filter(function(c){ return (c.createdByUid===uid || (SESSION.clientUser && c.clientUser===SESSION.clientUser)) && actifs.indexOf(c.statut)>=0; });
+  if(enCours.length){ setErr('Vous avez '+enCours.length+' course(s) en cours ou à venir. Annulez-les (ou attendez la fin) avant de supprimer votre compte.'); return; }
+  if(btn){ btn.disabled=true; btn.textContent='Suppression…'; }
+  try {
+    // 1) Ré-authentification (Firebase l'exige pour supprimer un compte)
+    var cred = firebase.auth.EmailAuthProvider.credential(user.email || SESSION.email, pass);
+    await user.reauthenticateWithCredential(cred);
+  } catch(e){
+    if(btn){ btn.disabled=false; btn.textContent='Supprimer définitivement'; }
+    setErr((e && (e.code==='auth/wrong-password'||e.code==='auth/invalid-credential')) ? 'Mot de passe incorrect' : ('Vérification impossible : '+((e&&e.message)||e)));
+    return;
+  }
+  // 2) Cartes enregistrées chez Stripe (au mieux)
+  try {
+    var lst = await _ccApi('list');
+    for(var i=0;i<((lst&&lst.cards)||[]).length;i++){ try { await _ccApi('delete', { paymentMethodId: lst.cards[i].id }); } catch(e){} }
+  } catch(e){}
+  // 3) Profil client (toutes les fiches liées à cet UID)
+  try {
+    var comptes = await fbQueryEq('client_accounts', 'uid', uid) || [];
+    var mines = comptes.filter(function(a){ return a && a.uid===uid && a.type==='particulier'; });
+    if(SESSION.profileId && !mines.some(function(a){return a._id===SESSION.profileId;})) mines.push({ _id: SESSION.profileId });
+    for(var j=0;j<mines.length;j++){ await fbDelete('client_accounts', mines[j]._id); }
+  } catch(e){}
+  // 4) Prévenir l'équipe (traçabilité)
+  try { await fbPush('messages', _msgClientVersSupport({ type:'suppression_compte', client:SESSION.name, clientUser:SESSION.clientUser||'', email:SESSION.email||'', to:'staff', createdAt:new Date().toISOString(), lu:false }, '🗑️ Le client '+(SESSION.name||'')+' ('+(SESSION.email||'')+') a supprimé son compte.')); } catch(e){}
+  // 5) Données locales + désabonnement des notifications
+  try { ['mobilea_client_profil','mobilea_recurrences', clFavKey()].forEach(function(k){ localStorage.removeItem(k); }); } catch(e){}
+  try { if(typeof window.mobileaUnlinkPush==='function') window.mobileaUnlinkPush(); } catch(e){}
+  try { if(window.OneSignalDeferred) OneSignalDeferred.push(async function(OS){ try { await OS.logout(); } catch(e){} }); } catch(e){}
+  // 6) Compte de connexion Firebase (en dernier)
+  try { await user.delete(); }
+  catch(e){
+    if(btn){ btn.disabled=false; btn.textContent='Supprimer définitivement'; }
+    setErr('Suppression du compte de connexion impossible : '+((e&&e.message)||e)+' — contactez MOBILEA.');
+    return;
+  }
+  try { localStorage.removeItem(ADMIN_KEY); } catch(e){}
+  viderCacheOffline();
+  try { stopCoursesListener(); } catch(e){}
+  try { stopMessagesListener(); } catch(e){}
+  SESSION = { role:null, name:null, uid:null };
+  window.SESSION = SESSION;
+  ['cl-del-ov','cp-profil-ov'].forEach(function(id){ var x=document.getElementById(id); if(x) x.remove(); });
+  document.getElementById('app').style.display='none';
+  document.getElementById('login').style.display='flex';
+  showToast('✓ Votre compte a été supprimé');
+};
+
+window.clPartagerParrainage = async function(){
+  var code = clReferralCode();
+  var txt = 'Réservez vos trajets avec MOBILEA et utilisez mon code parrainage '+code+' 🚗';
+  try {
+    if(navigator.share){ await navigator.share({ title:'MOBILEA', text:txt }); return; }
+  } catch(e){}
+  try { await navigator.clipboard.writeText(txt); showToast('Code copié : '+code); }
+  catch(e){ showToast('Votre code : '+code); }
+};
+
+// Trajets récurrents (modèles stockés localement + rebooking 1 clic)
+window.clRecRender = function(){
+  var box=document.getElementById('cpf-rec-list'); if(!box) return;
+  var list=clRecStore();
+  if(!list.length){ box.innerHTML='<div style="color:var(--muted);font-size:13px;text-align:center;padding:10px">Aucun trajet récurrent. Ajoutez votre trajet habituel (ex. domicile → bureau).</div>'; return; }
+  var J=['Lun','Mar','Mer','Jeu','Ven','Sam','Dim'];
+  box.innerHTML = list.map(function(r,i){
+    return '<div style="background:var(--card2);border:1px solid var(--border2);border-radius:12px;padding:12px">'
+      + '<div style="color:var(--white);font-weight:700;font-size:13px;margin-bottom:4px">'+E(r.dep||'')+' → '+E(r.arr||'')+'</div>'
+      + '<div style="color:var(--muted);font-size:12px;margin-bottom:10px">'+ (r.jour!=null?J[r.jour]:'') +' · '+(r.heure||'')+' · '+(r.veh||'berline')+'</div>'
+      + '<div style="display:flex;gap:6px">'
+      +   '<button onclick="clRecBook('+i+')" style="flex:2;background:var(--gold);border:none;border-radius:9px;padding:9px;color:#111;font-weight:800;font-size:12px;cursor:pointer">Réserver</button>'
+      +   '<button onclick="clRecDel('+i+')" style="flex:1;background:transparent;border:1px solid var(--border2);border-radius:9px;padding:9px;color:#e57373;font-size:12px;cursor:pointer">Supprimer</button>'
+      + '</div></div>';
+  }).join('');
+};
+window.clRecAdd = function(){
+  var old=document.getElementById('cl-rec-form-ov'); if(old) old.remove();
+  var ov=document.createElement('div');
+  ov.id='cl-rec-form-ov';
+  ov.style.cssText='position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:18px';
+  var J=['Lun','Mar','Mer','Jeu','Ven','Sam','Dim'];
+  ov.innerHTML =
+      '<div style="background:var(--card);width:100%;max-width:420px;border-radius:16px;padding:20px">'
+    +   '<div style="font-family:Inter,sans-serif;font-size:16px;font-weight:800;color:var(--white);margin-bottom:14px">🔁 Nouveau trajet récurrent</div>'
+    +   '<div class="fld"><label>Départ</label><input type="text" id="clrec-dep" maxlength="200" placeholder="Ex. Domicile" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:10px;padding:10px;color:var(--white);font-size:13px;outline:none;box-sizing:border-box"></div>'
+    +   '<div class="fld"><label>Arrivée</label><input type="text" id="clrec-arr" maxlength="200" placeholder="Ex. Bureau" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:10px;padding:10px;color:var(--white);font-size:13px;outline:none;box-sizing:border-box"></div>'
+    +   '<div class="fg2" style="gap:10px">'
+    +     '<div class="fld" style="margin:0"><label>Jour</label><select id="clrec-jour" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:10px;padding:10px;color:var(--white);font-size:13px;outline:none">'+J.map(function(j,n){return '<option value="'+n+'">'+j+'</option>';}).join('')+'</select></div>'
+    +     '<div class="fld" style="margin:0"><label>Heure</label><input type="time" id="clrec-heure" value="08:00" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:10px;padding:10px;color:var(--white);font-size:13px;outline:none;box-sizing:border-box"></div>'
+    +   '</div>'
+    +   '<div class="fld"><label>Véhicule</label><select id="clrec-veh" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:10px;padding:10px;color:var(--white);font-size:13px;outline:none"><option value="berline">Berline</option><option value="van">Van</option><option value="sprinter">Sprinter</option></select></div>'
+    +   '<div style="display:flex;gap:8px;margin-top:6px">'
+    +     '<button onclick="document.getElementById(\'cl-rec-form-ov\').remove()" style="flex:1;background:var(--card2);border:1px solid var(--border2);border-radius:10px;padding:11px;color:var(--white);font-weight:700;cursor:pointer">Annuler</button>'
+    +     '<button onclick="clRecSaveNew()" style="flex:2;background:var(--gold);border:none;border-radius:10px;padding:11px;color:#111;font-weight:800;cursor:pointer">Enregistrer</button>'
+    +   '</div>'
+    + '</div>';
+  document.body.appendChild(ov);
+  ov.onclick=function(e){ if(e.target===ov) ov.remove(); };
+  setTimeout(function(){ try { ['clrec-dep','clrec-arr'].forEach(function(id){ var el=document.getElementById(id); if(el&&!el.dataset.placesReady) attachPlaces(id); }); } catch(e){} }, 200);
+};
+window.clRecSaveNew = function(){
+  var dep=(document.getElementById('clrec-dep').value||'').trim();
+  var arr=(document.getElementById('clrec-arr').value||'').trim();
+  if(!dep||!arr){ showToast('Départ et arrivée requis', true); return; }
+  var r={ dep:dep, arr:arr, jour:parseInt(document.getElementById('clrec-jour').value)||0, heure:document.getElementById('clrec-heure').value||'08:00', veh:document.getElementById('clrec-veh').value||'berline' };
+  var list=clRecStore(); list.push(r); clRecSave(list);
+  var ov=document.getElementById('cl-rec-form-ov'); if(ov) ov.remove();
+  clRecRender();
+  showToast('🔁 Trajet récurrent enregistré');
+};
+window.clRecDel = function(i){ var a=clRecStore(); a.splice(i,1); clRecSave(a); clRecRender(); };
+window.clRecBook = function(i){
+  var r=clRecStore()[i]; if(!r) return;
+  var ov=document.getElementById('cp-profil-ov'); if(ov) ov.remove();
+  openClientBooking();
+  setTimeout(function(){
+    var dep=document.getElementById('cb-dep'), arr=document.getElementById('cb-arr');
+    if(dep) dep.value=r.dep; if(arr) arr.value=r.arr;
+    // Prochaine occurrence du jour choisi à l'heure choisie
+    try {
+      var now=new Date(); var target=new Date(now);
+      var cur=(now.getDay()+6)%7; // 0=Lun
+      var add=((r.jour - cur)+7)%7; if(add===0) add=7;
+      target.setDate(now.getDate()+add);
+      var hm=(r.heure||'08:00').split(':'); target.setHours(parseInt(hm[0])||8, parseInt(hm[1])||0, 0, 0);
+      target.setMinutes(target.getMinutes()-target.getTimezoneOffset());
+      var dtEl=document.getElementById('cb-dt'); if(dtEl) dtEl.value=target.toISOString().slice(0,16);
+    } catch(e){}
+    try { if(r.veh) cbSelectVeh(r.veh); else cbEstimatePrix(); } catch(e){}
+    showToast('Trajet pré-rempli — vérifiez puis envoyez');
+  }, 450);
+};
+
+// ─── bloc d'origine : lignes 18527 à 18603 de app.js (version du 14/12/2026, 14 modules) ───
+// ── MODIFIER UNE RÉSERVATION CLIENT ──────────────────────────────────────
+window.openEditBooking = function(courseId) {
+  // Garde : un compte partenaire est en lecture seule (pas de modification)
+  if(SESSION.type === 'partner' || window._clientType === 'partner') {
+    showToast('Pour modifier une course, contactez MOBILEA (admin/dispatch).', true); return;
+  }
+  const c = D.courses.find(x => x._id === courseId);
+  if(!c) { showToast('Course introuvable', true); return; }
+  if(!['nouvelle','attribuee'].includes(c.statut)) {
+    showToast('Cette course ne peut plus être modifiée', true); return;
+  }
+  document.getElementById('edit-course-id').value = courseId;
+  document.getElementById('edit-dep').value = c.depart || '';
+  document.getElementById('edit-arr').value = c.arrivee || '';
+  document.getElementById('edit-pax').value = c.pax || 1;
+  document.getElementById('edit-veh').value = c.vehicule || 'berline';
+  document.getElementById('edit-vol').value = c.vol || '';
+  document.getElementById('edit-notes').value = c.notes || '';
+  document.getElementById('edit-err').textContent = '';
+  // Formater la date pour datetime-local
+  if(c.datetime) {
+    const dt = new Date(c.datetime);
+    dt.setMinutes(dt.getMinutes() - dt.getTimezoneOffset());
+    document.getElementById('edit-dt').value = dt.toISOString().slice(0,16);
+  }
+  openMo('edit-booking');
+  // Activer Places autocomplete sur les nouveaux champs
+  setTimeout(function() {
+    if(typeof google !== 'undefined' && google.maps && google.maps.places) {
+      ['edit-dep','edit-arr'].forEach(function(id) {
+        const el = document.getElementById(id);
+        if(el && !el.dataset.placesReady) attachPlaces(id);
+      });
+    }
+  }, 200);
+};
+
+window.submitEditBooking = async function() {
+  const courseId = document.getElementById('edit-course-id').value;
+  const dep = document.getElementById('edit-dep').value.trim();
+  const arr = document.getElementById('edit-arr').value.trim();
+  const dt = document.getElementById('edit-dt').value;
+  const pax = parseInt(document.getElementById('edit-pax').value) || 1;
+  const veh = document.getElementById('edit-veh').value;
+  const vol = document.getElementById('edit-vol').value.trim();
+  const notes = document.getElementById('edit-notes').value.trim();
+  const errEl = document.getElementById('edit-err');
+  errEl.textContent = '';
+
+  if(!dep || !arr || !dt) { errEl.textContent = 'Départ, arrivée et date sont obligatoires'; return; }
+
+  const c = D.courses.find(x => x._id === courseId);
+  if(!c || !['nouvelle','attribuee'].includes(c.statut)) {
+    errEl.textContent = 'Cette course ne peut plus être modifiée'; return;
+  }
+
+  try {
+    await fbUpdate('courses', courseId, {
+      depart: sanitize(dep, 200),
+      arrivee: sanitize(arr, 200),
+      datetime: new Date(dt).toISOString(),
+      pax,
+      vehicule: veh,
+      vol: sanitize(vol, 20),
+      notes: sanitize(notes, 300),
+      modifiedByClient: SESSION.name,
+      modifiedAt: new Date().toISOString(),
+    });
+    closeMo('edit-booking');
+    showToast('✓ Réservation modifiée');
+    await loadAll();
+    renderClientPortal();
+  } catch(e) {
+    errEl.textContent = 'Erreur lors de la modification : ' + e.message;
+  }
+};
+
+// ─── bloc d'origine : lignes 18604 à 18619 de app.js (version du 14/12/2026, 14 modules) ───
+// ── RÉESSAYER UN PAIEMENT STRIPE ──────────────────────────────────────────
+window.retryStripePayment = function(courseId) {
+  const c = D.courses.find(x => x._id === courseId);
+  if(!c) { showToast('Course introuvable', true); return; }
+  const amount = c.prix || c.paiement_montant || 0;
+  if(!amount) {
+    showToast('Montant introuvable — contactez MOBILEA', true); return;
+  }
+  openStripePayment({
+    courseId: c._id,
+    clientName: SESSION.societe || SESSION.name || 'Client',
+    amount: parseFloat(amount),
+    desc: (c.depart || '') + ' → ' + (c.arrivee || ''),
+  });
+};
+
+// ─── bloc d'origine : lignes 19415 à 19507 de app.js (version du 14/12/2026, 14 modules) ───
+// ── REÇU PDF D'UNE COURSE TERMINÉE (client) ─────────────────────────────────
+// Génère un reçu propre et imprimable/téléchargeable pour une course terminée.
+window.generateCourseReceipt = function(courseId) {
+  const c = D.courses.find(x=>x._id===courseId);
+  if(!c) { showToast('Course introuvable', true); return; }
+  const fmt = p => p ? new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR',minimumFractionDigits:2}).format(p) : '—';
+  const prix = parseFloat(c.prix||0);
+  // Ventilation TVA 10% (transport de personnes). Le prix stocké est TTC.
+  const prixHT = prix / (1 + TVA);
+  const prixTVA = prix - prixHT;
+  const numRecu = 'REC-'+(c.ref||c._id.slice(0,6).toUpperCase());
+  // Transfert créé par un gérant (ex. Black Limousine) : reçu à SON nom.
+  const _dg = (c.creePar==='gerant' && c.donneurOrdre && (c.donneurOrdre.nom||'').trim()) ? c.donneurOrdre : null;
+  const dateCourse = fdt(c.datetime);
+  const vehLabel = {berline:'Berline',van:'Van',sprinter:'Sprinter',bus:'Bus',pmr:'Van PMR',limousine:'Limousine'}[c.vehicule]||'Berline';
+  openPrintableDoc(`<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8"><title>${numRecu}</title>
+  <style>
+    *{margin:0;padding:0;box-sizing:border-box}
+    body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;padding:40px;color:#1a1a1a;max-width:800px;margin:0 auto;background:#fff}
+    .head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #b8860b;padding-bottom:20px;margin-bottom:24px}
+    .logo{font-family:Inter,sans-serif;font-size:28px;font-weight:800;color:#b8860b;letter-spacing:1px}
+    .head-r{text-align:right;font-size:12px;color:#666;line-height:1.6}
+    .recu-title{font-size:20px;font-weight:700;margin-bottom:4px}
+    .recu-num{font-size:13px;color:#888}
+    .section{margin-bottom:20px}
+    .sec-label{font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#999;margin-bottom:8px;font-weight:600}
+    .row{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #eee;font-size:14px}
+    .row-label{color:#666}
+    .row-val{font-weight:600;text-align:right}
+    .total-box{background:linear-gradient(135deg,#b8860b,#d4a933);color:#fff;border-radius:12px;padding:18px 22px;display:flex;justify-content:space-between;align-items:center;margin-top:20px}
+    .total-label{font-size:14px;opacity:0.9}
+    .total-val{font-size:26px;font-weight:800;font-family:Inter,sans-serif}
+    .footer{margin-top:30px;padding-top:18px;border-top:1px solid #eee;font-size:11px;color:#999;text-align:center;line-height:1.6}
+    .paid-badge{display:inline-block;background:#d1fae5;color:#065f46;padding:4px 12px;border-radius:20px;font-size:12px;font-weight:700;margin-top:8px}
+    @media print{body{padding:20px}}
+  </style></head><body>
+    <div class="head">
+      <div>
+        <div class="logo">${_dg ? E(_dg.nom) : 'MOBILEA'}</div>
+        <div style="font-size:11px;color:#888;margin-top:4px">Transport VTC de prestige</div>
+      </div>
+      <div class="head-r">
+        ${_dg
+          ? `${E(_dg.nom)}<br>${_dg.adresse ? E(_dg.adresse)+'<br>' : ''}${_dg.siret ? 'SIRET : '+E(_dg.siret)+'<br>' : ''}${_dg.tel ? E(_dg.tel) : ''}`
+          : `MOBILEA SARL<br>
+        Bailly-Romainvilliers 77700<br>
+        SIREN : 514 879 030<br>
+        mobilea.fr`}
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="recu-title">Reçu de course</div>
+      <div class="recu-num">N° ${numRecu} — Émis le ${new Date().toLocaleDateString('fr-FR')}</div>
+    </div>
+
+    <div class="section">
+      <div class="sec-label">Client</div>
+      <div style="font-size:15px;font-weight:600">${E(c.client||SESSION.name||'—')}</div>
+    </div>
+
+    <div class="section">
+      <div class="sec-label">Détails du trajet</div>
+      <div class="row"><span class="row-label">Date & heure</span><span class="row-val">${dateCourse}</span></div>
+      <div class="row"><span class="row-label">Départ</span><span class="row-val">${E(c.depart||c.lieu||'—')}</span></div>
+      <div class="row"><span class="row-label">Arrivée</span><span class="row-val">${E(c.arrivee||c.duree||'—')}</span></div>
+      <div class="row"><span class="row-label">Véhicule</span><span class="row-val">${vehLabel}</span></div>
+      <div class="row"><span class="row-label">Passagers</span><span class="row-val">${c.pax||1}</span></div>
+      ${c.chauffeur?`<div class="row"><span class="row-label">Chauffeur</span><span class="row-val">${E(c.chauffeur)}</span></div>`:''}
+      ${c.vol?`<div class="row"><span class="row-label">Vol</span><span class="row-val">${E(c.vol)}</span></div>`:''}
+    </div>
+
+    <div class="section">
+      <div class="sec-label">Montant</div>
+      <div class="row"><span class="row-label">Total HT</span><span class="row-val">${fmt(prixHT)}</span></div>
+      <div class="row"><span class="row-label">TVA 10%</span><span class="row-val">${fmt(prixTVA)}</span></div>
+    </div>
+
+    <div class="total-box">
+      <div>
+        <div class="total-label">Montant total TTC</div>
+        <div class="paid-badge">✓ Course terminée</div>
+      </div>
+      <div class="total-val">${fmt(prix)}</div>
+    </div>
+
+    <div class="footer">
+      ${_dg ? E(_dg.nom) + (_dg.siret ? ' — SIRET ' + E(_dg.siret) : '') + (_dg.adresse ? ' — ' + E(_dg.adresse) : '') : 'MOBILEA SARL — SIREN 514 879 030 — Bailly-Romainvilliers 77700 — mobilea.fr'}<br>
+      Ce reçu est généré automatiquement et fait foi de la prestation de transport effectuée.
+    </div>
+  </body></html>`);
+};
+
+// ─── bloc d'origine : lignes 19508 à 19682 de app.js (version du 14/12/2026, 14 modules) ───
+// ── REPRODUIRE UNE COURSE (client) ──────────────────────────────────────────
+// Ré-ouvre le formulaire de réservation pré-rempli avec les mêmes infos qu'une
+// course passée (adresses, véhicule, passagers, options). Le client n'a plus
+// qu'à choisir une nouvelle date. Pratique pour les trajets récurrents.
+// ── DÉTAIL D'UNE COURSE CÔTÉ CLIENT (lecture) ───────────────────────────────
+// Ouvre une fiche détaillée quand le client tape sur une de ses courses.
+window.openClientCourseDetail = function(courseId) {
+ try {
+  const c = D.courses.find(x=>x._id===courseId);
+  if(!c) { showToast('Course introuvable', true); return; }
+  document.getElementById('client-course-detail-ov')?.remove();
+
+  const vehLabel = {berline:'🚗 Berline',van:'🚐 Van',sprinter:'🚌 Sprinter',bus:'🚍 Bus',pmr:'♿ Van PMR',limousine:'🥂 Limousine',classes:'🖤 Classe S'}[c.vehicule]||'🚗 Berline';
+  const drvInfo = getDriverContactInfo(c);
+  const isTermine = ['terminee','facturee','payee'].includes(c.statut);
+  const estPartenaire = (SESSION.type === 'partner') && SESSION.source !== 'auto_inscription';
+  const aCreeLaCourse = c.createdByClient && (c.clientUser === SESSION.uid || (c.createdByClient||'').toLowerCase() === (SESSION.name||'').toLowerCase());
+        const canCancel = estPartenaire
+          ? (aCreeLaCourse && ['nouvelle','en_attente'].includes(c.statut))  // partenaire : uniquement tant que le dispatch n'a pas pris la main (règles RTDB)
+          : ['nouvelle','en_attente','offre_en_cours','attribuee','acceptee','en_route','sur_place'].includes(c.statut);
+  const cliNavAddr = encodeURIComponent(c.depart||c.lieu||'');
+  const fmtPrix = c.prix ? new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR'}).format(parseFloat(c.prix)) : null;
+
+  const row = (label, val) => val ? `<div style="display:flex;justify-content:space-between;padding:11px 0;border-bottom:1px solid #eee;font-size:14px"><span style="color:#777">${label}</span><span style="font-weight:600;text-align:right;max-width:60%">${val}</span></div>` : '';
+
+  const ov = document.createElement('div');
+  ov.id = 'client-course-detail-ov';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:999998;background:rgba(0,0,0,0.6);display:flex;align-items:flex-end;justify-content:center';
+  ov.innerHTML = `
+    <div style="background:#fff;border-radius:20px 20px 0 0;padding:20px;max-width:480px;width:100%;max-height:90vh;overflow-y:auto;color:#111">
+      <div style="width:36px;height:4px;background:#ccc;border-radius:2px;margin:0 auto 16px"></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+        <div style="font-family:'Inter',sans-serif;font-size:18px;font-weight:800">Détail de la course</div>
+        <button onclick="document.getElementById('client-course-detail-ov').remove()" style="background:none;border:none;font-size:24px;color:#999;cursor:pointer">✕</button>
+      </div>
+      <div style="margin-bottom:14px">${sBdg(c.statut)}</div>
+      ${row('Date & heure', fdt(c.datetime))}
+      ${row('Départ', E(c.depart||c.lieu||'—'))}
+      ${row('Arrivée', E(c.arrivee||c.duree||'—'))}
+      ${row('Véhicule', vehLabel)}
+      ${row('Passagers', (c.pax||1)+' pers.')}
+      ${c.bagages?row('Bagages', c.bagages):''}
+      ${c.vol?row('Vol', E(c.vol)):''}
+      ${row('Référence', c.ref?E(c.ref):'—')}
+      ${fmtPrix?row('Montant TTC', fmtPrix):''}
+      ${c.notes?`<div style="margin-top:12px;padding:12px;background:#f7f7f8;border-radius:10px;font-size:13px;color:#555"><strong>Notes :</strong><br>${E(c.notes)}</div>`:''}
+
+      ${(c.passagers && c.passagers.length)?`<div style="margin-top:16px;padding:14px;background:#f7f7f8;border-radius:12px">
+        <div style="font-size:12px;color:#999;margin-bottom:10px;font-weight:600">PASSAGERS (${c.passagers.length})</div>
+        ${c.passagers.map((p,i)=>{
+          const nomComplet = `${p.prenom||''} ${p.nom||''}`.trim() || ('Passager '+(i+1));
+          const tel = (p.tel||'').trim();
+          const vol = (p.vol||'').trim();
+          const term = (p.terminal||'').trim();
+          const heure = (p.harrivee||p.hdepart||'').trim();
+          const ref = (p.refClient||'').trim();
+          const notes = (p.notes||'').trim();
+          const details = [
+            vol ? '✈️ '+E(vol) : '',
+            term ? '🛄 Terminal '+E(term) : '',
+            heure ? '🕐 '+E(heure) : '',
+            ref ? '🔖 '+E(ref) : ''
+          ].filter(Boolean).join(' · ');
+          return `<div style="padding:10px 0${i < c.passagers.length-1 ? ';border-bottom:1px solid #e6e6e8' : ''}">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+              <div style="min-width:0;flex:1">
+                <div style="font-size:14px;font-weight:700">👤 ${E(nomComplet)}</div>
+                ${details?`<div style="font-size:12px;color:#888;margin-top:3px">${details}</div>`:''}
+                ${notes?`<div style="font-size:11px;color:#aaa;margin-top:2px;font-style:italic">${E(notes)}</div>`:''}
+              </div>
+              ${tel?`<a href="tel:${E(tel).replace(/\s/g,'')}" style="width:38px;height:38px;flex-shrink:0;border-radius:50%;background:#22c55e;display:flex;align-items:center;justify-content:center;color:#fff;text-decoration:none;font-size:15px">📞</a>`:''}
+            </div>
+          </div>`;
+        }).join('')}
+      </div>`:''}
+
+      ${(drvInfo && drvInfo.masque)?`<div style="margin-top:16px;padding:14px;background:#f7f7f8;border-radius:12px;font-size:13px;color:#555;line-height:1.5">
+        <div style="font-size:12px;color:#999;margin-bottom:6px;font-weight:600">VOTRE CHAUFFEUR</div>✅ Chauffeur assigné. Son nom, sa plaque et son téléphone s'afficheront dès qu'il sera en route vers vous.</div>`
+      : drvInfo?`<div style="margin-top:16px;padding:14px;background:#f7f7f8;border-radius:12px">
+        <div style="font-size:12px;color:#999;margin-bottom:8px;font-weight:600">VOTRE CHAUFFEUR</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+          <div><div style="font-size:14px;font-weight:700">${E(drvInfo.name)}</div>
+          ${(drvInfo.marque||drvInfo.modele)?`<div style="font-size:12px;color:#888;margin-top:2px">🚘 ${E(((drvInfo.marque||'')+(drvInfo.modele?' '+drvInfo.modele:'')+(drvInfo.couleur?' · '+drvInfo.couleur:'')).trim())}</div>`:''}${drvInfo.immat?`<div style="display:inline-block;font-size:13px;color:#111;background:#fff;border:1.5px solid #1f3a93;border-radius:4px;margin-top:5px;padding:1px 8px;font-weight:800;letter-spacing:1px;font-family:monospace">${E(drvInfo.immat)}</div>`:''}${(drvInfo.tel && !drvInfo.apres)?`<div style="font-size:13px;margin-top:5px"><a href="tel:${E(drvInfo.tel).replace(/\s/g,'')}" style="color:#16a34a;font-weight:700;text-decoration:none">📞 ${E(drvInfo.tel)}</a></div>`:''}</div>
+          <div style="display:flex;gap:8px">
+            ${drvInfo.tel?`<a href="tel:${E(drvInfo.tel).replace(/\\s/g,'')}" style="width:42px;height:42px;border-radius:50%;background:#22c55e;display:flex;align-items:center;justify-content:center;color:#fff;text-decoration:none;font-size:16px">📞</a>`:''}
+            ${drvInfo.id?`<button onclick="document.getElementById('client-course-detail-ov').remove();openDriverChatFromClient('drv_${drvInfo.id}','${E(drvInfo.name)}')" style="width:42px;height:42px;border-radius:50%;background:#b8860b;border:none;color:#fff;cursor:pointer;font-size:16px">💬</button>`:''}
+          </div>
+        </div>
+      </div>`:''}
+
+      ${(cliNavAddr && !SESSION.isPartenaire)?`<div style="margin-top:14px">
+        <div style="font-size:11px;color:#999;margin-bottom:6px">📍 Rejoindre le point de prise en charge</div>
+        <div style="display:flex;gap:8px">
+          <button onclick="openNav('waze',${parseFloat(c.pickupLat)||'null'},${parseFloat(c.pickupLng)||'null'},'${JA(c.depart||c.lieu||'')}')" style="flex:1;display:flex;align-items:center;justify-content:center;gap:6px;background:#eaf7ff;border:1px solid #00b4ff55;border-radius:8px;padding:11px;color:#00b4ff;font-size:13px;font-weight:700;cursor:pointer">🗺️ Waze</button>
+          <button onclick="openNav('gmaps',${parseFloat(c.pickupLat)||'null'},${parseFloat(c.pickupLng)||'null'},'${JA(c.depart||c.lieu||'')}')" style="flex:1;display:flex;align-items:center;justify-content:center;gap:6px;background:#eafaef;border:1px solid #34a85355;border-radius:8px;padding:11px;color:#34a853;font-size:13px;font-weight:700;cursor:pointer">🗺️ Maps</button>
+        </div>
+      </div>`:''}
+
+      <div style="display:flex;gap:8px;margin-top:18px;flex-wrap:wrap">
+        ${isTermine?`<button onclick="generateCourseReceipt('${c._id}')" style="flex:1;padding:13px;background:#eafaef;border:1px solid #34a85355;border-radius:10px;color:#34a853;font-size:14px;font-weight:700;cursor:pointer">🧾 Reçu</button>`:''}
+        ${canCancel?`<button onclick="document.getElementById('client-course-detail-ov').remove();openCancelCourseModal('${c._id}')" style="flex:1;padding:13px;background:#fdeaea;border:1px solid #ef444455;border-radius:10px;color:#ef4444;font-size:14px;font-weight:700;cursor:pointer">✕ Annuler</button>`:''}
+        <button onclick="document.getElementById('client-course-detail-ov').remove();reproduceCourse('${c._id}')" style="flex:1;padding:13px;background:#faf5e9;border:1px solid #c8a96e55;border-radius:10px;color:#c8a96e;font-size:14px;font-weight:700;cursor:pointer">🔄 Reproduire</button>
+      </div>
+    </div>`;
+  document.body.appendChild(ov);
+ } catch(err) {
+   console.error('openClientCourseDetail error:', err);
+   showToast('Impossible d\'afficher le détail de cette course', true);
+ }
+};
+
+window.reproduceCourse = function(courseId) {
+  const c = D.courses.find(x=>x._id===courseId);
+  if(!c) { showToast('Course introuvable', true); return; }
+  openClientBooking();
+  setTimeout(()=>{
+    const setV = (id,v)=>{const el=document.getElementById(id);if(el&&v!=null)el.value=v;};
+    setV('cb-dep', c.depart||c.lieu||'');
+    setV('cb-arr', c.arrivee||c.duree||'');
+    setV('cb-pax', c.pax||1);
+    setV('cb-bagages', c.bagages||0);
+    setV('cb-vol', c.vol||'');
+    setV('cb-notes', c.notes||'');
+    // Options
+    if(c.options && Array.isArray(c.options)) {
+      if(c.options.some(o=>o.startsWith('Siège bébé'))) {
+        const m = c.options.find(o=>o.startsWith('Siège bébé'));
+        const nb = m && m.includes(' x') ? parseInt(m.split(' x')[1],10) : 1;
+        const el=document.getElementById('cb-opt-bebe-nb'); if(el)el.value=String(nb);
+      }
+      if(c.options.includes('Réhausseur') || c.options.some(o=>o.startsWith('Réhausseur'))) {
+        const m = c.options.find(o=>o.startsWith('Réhausseur'));
+        const nb = m && m.includes(' x') ? parseInt(m.split(' x')[1],10) : 1;
+        const el=document.getElementById('cb-opt-rehausseur-nb'); if(el)el.value=String(nb);
+      }
+      if(c.options.includes('Fauteuil roulant')) { const el=document.getElementById('cb-opt-pmr'); if(el)el.checked=true; }
+      if(c.options.includes('Animal')) { const el=document.getElementById('cb-opt-animal'); if(el)el.checked=true; }
+    }
+    // Véhicule + recalcul du prix
+    if(c.vehicule) cbSelectVeh(c.vehicule);
+    else cbEstimatePrix();
+    showToast('Course reproduite — choisissez une nouvelle date');
+  }, 400);
+};
+
+window.openClientBooking = function() {  // Reset étape 1
+  ['cb-dep','cb-arr','cb-vol','cb-notes','cb-passagers-info','cb-other-nom','cb-other-tel','cb-promo'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+  // Reset nouveaux champs (réserver pour autrui + arrêts + promo)
+  var _ot=document.getElementById('cb-other-toggle'); if(_ot){_ot.checked=false;} cbToggleOther(false);
+  window._cbEtapes = []; try { cbRenderEtapes(); } catch(e){}
+  window._cbPromo = null; var _pr=document.getElementById('cb-promo-res'); if(_pr) _pr.innerHTML='';
+  try { loadPromos(); } catch(e){}
+  document.getElementById('cb-pax').value = 1;
+  document.getElementById('cb-bagages').value = 0;
+  ['cb-opt-pmr','cb-opt-animal'].forEach(id=>{const el=document.getElementById(id);if(el)el.checked=false;});
+  ['cb-opt-bebe-nb','cb-opt-rehausseur-nb'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='0';});
+  const est = document.getElementById('cb-prix-estimate');
+  if(est) est.style.display = 'none';
+  ['veh-berline-prix','veh-van-prix','veh-sprinter-prix'].forEach(id=>{const el=document.getElementById(id);if(el)el.textContent='—';});
+  cbCurrentPrix = 0; cbCurrentDist = 0; cbCurrentVeh = 'berline';
+  cbSelectVeh('berline');
+  // Afficher étape 1
+  document.getElementById('cb-step1').style.display = 'block';
+  document.getElementById('cb-step2').style.display = 'none';
+  cbMap = null; cbDirectionsRenderer = null;
+  openMo('client-booking');
+  // Places autocomplete sur les champs
+  setTimeout(()=>{
+    ['cb-dep','cb-arr'].forEach(id=>{
+      const el=document.getElementById(id);
+      if(el&&!el.dataset.placesReady) attachPlaces(id);
+    });
+  }, 200);
+};
+
