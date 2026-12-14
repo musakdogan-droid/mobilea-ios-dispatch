@@ -519,6 +519,36 @@ function _fusionParId(listes) {
   (listes||[]).forEach(function(l){ (l||[]).forEach(function(c){ if(c && c._id) m.set(c._id, c); }); });
   return Array.from(m.values());
 }
+// ── Audit sécurité M1, phase 1 ──────────────────────────────────────────────
+// Un chauffeur SIMPLE (pas gérant) ne télécharge plus toutes les courses ni
+// toute l'archive : fbGet('courses') et fbGet('courses_archive') lui renvoient
+// seulement SES courses (+ les offres en cours). null = lecture ciblée
+// impossible → fbGet continue avec la lecture complète, comme avant.
+function _chauffeurSimple() {
+  return !!(typeof SESSION !== 'undefined' && SESSION && SESSION.role === 'chauffeur' && SESSION.gerant !== true);
+}
+async function fbCoursesPourMoi() {
+  if(!_chauffeurSimple()) return null;
+  try { return await fbGetCoursesChauffeurCible(); } catch(e) { return null; }
+}
+async function fbArchivePourMoi() {
+  if(!_chauffeurSimple()) return null;
+  try {
+    const uid = (window.fbAuth && window.fbAuth.currentUser) ? window.fbAuth.currentUser.uid : null;
+    const noms = new Set(); if(SESSION.name) noms.add(SESSION.name);
+    const me = (D.chauffeurs||[]).find(function(x){ return x._id === SESSION.chauffeurId; });
+    if(me) { const n = ((me.prenom||'') + (me.nom ? ' ' + me.nom : '')).trim(); if(n) noms.add(n); }
+    const req = [];
+    if(uid) req.push(fbQueryEq('courses_archive', 'chauffeurUid', uid));
+    noms.forEach(function(n){ req.push(fbQueryEq('courses_archive', 'chauffeur', n)); });
+    if(!req.length) return null;
+    const res = await Promise.all(req);
+    // Une seule lecture refusée (index absent, règle) → lecture complète : une
+    // facture ne doit jamais être calculée sur une archive partielle.
+    if(res.some(function(r){ return r === null; })) return null;
+    return _fusionParId(res);
+  } catch(e) { return null; }
+}
 // Courses utiles à un chauffeur. null = toutes les lectures ont échoué
 // (l'appelant retombe alors sur la lecture complète, comme avant).
 async function fbGetCoursesChauffeurCible() {
@@ -603,6 +633,10 @@ async function fbFicheChauffeurPosition(id) {
 // fiche publique (lue seulement à la demande, pour décider d'envoyer un SMS),
 // et toutes les 5 min dans sa fiche complète (que le dispatch reçoit en direct).
 // Avant : toutes les 6 s dans la fiche complète, diffusée à chaque écoute.
+// Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
+// sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
+// de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
+const APP_JEU = '2026-12-14-m1';
 function chBattementCoeur() {
   const id = SESSION && SESSION.chauffeurId; if(!id) return;
   const now = Date.now();
@@ -612,8 +646,41 @@ function chBattementCoeur() {
   }
   if(!window._hbFullAt || now - window._hbFullAt >= 5*60*1000) {
     window._hbFullAt = now;
-    try { fbUpdate('chauffeurs', id, { lastSeen: new Date().toISOString() }); } catch(e){}
+    try { fbUpdate('chauffeurs', id, { lastSeen: new Date().toISOString(), appJeu: APP_JEU }); } catch(e){}
   }
+}
+
+// ── Audit sécurité M1, phase 2 : index « compte → fiche chauffeur » ─────────
+// /chauffeur_index/<uid> = { id, nom, gerant, soc }, écrit UNIQUEMENT par
+// l'admin ou le dispatch (règle Firebase). Les règles s'en serviront pour
+// vérifier qu'un nom de chauffeur appartient bien au compte connecté.
+// Tant que la règle du dossier n'est pas publiée, la lecture échoue et la
+// fonction ne fait rien.
+async function majIndexChauffeurs(force) {
+  try {
+    if(!SESSION || (SESSION.role !== 'admin' && SESSION.role !== 'dispatch')) return;
+    const now = Date.now();
+    if(!force && window._idxChAt && now - window._idxChAt < 10*60*1000) return;
+    const voulu = {};
+    (D.chauffeurs||[]).forEach(function(c){
+      if(!c || c.archived || typeof c.uid !== 'string' || !/^[A-Za-z0-9_-]{6,128}$/.test(c.uid)) return;
+      voulu[c.uid] = { id: c._id, nom: ((c.prenom||'') + (c.nom ? ' ' + c.nom : '')).trim(), gerant: c.gerant === true, soc: String(c.soc_nom||'').trim() };
+    });
+    if(!Object.keys(voulu).length) return;                 // liste pas chargée : on ne touche à rien
+    const actuel = await fbLireNoeud('chauffeur_index');
+    if(actuel === undefined) return;                       // lecture impossible : on réessaiera
+    window._idxChAt = now;
+    const act = (actuel && typeof actuel === 'object') ? actuel : {};
+    const maj = {};
+    Object.keys(voulu).forEach(function(u){
+      const a = act[u] || {}, v = voulu[u];
+      if(a.id !== v.id || a.nom !== v.nom || (a.gerant === true) !== v.gerant || String(a.soc||'') !== v.soc) maj[u] = v;
+    });
+    Object.keys(act).forEach(function(u){ if(!voulu[u]) maj[u] = null; });
+    if(!Object.keys(maj).length) return;
+    const token = await getAuthToken();
+    await fetch(`${FB_URL}/chauffeur_index.json${authParam(token)}`, { method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify(maj) });
+  } catch(e) {}
 }
 
 // ★ CLIENT / PARTENAIRE : écoute temps réel de SES courses.
@@ -1388,6 +1455,19 @@ async function fbGet(path) {
     if(ls){ _fbCache.set(path, {t:0, data:ls}); return ls; }
     return null;
   };
+  // Audit sécurité M1 : chauffeur simple → lecture ciblée (voir fbCoursesPourMoi).
+  if((path === 'courses' || path === 'courses_archive') && _chauffeurSimple()) {
+    let cible = null;
+    try { cible = await (path === 'courses' ? fbCoursesPourMoi() : fbArchivePourMoi()); } catch(e) { cible = null; }
+    if(Array.isArray(cible)) {
+      _setOffline(false);
+      let arrC = cible;
+      try { arrC = fileAppliquer(path, arrC); } catch(e){}
+      _fbCache.set(path, {t: Date.now(), data: arrC});
+      _lsCacheSet(path, arrC);
+      return arrC.map(o => ({...o}));
+    }
+  }
   let r = null, netError = false;
   try {
     const token = await getAuthToken();
@@ -2321,6 +2401,8 @@ async function loadAll() {
         window._loadRetryDone = false;
       }
     } catch(e){}
+    // Audit sécurité M1 phase 2 : index des comptes chauffeurs (admin / dispatch seulement).
+    try { majIndexChauffeurs(); } catch(e){}
   } catch(e) {
     console.error('loadAll error:', e);
     // MODE HORS-LIGNE — charger depuis le cache local (toutes les données)
