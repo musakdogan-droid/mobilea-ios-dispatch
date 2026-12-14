@@ -210,6 +210,16 @@ window.gerantSaveChauffeur = async function() {
       let tous = [];
       try { fbInvalidate('chauffeurs'); tous = await fbGet('chauffeurs') || []; } catch(e){}
       if(tous.some(c => String(c.email||'').trim().toLowerCase() === email)) { err.textContent='Un chauffeur existe déjà avec cet email.'; return; }
+      // DOUBLON : contrôle sur TOUS les chauffeurs (index tenus par l'admin), pas seulement son équipe.
+      {
+        const _tc = (typeof telCle === 'function') ? telCle(tel) : '';
+        if(_tc && tous.some(c => !c.archived && telCle(c.tel) === _tc)) { err.textContent='Un chauffeur existe déjà avec ce numéro de téléphone.'; return; }
+        try {
+          const _ke = (typeof cleEmailChauffeur === 'function') ? cleEmailChauffeur(email) : '';
+          if(_ke && (await gRest('GET', 'chauffeur_email/' + _ke))) { err.textContent='Un chauffeur existe déjà avec cet email.'; return; }
+          if(_tc && (await gRest('GET', 'chauffeur_tel/' + _tc))) { err.textContent='Un chauffeur existe déjà avec ce numéro de téléphone.'; return; }
+        } catch(e) {}
+      }
       if(!(window.firebase && typeof firebaseConfig !== 'undefined')) { err.textContent='Service de comptes indisponible. Réessayez.'; return; }
       err.style.color = '#2563eb'; err.textContent = 'Création du compte…';
       // 1) Compte de connexion (application secondaire : ne déconnecte pas le gérant)

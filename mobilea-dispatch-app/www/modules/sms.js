@@ -370,3 +370,92 @@ window.doSendSMSFromPopup = async function(count, client, destination, chauffeur
   showToast(`${sent} SMS envoyé(s)${failed>0?' • '+failed+' échec(s)':''}`);
 };
 
+// ── PAGE « SMS CHAUFFEURS » (15/12/2026) — réservée à l'ADMIN ───────────────
+// Envoi d'un SMS (Twilio) à tous les chauffeurs, à un seul, ou à une sélection.
+const SMSCH = { coche: {}, filtre: '', envoi: false };
+function smsChListe() {
+  return (D.chauffeurs || []).filter(function(c){ return c && !c.archived && !c.externe; })
+    .map(function(c){ return { id: c._id, nom: ((c.prenom || '') + ' ' + (c.nom || '')).trim() || '(sans nom)', soc: String(c.soc_nom || '').trim(), tel: smsChTel(c.tel) }; })
+    .sort(function(a, b){ return a.nom.localeCompare(b.nom, 'fr'); });
+}
+function smsChTel(t) {
+  let tel = String(t || '').trim().replace(/[\s\-\(\)\.]/g, '');
+  if (!tel) return '';
+  if (tel.startsWith('00')) tel = '+' + tel.slice(2);
+  if (/^0\d{9}$/.test(tel)) tel = '+33' + tel.slice(1);
+  if (!tel.startsWith('+')) tel = '+' + tel;
+  return /^\+\d{8,15}$/.test(tel) ? tel : '';
+}
+function smsChVisibles() {
+  const q = SMSCH.filtre.toLowerCase();
+  return smsChListe().filter(function(c){ return !q || (c.nom + ' ' + c.soc).toLowerCase().indexOf(q) >= 0; });
+}
+window.renderSmsChauffeurs = function() {
+  const root = document.getElementById('smsch-root'); if (!root) return;
+  if (!SESSION || SESSION.role !== 'admin') { root.innerHTML = '<div class="t-empty"><p>Page réservée à l\'administrateur.</p></div>'; return; }
+  const tous = smsChListe(), avecTel = tous.filter(function(c){ return c.tel; }).length;
+  root.innerHTML = '<div class="sec"><div class="sec-h"><div class="sec-t">💬 Envoyer un SMS aux chauffeurs</div><div style="font-size:12px;color:var(--muted)">' + tous.length + ' chauffeur(s), ' + avecTel + ' avec un numéro valide</div></div>'
+    + '<div style="padding:14px 16px">'
+    + '<div class="fld"><label>Message</label><textarea id="smsch-msg" rows="4" maxlength="600" placeholder="Votre message…" oninput="smsChCompteur()" style="width:100%;resize:vertical"></textarea></div>'
+    + '<div id="smsch-compteur" style="font-size:12px;color:var(--muted);margin:-4px 0 12px"></div>'
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">'
+    + '<input id="smsch-q" type="search" placeholder="Rechercher un chauffeur ou une société" oninput="smsChFiltrer(this.value)" style="flex:1;min-width:180px" maxlength="60">'
+    + '<button type="button" class="btn btn-s btn-sm" onclick="smsChCocherTout(true)">Tout cocher</button>'
+    + '<button type="button" class="btn btn-s btn-sm" onclick="smsChCocherTout(false)">Tout décocher</button></div>'
+    + '<div id="smsch-liste" style="border:1px solid var(--border);border-radius:10px;max-height:46vh;overflow:auto"></div>'
+    + '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px"><button type="button" id="smsch-btn" class="btn btn-p" onclick="smsChEnvoyer()"><i class="fas fa-paper-plane"></i> Envoyer</button><div id="smsch-bilan" style="font-size:13px;color:var(--muted)"></div></div>'
+    + '</div></div>';
+  smsChListeHtml(); smsChCompteur();
+};
+function smsChListeHtml() {
+  const box = document.getElementById('smsch-liste'); if (!box) return;
+  const L = smsChVisibles();
+  box.innerHTML = L.length ? L.map(function(c){
+    return '<label style="display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--border);cursor:' + (c.tel ? 'pointer' : 'default') + ';opacity:' + (c.tel ? '1' : '.55') + '">'
+      + '<input type="checkbox" data-id="' + E(c.id) + '"' + (SMSCH.coche[c.id] && c.tel ? ' checked' : '') + (c.tel ? '' : ' disabled') + ' onchange="smsChCocher(this)" style="width:17px;height:17px;flex-shrink:0">'
+      + '<div style="flex:1;min-width:0"><div style="font-weight:700;font-size:13px">' + E(c.nom) + '</div><div style="font-size:11.5px;color:var(--muted)">' + (c.tel ? E(c.tel) : 'Pas de numéro valide') + (c.soc ? ' · ' + E(c.soc) : '') + '</div></div>'
+      + '<span id="smsch-st-' + E(c.id) + '" style="font-size:11.5px;color:var(--muted);text-align:right;max-width:45%"></span></label>';
+  }).join('') : '<div style="padding:16px;font-size:13px;color:var(--muted)">Aucun chauffeur.</div>';
+  smsChBilan();
+}
+function smsChSelection() { return smsChListe().filter(function(c){ return c.tel && SMSCH.coche[c.id]; }); }
+function smsChBilan() {
+  const n = smsChSelection().length, b = document.getElementById('smsch-bilan'), btn = document.getElementById('smsch-btn');
+  if (b && !SMSCH.envoi) b.textContent = n ? n + ' chauffeur(s) sélectionné(s)' : 'Cochez un ou plusieurs chauffeurs.';
+  if (btn) btn.disabled = SMSCH.envoi || !n;
+}
+window.smsChCompteur = function() {
+  const t = (document.getElementById('smsch-msg') || {}).value || '', z = document.getElementById('smsch-compteur'); if (!z) return;
+  const accents = /[^\x00-\x7F]/.test(t.replace(/[éèàùìòÉç€£¥§¿¡ÄÖÑÜäöñüÅåÆæØøß\n]/g, ''));
+  const par = accents ? (t.length <= 70 ? 70 : 67) : (t.length <= 160 ? 160 : 153);
+  z.textContent = t.length + ' / 600 caractères' + (t.length ? ' · environ ' + Math.max(1, Math.ceil(t.length / par)) + ' SMS facturé(s) par chauffeur' : '');
+};
+window.smsChFiltrer = function(v) { SMSCH.filtre = String(v || '').trim(); smsChListeHtml(); };
+window.smsChCocher = function(el) { SMSCH.coche[el.getAttribute('data-id')] = !!el.checked; smsChBilan(); };
+window.smsChCocherTout = function(oui) { smsChVisibles().forEach(function(c){ if (c.tel) SMSCH.coche[c.id] = !!oui; }); smsChListeHtml(); };
+window.smsChEnvoyer = function() {
+  if (!SESSION || SESSION.role !== 'admin') { showToast('Réservé à l\'administrateur', true); return; }
+  if (SMSCH.envoi) return;
+  const msg = ((document.getElementById('smsch-msg') || {}).value || '').trim();
+  const sel = smsChSelection();
+  if (!msg) { showToast('Écrivez le message', true); return; }
+  if (!sel.length) { showToast('Cochez au moins un chauffeur', true); return; }
+  showConfirm('Envoyer ce SMS à ' + sel.length + ' chauffeur(s) ?', 'Chaque SMS est facturé par Twilio. L\'envoi ne peut pas être annulé.', async function(){
+    SMSCH.envoi = true; smsChBilan();
+    const b = document.getElementById('smsch-bilan'); let ok = 0, ko = 0;
+    for (let i = 0; i < sel.length; i++) {
+      const c = sel[i], st = document.getElementById('smsch-st-' + c.id);
+      if (b) b.textContent = 'Envoi ' + (i + 1) + ' / ' + sel.length + '…';
+      if (st) { st.textContent = '⏳ Envoi…'; st.style.color = 'var(--orange)'; }
+      let r; try { r = await sendTwilioSMS(c.tel, msg, false); } catch (e) { r = String(e && e.message || e); }
+      if (r === true) { ok++; SMSCH.coche[c.id] = false; if (st) { st.textContent = '✅ Envoyé'; st.style.color = 'var(--green)'; } }
+      else { ko++; if (st) { st.textContent = '❌ ' + ((typeof r === 'string' && r) ? r.slice(0, 80) : 'Échec'); st.style.color = 'var(--red)'; } }
+    }
+    SMSCH.envoi = false;
+    try { await addLog('SMS groupé aux chauffeurs : ' + ok + ' envoyé(s)' + (ko ? ', ' + ko + ' échec(s)' : '') + ' — « ' + msg.slice(0, 80) + (msg.length > 80 ? '…' : '') + ' »'); } catch (e) {}
+    if (b) b.textContent = ok + ' envoyé(s)' + (ko ? ' · ' + ko + ' échec(s) (restés cochés)' : '');
+    const btn = document.getElementById('smsch-btn'); if (btn) btn.disabled = !smsChSelection().length;
+    document.querySelectorAll('#smsch-liste input[type=checkbox]').forEach(function(x){ x.checked = !!SMSCH.coche[x.getAttribute('data-id')]; });
+    showToast(ok + ' SMS envoyé(s)' + (ko ? ' • ' + ko + ' échec(s)' : ''), !!ko && !ok);
+  });
+};
