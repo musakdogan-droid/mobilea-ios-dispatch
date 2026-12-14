@@ -51,6 +51,10 @@ function startMsgRefresh() {
   msgRefreshInterval = setInterval(async()=>{
     if(!cycleActif('msg', 120000)) return;
     // Si le listener temps réel marche, il a déjà tout à jour → zéro requête.
+    // CLIENT : si ses fils ont changé (nouveau chauffeur en cours), relancer l'écoute.
+    if(_messagesListenerRef && SESSION.role === 'client' && window._msgFilsCle && msgFilsClient().join('|') !== window._msgFilsCle) {
+      try { stopMessagesListener(); startMessagesListener(); } catch(e){}
+    }
     if(_messagesListenerRef) {
       const unread = (D.messages||[]).filter(m=>!m.read&&m.from!==SESSION.uid).length;
       const nb = document.getElementById('nb-msg');
@@ -59,7 +63,7 @@ function startMsgRefresh() {
     }
     // Fallback : listener KO → on refetch
     if(currentConv) await loadMessages(currentConv);
-    const allMsgs = (SESSION.role === 'chauffeur') ? await fbMessagesChauffeur() : await fbGet('messages');
+    const allMsgs = await fbMessagesPourMoi();
     if (Array.isArray(allMsgs) && (allMsgs.length > 0 || !D.messages || D.messages.length === 0)) {
       D.messages = allMsgs;
     }

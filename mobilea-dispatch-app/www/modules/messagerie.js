@@ -350,7 +350,7 @@ async function loadMessages(convId) {
   if (_messagesListenerRef && Array.isArray(D.messages) && D.messages.length) {
     allMsgs = D.messages;
   } else {
-    allMsgs = await fbGet('messages');
+    allMsgs = await fbMessagesPourMoi();
     // Protection anti-disparition : si fbGet renvoie vide mais qu'on avait un cache,
     // on retente avec un token frais, sinon on garde l'ancien état.
     if (Array.isArray(allMsgs) && allMsgs.length === 0
@@ -359,7 +359,7 @@ async function loadMessages(convId) {
         if (typeof fbInvalidate === 'function') fbInvalidate('messages');
         if (typeof getAuthToken === 'function') await getAuthToken(true);
       } catch(e){}
-      const retry = await fbGet('messages');
+      const retry = await fbMessagesPourMoi();
       if (Array.isArray(retry) && retry.length > 0) {
         D.messages = retry;
         allMsgs = retry;
