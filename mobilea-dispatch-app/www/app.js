@@ -9486,13 +9486,28 @@ document.addEventListener('DOMContentLoaded', function() {
 // ══════════════════════════════════════════════════════════════════════════
 window._promos = window._promos || {};
 function _promoCleanCode(s){ return (s||'').toUpperCase().replace(/[^A-Z0-9\-]/g,'').slice(0,40); }
+// Audit sécurité M7 : la LISTE des codes est réservée à la gestion (admin,
+// dispatch). Un client ne peut que vérifier UN code qu'il connaît (promoVerifier).
 async function loadPromos(){
+  if(!SESSION || (SESSION.role !== 'admin' && SESSION.role !== 'dispatch')) return window._promos;
   try {
     const r = await fetch(`${FB_URL}/settings/promos.json${authParam(await getAuthToken())}`);
+    if(!r.ok) return window._promos;
     const d = await r.json();
-    window._promos = d || {};
+    window._promos = (d && !d.error) ? d : {};
   } catch(e){}
   return window._promos;
+}
+// Renvoie le code promo demandé, null s'il n'existe pas, undefined si la
+// vérification n'a pas pu se faire (hors connexion, serveur injoignable).
+async function promoVerifier(code){
+  if(!code) return null;
+  try {
+    const r = await fetch(`${FB_URL}/settings/promos/${encodeURIComponent(code)}.json${authParam(await getAuthToken())}`);
+    if(!r.ok) return (r.status === 401 || r.status === 403) ? null : undefined;
+    const p = await r.json();
+    return (p && typeof p === 'object' && !p.error) ? p : null;
+  } catch(e){ return undefined; }
 }
 window.renderPromos = async function(){
   const box = document.getElementById('promo-list'); if(!box) return;
@@ -9570,8 +9585,8 @@ window.cbApplyPromo = async function(){
   const code=_promoCleanCode(el?el.value:'');
   window._cbPromo=null;
   if(!code){ if(res) res.innerHTML=''; return; }
-  if(!Object.keys(window._promos||{}).length) await loadPromos();
-  const p=window._promos[code];
+  const p = await promoVerifier(code);
+  if(p === undefined){ if(res) res.innerHTML='<span style="color:#e57373">Vérification impossible pour le moment, réessayez</span>'; return; }
   if(!p || p.actif===false){ if(res) res.innerHTML='<span style="color:#e57373">Code invalide ou expiré</span>'; return; }
   window._cbPromo={code:code,type:p.type,valeur:p.valeur};
   const gross=(typeof cbCurrentPrix!=='undefined'?cbCurrentPrix:0)||0;
