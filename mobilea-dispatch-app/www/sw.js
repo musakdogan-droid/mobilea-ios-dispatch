@@ -15,10 +15,28 @@ const DYNAMIC_MAX_ENTRIES = 60;
 // Depuis le 13/12/2026, app.js est découpé en modules : ils sont préchargés avec lui pour
 // que le hors-ligne garde un jeu de fichiers complet et cohérent. À CHAQUE nouveau module :
 // l'ajouter ici ET changer JEU_FICHIERS (cela relance le préchargement chez les utilisateurs).
-const JEU_FICHIERS = '2026-12-14-14-modules';
+const JEU_FICHIERS = '2026-12-14-32-modules';
 const PRECACHE_URLS = [
   '/index.html',
   '/app.js',
+  '/modules/tableaux-de-bord.js',
+  '/modules/dispatch-vues.js',
+  '/modules/dispatch-actions.js',
+  '/modules/course-prix.js',
+  '/modules/chauffeurs-vehicules.js',
+  '/modules/documents.js',
+  '/modules/bilan-carbone.js',
+  '/modules/facturation-rapports.js',
+  '/modules/app-chauffeur.js',
+  '/modules/messagerie.js',
+  '/modules/attribution-auto.js',
+  '/modules/dispatch-selection.js',
+  '/modules/portail-client.js',
+  '/modules/tarification.js',
+  '/modules/reservation-immediate.js',
+  '/modules/cartes-gps.js',
+  '/modules/sms.js',
+  '/modules/historique-reglages.js',
   '/modules/rapport-vitesse.js',
   '/modules/export-transferts.js',
   '/modules/gerant-prive.js',
