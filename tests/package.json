@@ -1,0 +1,6 @@
+{
+  "name": "mobilea-tests",
+  "private": true,
+  "description": "Outils des tests de non-régression MOBILEA (jamais déployés avec le site)",
+  "dependencies": { "acorn": "^8.14.0", "leaflet": "1.9.4", "xlsx": "0.18.5" }
+}
