@@ -108,9 +108,14 @@ function getClientInfo(clientName) {
 // Charge les couleurs enregistrées depuis Firebase (settings/clientColors).
 async function loadClientColors() {
   try {
-    const rows = await fbGet('settings');
-    const row = rows.find(r => r._id === 'clientColors');
-    CUSTOM_CLIENT_COLORS = (row && row.data) ? row.data : {};
+    // Audit sécurité M7 : on ne lit plus tout le dossier « settings », seulement
+    // les couleurs (settings/clientColors → { data: { CLIENT: {...} } }).
+    fbInvalidate('settings/clientColors');
+    const rows = await fbGet('settings/clientColors');
+    const row = rows.find(r => r._id === 'data');
+    let coul = {};
+    if(row) { coul = Object.assign({}, row); delete coul._id; }
+    CUSTOM_CLIENT_COLORS = coul;
   } catch(e) { CUSTOM_CLIENT_COLORS = {}; }
 }
 
