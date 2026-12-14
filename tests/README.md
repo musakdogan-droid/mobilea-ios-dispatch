@@ -47,6 +47,8 @@ Durée : environ 15 minutes. Le bilan final liste chaque test en `OK` ou `À REG
 | `parcours-14-export-transferts.py` | Extraction Excel des transferts |
 | `parcours-15-rapport-vitesse.py` | Rapport vitesse par chauffeur |
 | `parcours-16-toutes-pages.py` | Toutes les pages de 6 types de compte, carte, points de vitesse, SMS |
+| `parcours-17-messages-client.py` | Messages : ce que chaque compte lit et voit, avec les règles actuelles et futures |
+| `essais-regles-lot1.js` | Essais des règles Firebase du lot 1 sur une base fictive (`node tests/essais-regles-lot1.js`) |
 | `analyse-*.js` | Outils d'analyse du code (dépendances, cohérence garde-fou / index.html, doublons de noms) |
 | `outil-faux-firebase.js` | Le faux Firebase utilisé par les tests |
 | `outil-definitions.json` | Liste des fonctions qui doivent toujours exister |

@@ -17,7 +17,7 @@ else:
     subprocess.run(['tar', '-x', '-C', tmp], input=arc, check=True)
 DEUX = ['test-non-regression.py', 'parcours-03-rapport-ca.py', 'parcours-04-import-excel.py', 'parcours-05-securite-rgpd.py', 'parcours-06.py',
         'parcours-07.py', 'parcours-08.py', 'parcours-09.py', 'parcours-11-stripe.py', 'parcours-12-gerant-excel.py', 'parcours-13-gerant-prive.py',
-        'parcours-14-export-transferts.py', 'parcours-15-rapport-vitesse.py', 'parcours-16-toutes-pages.py', 'reseau-lent.py']
+        'parcours-14-export-transferts.py', 'parcours-15-rapport-vitesse.py', 'parcours-16-toutes-pages.py', 'parcours-17-messages-client.py', 'reseau-lent.py']
 UN = ['garde-fou.py', 'hors-ligne.py']
 bilan = []
 for nom in DEUX + UN:
