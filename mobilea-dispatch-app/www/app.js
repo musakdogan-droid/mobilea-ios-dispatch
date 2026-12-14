@@ -544,6 +544,35 @@ async function fbMessagesChauffeur() {
   if(res.every(function(r){ return r === null; })) return fbGet('messages');
   return _fusionParId(res).sort(function(a,b){ return new Date(a.at||0) - new Date(b.at||0); });
 }
+// Fils de messages d'un CLIENT (14/12/2026) : son fil avec le support
+// (client_<clé>) et le fil drv_<id> du chauffeur de chacune de ses courses en
+// cours. Avant : le client téléchargeait TOUS les messages de tout le monde.
+function msgFilsClient(courses) {
+  const key = String((SESSION && (SESSION.uid || SESSION.name)) || 'inconnu').replace(/[^a-zA-Z0-9_-]/g,'_');
+  const fils = ['client_' + key];
+  const ACTIFS = ['acceptee','en_route','sur_place','onboard'];
+  (courses || D.courses || []).forEach(function(c){
+    if(!c || ACTIFS.indexOf(c.statut) < 0) return;
+    let id = c.chauffeurId;
+    if(!id && c.chauffeur) { const ch = (D.chauffeurs||[]).find(function(x){ return x.prenom+' '+x.nom === c.chauffeur; }); if(ch) id = ch._id; }
+    if(id && fils.indexOf('drv_' + id) < 0) fils.push('drv_' + id);
+  });
+  return fils;
+}
+// Messages d'un client : ses fils seulement. Si toutes les lectures filtrées
+// échouent, on retombe sur la lecture complète, comme avant.
+async function fbMessagesClient(courses) {
+  const fils = msgFilsClient(courses);
+  const res = await Promise.all(fils.map(function(cv){ return fbQueryEq('messages', 'conv', cv); }));
+  if(res.every(function(r){ return r === null; })) return fbGet('messages');
+  return _fusionParId(res).sort(function(a,b){ return new Date(a.at||0) - new Date(b.at||0); });
+}
+// Messages de la session en cours, selon son rôle (secours de la messagerie).
+function fbMessagesPourMoi() {
+  if(SESSION && SESSION.role === 'chauffeur') return fbMessagesChauffeur();
+  if(SESSION && SESSION.role === 'client') return fbMessagesClient();
+  return fbGet('messages');
+}
 // Fiches chauffeurs pour un chauffeur : la sienne seulement (un gérant garde
 // la liste complète, rechargée au plus toutes les 30 min, + sa fiche à jour).
 async function fbChauffeursPourChauffeur() {
@@ -908,9 +937,12 @@ function startMessagesListener() {
     // CHAUFFEUR : seulement ses 2 fils (support_drv_<id> et drv_<id>) au lieu
     // de TOUS les messages de tout le monde (coût et confidentialité).
     const _drvMsgId = (SESSION.role === 'chauffeur') ? SESSION.chauffeurId : null;
+    // CLIENT : seulement ses fils (support + chauffeurs de ses courses en cours).
+    const _cliFils = (SESSION.role === 'client') ? msgFilsClient() : null;
+    window._msgFilsCle = _cliFils ? _cliFils.join('|') : null;
     let _arrDepuisSnap;
-    if(_drvMsgId) {
-      const fils = ['support_drv_' + _drvMsgId, 'drv_' + _drvMsgId];
+    if(_drvMsgId || _cliFils) {
+      const fils = _drvMsgId ? ['support_drv_' + _drvMsgId, 'drv_' + _drvMsgId] : _cliFils;
       const seaux = {};
       window._msgFilsRefs = [];
       let _cbCommun = null;
@@ -976,7 +1008,7 @@ function startMessagesListener() {
       }
       window._msgListenerPret = true;
     };
-    if(_drvMsgId) {
+    if(_drvMsgId || _cliFils) {
       _arrDepuisSnap(_traiterMessages);
       console.log('🔊 Écoute de mes conversations active');
       return;
@@ -2159,7 +2191,7 @@ async function loadAll() {
         courses = await fbGetCoursesClient(_cuid);
         if(courses === null) courses = D.courses || []; // échec réseau : on garde l'existant
       }
-      const messages = SESSION.isGClient ? [] : await fbGet('messages');
+      const messages = SESSION.isGClient ? [] : await fbMessagesClient(courses);
       D.courses = (courses||[]).sort((a,b) => new Date(b.datetime||0) - new Date(a.datetime||0));
       // Anti-écrasement : garde l'ancien état si fbGet renvoie vide (token expiré, coupure)
       D.messages = (Array.isArray(messages) && messages.length > 0) ? messages : (D.messages || []);
@@ -2185,6 +2217,8 @@ async function loadAll() {
           return false;
         });
       }
+      // Messages : si les fils du client ont changé (chauffeur d'une course en cours), relancer l'écoute sur les bons fils.
+      try { if(_messagesListenerRef && window._msgFilsCle && msgFilsClient().join('|') !== window._msgFilsCle) { stopMessagesListener(); startMessagesListener(); } } catch(e){}
       D.chauffeurs = []; D.clients = []; D.tarifs = []; D.vehicules = []; D.logs = [];
       D.dispatch_accounts = []; D.client_accounts = []; D.factures_chauffeurs = [];
 
