@@ -80,16 +80,38 @@ function JA(str) {
 // dans la base en contournant l'app) ne peut donc plus devenir une balise
 // HTML ni un script dans l'écran de l'admin, même à un endroit où l'affichage
 // aurait oublié d'échapper le texte.
+// Renfort du 14/12/2026 (audit cyberattaques) : un texte fabriqué pour sortir
+// d'un attribut ou d'un bouton (guillemet suivi de « onclick= », de
+// « javascript: » ou d'une fin d'appel « '); ») perd ses guillemets droits,
+// remplacés par des guillemets typographiques inoffensifs. Une ligne dont la
+// CLÉ elle-même est piégée est écartée. Un texte normal (« L'Haÿ-les-Roses »,
+// « O'Brien ») n'est pas touché.
+const _FB_PIEGE = /(\bon[a-z]{3,}\s*=|javascript\s*:|['"`]\s*\)\s*[;,+]|['"`]\s*[;+]\s*[A-Za-z_$][\w$.]*\s*\()/i;
+function fbTexteSur(s) {
+  if (s.indexOf('<') >= 0) s = s.replace(/</g, '\u2039');
+  if ((s.indexOf('"') >= 0 || s.indexOf("'") >= 0 || s.indexOf('`') >= 0) && _FB_PIEGE.test(s)) s = s.replace(/"/g, '\u201d').replace(/['`]/g, '\u2019');
+  return s;
+}
+function fbCleSure(k) { return !(/[<>"'`\\]/.test(k) && /[()=;]/.test(k)); }
 function fbNeutre(v, prof) {
-  if (typeof v === 'string') return v.indexOf('<') >= 0 ? v.replace(/</g, '\u2039') : v;
+  if (typeof v === 'string') return fbTexteSur(v);
   if (v && typeof v === 'object' && (prof || 0) < 14) {
     for (const k in v) {
+      if (typeof k === 'string' && !Array.isArray(v) && !fbCleSure(k)) { try { delete v[k]; } catch(e){} continue; }
       const x = v[k];
-      if (typeof x === 'string') { if (x.indexOf('<') >= 0) v[k] = x.replace(/</g, '\u2039'); }
+      if (typeof x === 'string') { const y = fbTexteSur(x); if (y !== x) v[k] = y; }
       else if (x && typeof x === 'object') fbNeutre(x, (prof || 0) + 1);
     }
   }
   return v;
+}
+// Export CSV : une cellule qui commence par = + - @ serait exécutée comme une
+// formule par Excel (injection de formule). On la préfixe d'une apostrophe,
+// sauf s'il s'agit d'un simple nombre négatif.
+function csvSur(v) {
+  let s = String(v == null ? '' : v);
+  if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+([.,]\d+)?$/.test(s)) s = "'" + s;
+  return s;
 }
 (function(){
   try {
@@ -743,7 +765,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-14-m5';
+const APP_JEU = '2026-12-14-m6';
 function chBattementCoeur() {
   const id = SESSION && SESSION.chauffeurId; if(!id) return;
   const now = Date.now();
@@ -858,7 +880,7 @@ function cliEcouteCourses() {
   req.forEach(function(r, i){
     const q = window.fbDB.ref('courses').orderByChild(r[0]).equalTo(r[1]);
     q.on('value', function(snap){
-      const v = snap.val() || {};
+      const v = fbNeutre(snap.val()) || {};
       parReq[i] = Object.keys(v).map(function(k){ return Object.assign({ _id: k }, v[k]); });
       if (!q._mblOk) { q._mblOk = true; ok++; if (ok >= 1) window._cliEcouteOK = true; }
       publier();
@@ -4547,7 +4569,7 @@ function buildClientDrop(filter) {
     : D.clients;
   const rows = list.slice(0,8).map(c=>{
     const av=(c.nom||'?').slice(0,2).toUpperCase();
-    return `<div class="drv-opt" onmousedown="selClient('${E(c.nom)}','${E(c.tel||'')}')">
+    return `<div class="drv-opt" onmousedown="selClient('${JA(c.nom)}','${JA(c.tel||'')}')">
       <div class="av" style="background:linear-gradient(135deg,var(--blue),var(--purple))">${av}</div>
       ${E(c.nom)} ${c.tel?`<span style="font-size:10px;color:var(--muted);margin-left:4px">${E(c.tel)}</span>`:''}
       <span class="bdg bdg-muted" style="margin-left:auto;font-size:9px">${c.type||'standard'}</span>
@@ -5362,7 +5384,7 @@ window.saveChauffeur = async function() {
   const password = document.getElementById('ch-password')?.value.trim() || '';
   const editId = document.getElementById('ch-edit-id').value;
   if(!prenom){showToast('Prénom obligatoire',true);return;}
-  if(password && password.length < 6){showToast('Le mot de passe doit faire min. 6 caractères',true);return;}
+  if(password && password.length < 8){showToast('Le mot de passe doit faire min. 8 caractères',true);return;}
   if(password && !email){showToast('Email requis pour créer le mot de passe',true);return;}
   if(email && !isValidEmail(email)){showToast('Format email invalide',true);return;}
   if(email) {
@@ -5490,7 +5512,7 @@ window.inviteChauffeurByEmail = async function() {
   while(!window.fbAuth && tries < 15) { await new Promise(r=>setTimeout(r,200)); tries++; }
   if(!window.fbAuth){showToast('Service indisponible',true);return;}
   // Créer le compte avec un mot de passe temporaire aléatoire, puis envoyer le reset
-  const tempPass = 'Temp'+Math.random().toString(36).slice(2,10)+'!';
+  const tempPass = 'Tmp-' + Array.from(crypto.getRandomValues(new Uint8Array(12))).map(function(b){ return b.toString(16).padStart(2, '0'); }).join('') + '!';
   try {
     if(window.firebase) {
       const secApp = firebase.initializeApp(firebaseConfig, 'SecInv_'+Date.now());
@@ -5835,7 +5857,7 @@ function docsResumeSocHtml(soc) {
   else if (!window._docsChargeSt) { window._docsChargeSt = true; docsChargerTout().then(function(){ window._docsChargeSt = false; try { renderSoustraitants(); } catch (e) {} }); }
   return '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px dashed var(--border2)">'
     + '<span style="font-size:12px;font-weight:700">📄 Documents :</span>' + res
-    + '<button class="btn btn-s btn-xs" style="margin-left:auto" onclick="docsOuvrirSoc(\'' + E(soc).replace(/'/g, '&#39;') + '\')">Gérer les documents</button></div>';
+    + '<button class="btn btn-s btn-xs" style="margin-left:auto" onclick="docsOuvrirSoc(\'' + JA(soc) + '\')">Gérer les documents</button></div>';
 }
 window.docsResumeSocHtml = docsResumeSocHtml;
 function docsFenetre(id, titre, corps) {
@@ -7069,7 +7091,7 @@ async function renderPointage() {
         <td style="font-size:12px">${E(p.vehiculeLabel||'—')}</td>
         <td style="font-size:11px;color:var(--muted)">${E(p.note||'')}</td>
         <td style="font-size:10px;color:var(--muted)">${E(p.saisiPar||'—')}</td>
-        <td style="display:flex;gap:4px"><button class="btn btn-g btn-xs" onclick="editPointage('${p._id}')" title="Modifier les heures" aria-label="Modifier les heures"><i class="fas fa-edit" aria-hidden="true"></i></button><button class="btn btn-d btn-xs" onclick="delPointage('${p._id}','${E(p.chauffeurNom||'')}')" aria-label="Supprimer"><i class="fas fa-trash" aria-hidden="true"></i></button></td>
+        <td style="display:flex;gap:4px"><button class="btn btn-g btn-xs" onclick="editPointage('${p._id}')" title="Modifier les heures" aria-label="Modifier les heures"><i class="fas fa-edit" aria-hidden="true"></i></button><button class="btn btn-d btn-xs" onclick="delPointage('${p._id}','${JA(p.chauffeurNom||'')}')" aria-label="Supprimer"><i class="fas fa-trash" aria-hidden="true"></i></button></td>
       </tr>`;
     }).join('') : '<tr><td colspan="8" style="text-align:center;padding:20px;color:var(--muted)">Aucun pointage ce jour</td></tr>';
   }
@@ -7437,7 +7459,7 @@ function renderVehicules() {
         <div style="background:var(--dark);border-radius:var(--r-xs);padding:8px;border:1px solid var(--border);text-align:center"><div class="fw7 ff-syne" style="font-size:14px;color:${isOld?'var(--orange)':'var(--gold)'}">${v.annee||'—'}</div><div style="font-size:9px;color:var(--muted)">Année ${age?'('+age+' ans)':''}</div></div>
         <div style="background:var(--dark);border-radius:var(--r-xs);padding:8px;border:1px solid var(--border);text-align:center"><div class="text-gold fw7 ff-syne" style="font-size:14px">${v.km?parseInt(v.km).toLocaleString('fr-FR'):'-'}</div><div style="font-size:9px;color:var(--muted)">Km</div></div>
       </div>
-      <div style="font-size:11px;color:var(--muted2);margin-bottom:10px">👤 ${v.chauffeur||'Non assigné'}</div>
+      <div style="font-size:11px;color:var(--muted2);margin-bottom:10px">👤 ${E(v.chauffeur||'Non assigné')}</div>
       ${(()=>{ const r=co2ResumeVehicule(v); const mo=co2MotoNom(v.motorisation); const conso=[v.consoL?String(v.consoL).replace('.',',')+' L/100':'', v.consoKwh?String(v.consoKwh).replace('.',',')+' kWh/100':''].filter(Boolean).join(' + ');
         return `<div style="font-size:11px;margin-bottom:10px;padding:7px 9px;border-radius:var(--r-xs);background:rgba(34,197,94,0.07);border:1px solid rgba(34,197,94,0.25)">
           <div>${mo?E(mo):'<span style="color:var(--orange)">Motorisation à renseigner</span>'}${conso?' · '+E(conso):''}</div>
@@ -8301,7 +8323,7 @@ function renderTarifs() {
   g.innerHTML=Object.entries(byClient).map(([clientName, tarifs])=>`
     <div style="background:var(--card2);border:1px solid var(--border);border-radius:var(--r-sm);overflow:hidden">
       <div style="padding:10px 14px;background:linear-gradient(135deg,rgba(130,50,160,0.3),rgba(130,50,160,0.1));border-bottom:1px solid var(--border)">
-        <div style="font-family:'Inter',sans-serif;font-size:13px;font-weight:800;color:#d4a0f0;letter-spacing:1px">${clientName}</div>
+        <div style="font-family:'Inter',sans-serif;font-size:13px;font-weight:800;color:#d4a0f0;letter-spacing:1px">${E(clientName)}</div>
       </div>
       ${tarifs.map(t=>`
         <div style="padding:10px 14px;border-bottom:1px solid var(--border)">
@@ -9116,7 +9138,7 @@ window.doClientSignup = async function() {
   const err=document.getElementById('cl-err');
   err.style.color=''; err.textContent='';
   if(!prenom||!nom||!tel||!email||!pass){err.textContent='Tous les champs sont obligatoires';return;}
-  if(pass.length<6){err.textContent='Mot de passe min. 6 caractères';return;}
+  if(pass.length<8){err.textContent='Mot de passe min. 8 caractères';return;}
   if(pass!==pass2){err.textContent='Les mots de passe ne correspondent pas';return;}
   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){err.textContent='Email invalide';return;}
   let tries=0;
@@ -9188,7 +9210,7 @@ window.doClientSignup = async function() {
     document.getElementById('login').style.display = 'none';
     await startApp();
   } catch(e) {
-    if(e.code==='auth/weak-password') err.textContent='Mot de passe trop faible (min. 6 caractères)';
+    if(e.code==='auth/weak-password') err.textContent='Mot de passe trop faible (min. 8 caractères)';
     else if(e.code==='auth/invalid-email') err.textContent='Email invalide';
     else if(e.code==='auth/network-request-failed') err.textContent='Erreur réseau. Vérifiez votre connexion.';
     else err.textContent='Erreur : '+e.message;
@@ -9753,7 +9775,7 @@ window.renderPromos = async function(){
     return '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;background:var(--card2);border:1px solid var(--border);border-radius:var(--r-sm);margin-bottom:8px">'
       + '<div><div style="font-size:13px;font-weight:700">'+(p.actif===false?'⚪':'🟢')+' '+E(code)+'</div>'
       + '<div style="font-size:11px;color:var(--muted2);margin-top:2px">Remise '+val+(p.actif===false?' · inactif':'')+'</div></div>'
-      + '<button onclick="deletePromo(\''+E(code)+'\')" style="padding:6px 10px;background:rgba(231,76,60,0.12);border:1px solid rgba(231,76,60,0.4);border-radius:6px;color:#e74c3c;font-size:11px;font-weight:600;cursor:pointer">Suppr</button>'
+      + '<button onclick="deletePromo(\''+JA(code)+'\')" style="padding:6px 10px;background:rgba(231,76,60,0.12);border:1px solid rgba(231,76,60,0.4);border-radius:6px;color:#e74c3c;font-size:11px;font-weight:600;cursor:pointer">Suppr</button>'
       + '</div>';
   }).join('');
 };
@@ -11030,7 +11052,7 @@ window.saveClientAccount=async function(){
   if(editId){
     const estPartenaire = document.getElementById('ca-partner')?.checked === true;
     const compte = (D.client_accounts||[]).find(x=>x._id===editId) || {};
-    if(pass && pass.length<6){showToast('Min. 6 caractères',true);return;}
+    if(pass && pass.length<8){showToast('Min. 8 caractères',true);return;}
     const update={prenom,nom,societe,email,tel,updatedAt:new Date().toISOString()};
     // IMPORTANT : le mot de passe ne doit JAMAIS être stocké tel quel dans la
     // fiche (update.pass) — ça ne change pas le vrai mot de passe de connexion
@@ -11104,7 +11126,7 @@ window.saveClientAccount=async function(){
     if(!email||!isValidEmail(email)){showToast('Email valide requis (format: nom@domaine.com)',true);return;}
     const _conflit = emailConflitRole(email, 'client', null);
     if(_conflit){showToast(`Cet email est déjà utilisé par un compte ${_conflit}. Utilisez une autre adresse.`,true);return;}
-    if(pass.length<6){showToast('Min. 6 caractères',true);return;}
+    if(pass.length<8){showToast('Min. 8 caractères',true);return;}
     const existing=await fbGet('client_accounts');
     if(existing.find(a=>a.user===user)){showToast('Identifiant déjà utilisé',true);return;}
     // Créer le compte Firebase Auth — on récupère l'UID (nécessaire pour poser
@@ -11898,7 +11920,7 @@ function renderComptes() {
   const tb=document.getElementById('tb-comptes');if(!tb)return;
   if(!D.dispatch_accounts.length){tb.innerHTML=`<tr><td colspan="5" class="t-empty"><i class="fas fa-users-cog"></i><p>Aucun compte dispatch</p></td></tr>`;return;}
   tb.innerHTML=D.dispatch_accounts.map(d=>`<tr>
-    <td><strong>${d.user||'—'}</strong> ${d.role==='admin'?'<span style="background:var(--gold-dim);color:var(--gold);font-size:10px;font-weight:700;padding:2px 8px;border-radius:10px;margin-left:5px">👑 ADMIN</span>':'<span style="background:var(--blue-dim);color:var(--blue);font-size:10px;font-weight:700;padding:2px 8px;border-radius:10px;margin-left:5px">📋 Dispatch</span>'}</td>
+    <td><strong>${E(d.user||'—')}</strong> ${d.role==='admin'?'<span style="background:var(--gold-dim);color:var(--gold);font-size:10px;font-weight:700;padding:2px 8px;border-radius:10px;margin-left:5px">👑 ADMIN</span>':'<span style="background:var(--blue-dim);color:var(--blue);font-size:10px;font-weight:700;padding:2px 8px;border-radius:10px;margin-left:5px">📋 Dispatch</span>'}</td>
     <td>${E(d.nom||'—')}</td>
     <td style="font-size:11px;color:var(--muted)">${d.createdAt?new Date(d.createdAt).toLocaleDateString('fr-FR'):'—'}</td>
     <td style="font-size:11px;color:var(--muted)">${d.updatedAt?'Modifié '+new Date(d.updatedAt).toLocaleDateString('fr-FR'):'—'}</td>
@@ -11965,7 +11987,7 @@ window.saveDispatchAccount = async function() {
     const ancienEmail = (avant?.email||'').toLowerCase();
     const update = { nom, role, email, blocked: document.getElementById('da-blocked')?.checked||false, canAddDrivers: document.getElementById('da-can-add-drivers')?.checked||false, canAssignVans: document.getElementById('da-can-assign-vans')?.checked||false, updatedAt: new Date().toISOString() };
     if(pass) {
-      if(pass.length < 6){showToast('Mot de passe min. 6 caractères',true);return;}
+      if(pass.length < 8){showToast('Mot de passe min. 8 caractères',true);return;}
       update.pass = pass;
     }
     // Si l'email OU le mot de passe change, il faut AUSSI mettre à jour le compte
@@ -12012,7 +12034,7 @@ window.saveDispatchAccount = async function() {
     if(!email||!isValidEmail(email)){showToast('Email valide requis (format: nom@domaine.com)',true);return;}
     const _cfd = emailConflitRole(email, 'dispatch', null);
     if(_cfd){showToast(`Cet email est déjà utilisé par un compte ${_cfd}. Utilisez une autre adresse.`,true);return;}
-    if(pass.length<6){showToast('Mot de passe min. 6 caractères',true);return;}
+    if(pass.length<8){showToast('Mot de passe min. 8 caractères',true);return;}
     if(D.dispatch_accounts.find(d=>d.user===user)){showToast('Identifiant déjà utilisé',true);return;}
 
     // Créer le compte Firebase Auth via une instance secondaire
@@ -12143,11 +12165,15 @@ async function syncToLogipax(course, action) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 25000);
   try {
+    // Jeton de la personne connectée : le service LogiPax refuse les appels anonymes.
+    let _lpJeton = null;
+    try { _lpJeton = (window.fbAuth && window.fbAuth.currentUser) ? await window.fbAuth.currentUser.getIdToken() : null; } catch(e){}
     const r = await fetch(LOGIPAX_SYNC_URL, {
       method: 'POST',
       signal: ctrl.signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        idToken: _lpJeton,
         action: action || 'update',
         course: {
           numBon: course.logipaxNumBon || null,
