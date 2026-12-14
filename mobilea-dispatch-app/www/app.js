@@ -765,9 +765,115 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-14-m6';
+const APP_JEU = '2026-12-15-a1';
+// ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
+// /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
+// est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
+// la déconnexion, ou par l'admin (fiche chauffeur > « Libérer »).
+function telCle(t) { const d = String(t || '').replace(/\D/g, ''); return d.length >= 9 ? d.slice(-9) : ''; }
+function appareilId() {
+  try {
+    let v = localStorage.getItem('mobilea_appareil_id');
+    if(!v || v.length < 16) { v = 'ap_' + Array.from(crypto.getRandomValues(new Uint8Array(16))).map(function(b){ return b.toString(16).padStart(2, '0'); }).join(''); localStorage.setItem('mobilea_appareil_id', v); }
+    return v;
+  } catch(e) { if(!window._apIdTmp) window._apIdTmp = 'ap_tmp_' + Date.now().toString(36) + Math.floor(Math.random()*1e9).toString(36); return window._apIdTmp; }
+}
+function appareilNom() {
+  const ua = navigator.userAgent || '';
+  const quoi = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Ordinateur Windows' : /Mac/.test(ua) ? 'Mac' : 'Appareil';
+  let natif = false; try { natif = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()); } catch(e){}
+  return quoi + (natif ? ' (application)' : ' (navigateur)');
+}
+async function appareilLire(uid, token) {
+  try {
+    const r = await fetch(`${FB_URL}/appareil_actif/${uid}.json${authParam(token)}`);
+    if(!r.ok) return { ok:false };
+    return { ok:true, val: await r.json() };
+  } catch(e) { return { ok:false }; }
+}
+async function appareilEcrire(uid, token) {
+  try {
+    const r = await fetch(`${FB_URL}/appareil_actif/${uid}.json${authParam(token)}`, { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ id: appareilId(), at: new Date().toISOString(), nom: appareilNom() }) });
+    if(r.ok) { try { localStorage.setItem('mobilea_appareil_pris', uid); } catch(e){} }
+    return r.ok;
+  } catch(e) { return false; }
+}
+// À la connexion : 'ok' (compte libre ou déjà sur cet appareil), 'autre' (ouvert
+// ailleurs → refus), 'inconnu' (lecture impossible : on ne bloque pas).
+async function appareilPrendre() {
+  try {
+    const u = window.fbAuth && window.fbAuth.currentUser; if(!u) return 'inconnu';
+    const token = await u.getIdToken();
+    const l = await appareilLire(u.uid, token); if(!l.ok) return 'inconnu';
+    if(l.val && l.val.id && l.val.id !== appareilId()) return 'autre';
+    await appareilEcrire(u.uid, token);
+    return 'ok';
+  } catch(e) { return 'inconnu'; }
+}
+// Session ouverte : vérification au plus une fois par minute.
+async function appareilVerifier() {
+  try {
+    if(!SESSION || SESSION.role !== 'chauffeur' || navigator.onLine === false) return;
+    const now = Date.now(); if(window._apVerifAt && now - window._apVerifAt < 60000) return; window._apVerifAt = now;
+    const u = window.fbAuth && window.fbAuth.currentUser; if(!u) return;
+    const token = await u.getIdToken();
+    const l = await appareilLire(u.uid, token); if(!l.ok) return;
+    let pris = ''; try { pris = localStorage.getItem('mobilea_appareil_pris') || ''; } catch(e){}
+    const dehors = function(msg){ try { localStorage.removeItem('mobilea_appareil_pris'); } catch(e){} if(typeof chDeconnexionForcee === 'function') chDeconnexionForcee(msg); else { try { doLogout(true); } catch(e){} } };
+    if(l.val && l.val.id && l.val.id !== appareilId()) { dehors('🔒 Ce compte est ouvert sur un autre appareil. Vous avez été déconnecté ici.'); return; }
+    if(!l.val) {
+      if(pris === u.uid) { dehors('🔒 L\'administrateur a libéré ce compte. Reconnectez-vous.'); return; }
+      await appareilEcrire(u.uid, token);          // session ouverte avant la mise en place : cet appareil prend le compte
+    }
+  } catch(e) {}
+}
+// À la déconnexion : on libère le compte, seulement s'il est bien sur cet appareil.
+function appareilLiberer() {
+  try {
+    const u = window.fbAuth && window.fbAuth.currentUser; if(!u) return;
+    let pris = ''; try { pris = localStorage.getItem('mobilea_appareil_pris') || ''; } catch(e){}
+    if(pris !== u.uid) return;
+    try { localStorage.removeItem('mobilea_appareil_pris'); } catch(e){}
+    const uid = u.uid, moi = appareilId();
+    u.getIdToken().then(async function(token){
+      const l = await appareilLire(uid, token);
+      if(l.ok && l.val && l.val.id === moi) { try { await fetch(`${FB_URL}/appareil_actif/${uid}.json${authParam(token)}`, { method:'DELETE', keepalive:true }); } catch(e){} }
+    }).catch(function(){});
+  } catch(e) {}
+}
+// ADMIN : état de l'appareil dans la fiche chauffeur + bouton « Libérer ».
+async function appareilAfficherAdmin(ch) {
+  const z = document.getElementById('ch-appareil'); if(!z) return;
+  z.innerHTML = '';
+  if(!ch || !ch.uid || !SESSION || SESSION.role !== 'admin') return;
+  z.innerHTML = '<div style="font-size:12px;color:var(--muted)">Appareil connecté : vérification…</div>';
+  let l = { ok:false }; try { l = await appareilLire(ch.uid, await getAuthToken()); } catch(e){}
+  if((document.getElementById('ch-edit-id')||{}).value !== ch._id) return;      // la fenêtre a changé entre-temps
+  if(!l.ok) { z.innerHTML = '<div style="font-size:12px;color:var(--muted)">Appareil connecté : information indisponible.</div>'; return; }
+  if(!l.val || !l.val.id) { z.innerHTML = '<div style="font-size:12px;color:var(--muted)">📱 Aucun appareil connecté sur ce compte.</div>'; return; }
+  let quand = ''; try { quand = new Date(l.val.at).toLocaleString('fr-FR', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }); } catch(e){}
+  z.innerHTML = '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--card2)">'
+    + '<div style="flex:1;min-width:180px;font-size:12.5px">📱 <strong>Compte ouvert sur : ' + E(l.val.nom || 'un appareil') + '</strong><br><span style="color:var(--muted)">depuis le ' + E(quand) + ' — un autre appareil ne peut pas se connecter.</span></div>'
+    + '<button type="button" class="btn btn-s btn-sm" onclick="appareilLibererAdmin(\'' + JA(ch._id) + '\')">🔓 Libérer le compte</button></div>';
+}
+window.appareilLibererAdmin = function(ficheId) {
+  if(!SESSION || SESSION.role !== 'admin') { showToast('Réservé à l\'administrateur', true); return; }
+  const ch = (D.chauffeurs||[]).find(function(c){ return c._id === ficheId; }); if(!ch || !ch.uid) return;
+  const nom = ((ch.prenom||'') + ' ' + (ch.nom||'')).trim();
+  showConfirm('Libérer le compte de ' + nom + ' ?', 'L\'appareil actuel sera déconnecté et le chauffeur pourra se connecter sur un autre appareil.', async function(){
+    try {
+      const r = await fetch(`${FB_URL}/appareil_actif/${ch.uid}.json${authParam(await getAuthToken())}`, { method:'DELETE' });
+      if(!r.ok) { showToast('Libération impossible (refus du serveur)', true); return; }
+      try { await addLog('Compte libéré (appareil) : ' + nom); } catch(e){}
+      showToast('Compte libéré ✓');
+      appareilAfficherAdmin(ch);
+    } catch(e) { showToast('Libération impossible. Vérifiez la connexion.', true); }
+  });
+};
+
 function chBattementCoeur() {
   const id = SESSION && SESSION.chauffeurId; if(!id) return;
+  try { appareilVerifier(); } catch(e){}
   const now = Date.now();
   if(!window._hbPubAt || now - window._hbPubAt >= 30000) {
     window._hbPubAt = now;
@@ -824,6 +930,23 @@ async function majIndexChauffeurs(force) {
         Object.keys(emVoulu).forEach(function(k){ if(ema[k] !== emVoulu[k]) emMaj[k] = emVoulu[k]; });
         Object.keys(ema).forEach(function(k){ if(!emVoulu[k]) emMaj[k] = null; });
         if(Object.keys(emMaj).length) await fetch(`${FB_URL}/chauffeur_email.json${authParam(token)}`, { method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify(emMaj) });
+      }
+    } catch(e) {}
+    // Index des téléphones (contrôle des doublons) : /chauffeur_tel/<9 derniers chiffres> = id de fiche,
+    // /client_tel/<9 derniers chiffres> = compte du client.
+    try {
+      const sync = async function(noeud, voulu2) {
+        const act = await fbLireNoeud(noeud); if(act === undefined) return;
+        const a = (act && typeof act === 'object') ? act : {}, m = {};
+        Object.keys(voulu2).forEach(function(k){ if(a[k] !== voulu2[k]) m[k] = voulu2[k]; });
+        Object.keys(a).forEach(function(k){ if(!voulu2[k]) m[k] = null; });
+        if(Object.keys(m).length) await fetch(`${FB_URL}/${noeud}.json${authParam(token)}`, { method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify(m) });
+      };
+      const tCh = {}; (D.chauffeurs||[]).forEach(function(c){ if(!c || c.archived || !c._id) return; const k = telCle(c.tel); if(k && !tCh[k]) tCh[k] = c._id; });
+      await sync('chauffeur_tel', tCh);
+      if(SESSION.role === 'admin' && Array.isArray(D.client_accounts) && D.client_accounts.length) {
+        const tCl = {}; D.client_accounts.forEach(function(c){ if(!c || typeof c.uid !== 'string' || !c.uid) return; const k = telCle(c.tel); if(k && !tCl[k]) tCl[k] = c.uid; });
+        await sync('client_tel', tCl);
       }
     } catch(e) {}
     // Équipes des gérants : /equipe_gerant/<compte gérant> = { noms:{}, ids:{} }
@@ -3150,6 +3273,18 @@ async function _doChauffeurLoginInner(err) {
     return;
   }
 
+  // UN SEUL APPAREIL : si ce compte est déjà ouvert ailleurs, on refuse.
+  try {
+    if((await appareilPrendre()) === 'autre') {
+      try { await window.fbAuth.signOut(); } catch(e){}
+      err.style.color = '#dc2626';
+      err.textContent = '🔒 Ce compte est déjà connecté sur un autre appareil. Déconnectez-le d\'abord, ou demandez à l\'administrateur de libérer le compte.';
+      logSecurityEvent('login_autre_appareil',{role:'chauffeur',email});
+      return;
+    }
+    window._apVerifAt = Date.now();
+  } catch(e) {}
+
   // Enregistrer le vrai UID Firebase sur la fiche chauffeur (pour les règles
   // de sécurité côté serveur). Ne s'exécute qu'une fois, si absent/différent.
   try {
@@ -3397,6 +3532,8 @@ window.doLogout = function(sansConfirmation) {
   if (ok !== false) _doLogoutMaintenant();
 };
 function _doLogoutMaintenant() {
+  // Un seul appareil : libérer le compte s'il est ouvert sur cet appareil.
+  try { if(SESSION && SESSION.role === 'chauffeur') appareilLiberer(); } catch(e){}
   // Si chauffeur, passer hors service
   if(SESSION && SESSION.role === 'chauffeur' && _driverOnService) {
     _driverOnService = false;
@@ -5369,6 +5506,7 @@ window.openChauffeurModal = function(id) {
     document.getElementById('ch-save-lbl').textContent = 'Ajouter';
   }
   openMo('chauffeur');
+  try { appareilAfficherAdmin(id ? (D.chauffeurs||[]).find(function(x){ return x._id === id; }) : null); } catch(e){}
   // Espace privé du gérant : cases d'options (lues sur le serveur, admin seul).
   try { gAdminOptsOuvrir(id || ''); } catch(e){}
 };
@@ -5390,6 +5528,23 @@ window.saveChauffeur = async function() {
   if(email) {
     const _cf = emailConflitRole(email, 'chauffeur', editId||null);
     if(_cf){showToast(`Cet email est déjà utilisé par un compte ${_cf}. Utilisez une autre adresse.`,true);return;}
+  }
+  // DOUBLON : pas deux fiches chauffeur avec le même e-mail ou le même téléphone.
+  // (En modification, on ne contrôle que la valeur qui change : une fiche déjà en
+  // double avant ce contrôle reste modifiable.)
+  {
+    const _moi = editId ? (D.chauffeurs||[]).find(x => x._id === editId) : null;
+    const _autres = (D.chauffeurs||[]).filter(x => x && !x.archived && x._id !== editId);
+    const _nomDe = x => ((x.prenom||'') + ' ' + (x.nom||'')).trim() || 'un autre chauffeur';
+    const _tc = telCle((document.getElementById('ch-tel')||{}).value);
+    if(_tc && (!_moi || telCle(_moi.tel) !== _tc)) {
+      const _d = _autres.find(x => telCle(x.tel) === _tc);
+      if(_d){showToast('Ce numéro de téléphone est déjà celui de ' + _nomDe(_d) + '. Un numéro ne peut servir qu\'à un seul chauffeur.',true);return;}
+    }
+    if(email && (!_moi || String(_moi.email||'').trim().toLowerCase() !== email)) {
+      const _d = _autres.find(x => String(x.email||'').trim().toLowerCase() === email);
+      if(_d){showToast('Cet e-mail est déjà celui de ' + _nomDe(_d) + '. Un e-mail ne peut servir qu\'à un seul chauffeur.',true);return;}
+    }
   }
 
   // Gérer le compte de connexion Firebase Auth via le worker sécurisé.
@@ -9179,6 +9334,17 @@ window.doClientSignup = async function() {
     // de refus serveur : on vérifie qu'un identifiant a bien été créé, sinon
     // le client se retrouverait bloqué à sa prochaine connexion
     // (« Aucun compte client associé »).
+    // DOUBLON : un numéro de téléphone ne sert qu'à un seul compte client.
+    const _telCle = telCle(tel);
+    if(_telCle) {
+      let _dejaPris = null;
+      try { const _tk = await cred.user.getIdToken(); const _rt = await fetch(`${FB_URL}/client_tel/${_telCle}.json${authParam(_tk)}`); if(_rt.ok) _dejaPris = await _rt.json(); } catch(e){}
+      if(_dejaPris && _dejaPris !== cred.user.uid) {
+        try { await cred.user.delete(); } catch(e) { try { await window.fbAuth.signOut(); } catch(e2){} }
+        err.textContent = 'Ce numéro de téléphone est déjà utilisé par un autre compte. Connectez-vous, ou contactez MOBILEA.';
+        return;
+      }
+    }
     const _newProfileId = await fbPush('client_accounts', {
       prenom, nom, tel, email,
       societe: prenom+' '+nom,
@@ -9192,6 +9358,8 @@ window.doClientSignup = async function() {
       err.textContent = 'Inscription impossible pour le moment (serveur). Réessayez plus tard ou contactez MOBILEA.';
       return;
     }
+    // Réserver le numéro pour ce compte (index des téléphones clients).
+    if(_telCle) { try { const _tk2 = await cred.user.getIdToken(); await fetch(`${FB_URL}/client_tel/${_telCle}.json${authParam(_tk2)}`, { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(cred.user.uid) }); } catch(e){} }
 
     // Connecter directement sans vérification email
     SESSION = {
@@ -12335,6 +12503,7 @@ function gp(name, btn) {
   closeMob();
   if(name==='cartechauffeurs') { setTimeout(initCarteChauffeurs, 300); }
   if(name==='soustraitants') { setTimeout(()=>{ try{ renderSoustraitants(); }catch(e){} }, 200); }
+  if(name==='smschauffeurs') { document.getElementById('page-title').textContent='SMS chauffeurs'; setTimeout(()=>{ try{ renderSmsChauffeurs(); }catch(e){} }, 100); }
   if(name==='gerant-transferts') { setTimeout(()=>{ try{ renderGerantTransferts(); }catch(e){} }, 150); }
   if(name==='gerant-dashboard') { setTimeout(()=>{ try{ renderGerantDashboard(); }catch(e){} }, 150); }
   if(name==='gerant-nouveau') { setTimeout(()=>{ try{ renderGerantNouveau(); }catch(e){} }, 150); }

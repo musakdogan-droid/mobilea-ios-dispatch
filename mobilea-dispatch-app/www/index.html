@@ -748,6 +748,7 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
       <button class="ni admin-only" data-p="reservation" onclick="gp('reservation',this)"><i style="width:16px;text-align:center" class="fas fa-globe"></i> App cliente</button>
       <button class="ni admin-only" data-p="comptes-clients" onclick="gp('comptes-clients',this)"><i style="width:16px;text-align:center" class="fas fa-building"></i> Comptes Clients</button>
       <button class="ni admin-only" data-p="comptes" onclick="gp('comptes',this)"><i style="width:16px;text-align:center" class="fas fa-users-cog"></i> Comptes Dispatch</button>
+      <button class="ni admin-only" data-p="smschauffeurs" onclick="gp('smschauffeurs',this)"><i style="width:16px;text-align:center" class="fas fa-comment-dots"></i> SMS chauffeurs</button>
       <button class="ni" data-p="historique" onclick="gp('historique',this)"><i style="width:16px;text-align:center" class="fas fa-history"></i> Historique</button>
       <button class="ni admin-only" data-p="aiphone" onclick="gp('aiphone',this)"><i style="width:16px;text-align:center" class="fas fa-phone-volume"></i> IA Téléphonique</button>
       <button class="ni admin-only" data-p="parametres" onclick="gp('parametres',this)"><i style="width:16px;text-align:center" class="fas fa-cog"></i> Paramètres</button>
@@ -1092,6 +1093,7 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
         </div>
       </div>
 
+      <div class="page" id="page-smschauffeurs"><div id="smsch-root"></div></div>
       <div class="page" id="page-soustraitants">
         <div class="sec">
           <div class="sec-h">
@@ -2788,6 +2790,7 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
       <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border)">
         <div style="font-size:12px;font-weight:700;color:var(--gold);margin-bottom:8px">🔐 Connexion sécurisée (email + mot de passe)</div>
         <div class="fld"><label>Mot de passe (min. 8 caractères)</label><input type="password" id="ch-password" placeholder="Mot de passe du chauffeur" maxlength="128"></div>
+        <div id="ch-appareil" style="margin:0 0 10px"></div>
         <div style="font-size:11px;color:var(--muted2);margin-bottom:8px">Définissez un mot de passe ici, OU envoyez une invitation au chauffeur pour qu'il crée le sien.</div>
         <button type="button" class="btn btn-ghost btn-sm" onclick="inviteChauffeurByEmail()" style="width:100%"><i class="fas fa-paper-plane"></i> Envoyer une invitation par email</button>
       </div>
