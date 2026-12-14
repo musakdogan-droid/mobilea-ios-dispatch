@@ -1181,6 +1181,9 @@ window.gerantSetVan = async function(chauffeurId, vanVal) {
       vehiculeLabel: label,
       note: actuel.note || '',
       saisiPar: (SESSION && (SESSION.name || SESSION.email)) || 'gérant',
+      // Fiche du gérant qui écrit : la règle Firebase vérifie qu'il est bien
+      // gérant de la société de ce chauffeur (audit sécurité M3).
+      gerantFicheId: (SESSION && SESSION.chauffeurId) || null,
       majAt: new Date().toISOString(),
     });
 
