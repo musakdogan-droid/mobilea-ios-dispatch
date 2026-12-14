@@ -531,6 +531,63 @@ async function fbCoursesPourMoi() {
   if(!_chauffeurSimple()) return null;
   try { return await fbGetCoursesChauffeurCible(); } catch(e) { return null; }
 }
+// ── Audit sécurité H1 : fiches chauffeurs ──────────────────────────────────
+// Clé d'e-mail utilisable dans Firebase (minuscules, sans espace, « . » → « , »).
+function cleEmailChauffeur(email) {
+  const e = String(email || '').toLowerCase().replace(/\u00a0/g, '').replace(/\s+/g, '').trim();
+  if(!e || e.length > 200 || /[#$\/\[\]\x00-\x1f]/.test(e)) return '';
+  return e.split('.').join(',');
+}
+// Connexion du chauffeur : retrouver SA fiche sans télécharger toute la liste.
+// 1) index compte → fiche ; 2) index e-mail → fiche ; 3) requête sur son compte ;
+// 4) en dernier recours, l'ancienne lecture complète.
+async function fbChauffeurPourConnexion(email) {
+  try {
+    const uid = (window.fbAuth && window.fbAuth.currentUser) ? window.fbAuth.currentUser.uid : null;
+    const fiche = async function(id) { if(!id || typeof id !== 'string') return null; const f = await fbLireNoeud('chauffeurs/' + id); return (f && typeof f === 'object') ? Object.assign({ _id: id }, f) : null; };
+    if(uid) { const idx = await fbLireNoeud('chauffeur_index/' + uid); const f = await fiche(idx && idx.id); if(f) return [f]; }
+    const k = cleEmailChauffeur(email);
+    if(k) { const f = await fiche(await fbLireNoeud('chauffeur_email/' + k)); if(f) return [f]; }
+    if(uid) { const r = await fbQueryEq('chauffeurs', 'uid', uid); if(r && r.length) return r; }
+    const eN = String(email || '').toLowerCase().replace(/\u00a0/g, '').replace(/\s+/g, '').trim();
+    if(eN) { const r = await fbQueryEq('chauffeurs', 'email', eN); if(r && r.length) return r; }
+  } catch(e) {}
+  // Dernier recours : lecture complète, sans la lecture ciblée de fbGet.
+  window._lectureComplete = true;
+  try { fbInvalidate('chauffeurs'); return await fbGet('chauffeurs'); } finally { window._lectureComplete = false; }
+}
+// Liste des fiches pour un chauffeur simple (la sienne, complète) ou un gérant
+// (celles de son équipe, complètes) ; les autres chauffeurs n'apparaissent que
+// par leur fiche PUBLIQUE. null = impossible → lecture complète comme avant.
+async function fbChauffeursPourMoi() {
+  try {
+    let ids = [];
+    if(_estGerant()) { const eq = await gEquipeIndex(); if(!eq) return null; ids = eq.ids.slice(); }
+    else if(!_chauffeurSimple()) return null;
+    if(SESSION.chauffeurId && ids.indexOf(SESSION.chauffeurId) < 0) ids.push(SESSION.chauffeurId);
+    if(!ids.length) return null;
+    const pleines = (await Promise.all(ids.map(function(id){ return fbLireNoeud('chauffeurs/' + id); })))
+      .map(function(f, i){ return (f && typeof f === 'object') ? Object.assign({ _id: ids[i] }, f) : null; }).filter(Boolean);
+    if(!pleines.some(function(f){ return f._id === SESSION.chauffeurId; })) return null;   // sa propre fiche illisible → comme avant
+    const pubO = await fbLireNoeud('chauffeurs_pub');
+    const pub = (pubO && typeof pubO === 'object') ? Object.keys(pubO).filter(function(k){ return ids.indexOf(k) < 0 && pubO[k] && typeof pubO[k] === 'object'; }).map(function(k){ return Object.assign({ _id: k, _pub: true }, pubO[k]); }) : [];
+    return pleines.concat(pub);
+  } catch(e) { return null; }
+}
+// Archive d'un gérant : les courses de son équipe (par nom), les siennes, celles qu'il a créées.
+async function fbArchiveGerant() {
+  try {
+    const eq = await gEquipeIndex(); if(!eq) return null;
+    const uid = window.fbAuth.currentUser.uid; const moi = (SESSION.name || '').trim();
+    const req = [fbQueryEq('courses_archive', 'chauffeurUid', uid), fbQueryEq('courses_archive', 'createdByUid', uid)];
+    eq.noms.forEach(function(n){ req.push(fbQueryEq('courses_archive', 'chauffeur', n)); });
+    const res = await Promise.all(req);
+    if(res.some(function(r){ return r === null; })) return null;       // jamais d'archive partielle (factures, paie)
+    // Son propre nom s'il n'est pas dans l'index d'équipe : en plus, sans bloquer.
+    if(moi && eq.noms.indexOf(moi) < 0) { const r = await fbQueryEq('courses_archive', 'chauffeur', moi); if(r) res.push(r); }
+    return _fusionParId(res);
+  } catch(e) { return null; }
+}
 // ── Audit sécurité : restriction des GÉRANTS ───────────────────────────────
 // L'équipe d'un gérant (noms et identifiants de fiche des chauffeurs de sa
 // société) est tenue par l'admin dans /equipe_gerant/<compte du gérant>.
@@ -686,7 +743,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-14-m4';
+const APP_JEU = '2026-12-14-m5';
 function chBattementCoeur() {
   const id = SESSION && SESSION.chauffeurId; if(!id) return;
   const now = Date.now();
@@ -714,7 +771,9 @@ async function majIndexChauffeurs(force) {
     const voulu = {};
     (D.chauffeurs||[]).forEach(function(c){
       if(!c || c.archived || typeof c.uid !== 'string' || !/^[A-Za-z0-9_-]{6,128}$/.test(c.uid)) return;
-      voulu[c.uid] = { id: c._id, nom: ((c.prenom||'') + (c.nom ? ' ' + c.nom : '')).trim(), gerant: c.gerant === true, soc: String(c.soc_nom||'').trim() };
+      const socT = String(c.soc_nom||'').trim();
+      let socCle = ''; try { if(socT && typeof rgSocCle === 'function') socCle = rgSocCle(socT); } catch(e){}
+      voulu[c.uid] = { id: c._id, nom: ((c.prenom||'') + (c.nom ? ' ' + c.nom : '')).trim(), gerant: c.gerant === true, soc: socT, socBrut: String(c.soc_nom||''), socCle: socCle };
     });
     if(!Object.keys(voulu).length) return;                 // liste pas chargée : on ne touche à rien
     const actuel = await fbLireNoeud('chauffeur_index');
@@ -724,11 +783,27 @@ async function majIndexChauffeurs(force) {
     const maj = {};
     Object.keys(voulu).forEach(function(u){
       const a = act[u] || {}, v = voulu[u];
-      if(a.id !== v.id || a.nom !== v.nom || (a.gerant === true) !== v.gerant || String(a.soc||'') !== v.soc) maj[u] = v;
+      if(a.id !== v.id || a.nom !== v.nom || (a.gerant === true) !== v.gerant || String(a.soc||'') !== v.soc || String(a.socBrut||'') !== v.socBrut || String(a.socCle||'') !== v.socCle) maj[u] = v;
     });
     Object.keys(act).forEach(function(u){ if(!voulu[u]) maj[u] = null; });
     const token = await getAuthToken();
     if(Object.keys(maj).length) await fetch(`${FB_URL}/chauffeur_index.json${authParam(token)}`, { method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify(maj) });
+    // Index par e-mail (première connexion d'un chauffeur, avant que son compte
+    // soit inscrit sur sa fiche) : /chauffeur_email/<e-mail, « . » → « , »> = id de fiche
+    try {
+      const emVoulu = {};
+      (D.chauffeurs||[]).forEach(function(c){
+        if(!c || c.archived || !c._id) return;
+        const k = cleEmailChauffeur(c.email); if(k) emVoulu[k] = c._id;
+      });
+      const emActuel = await fbLireNoeud('chauffeur_email');
+      if(emActuel !== undefined) {
+        const ema = (emActuel && typeof emActuel === 'object') ? emActuel : {}, emMaj = {};
+        Object.keys(emVoulu).forEach(function(k){ if(ema[k] !== emVoulu[k]) emMaj[k] = emVoulu[k]; });
+        Object.keys(ema).forEach(function(k){ if(!emVoulu[k]) emMaj[k] = null; });
+        if(Object.keys(emMaj).length) await fetch(`${FB_URL}/chauffeur_email.json${authParam(token)}`, { method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify(emMaj) });
+      }
+    } catch(e) {}
     // Équipes des gérants : /equipe_gerant/<compte gérant> = { noms:{}, ids:{} }
     const cleOk = function(s){ return typeof s === 'string' && s.length > 0 && s.length <= 200 && !/[.#$\/\[\]\x00-\x1f]/.test(s); };
     const actifs = (D.chauffeurs||[]).filter(function(c){ return c && !c.archived; });
@@ -1527,10 +1602,11 @@ async function fbGet(path) {
     return null;
   };
   // Audit sécurité M1 : chauffeur simple → lecture ciblée (voir fbCoursesPourMoi).
-  if(((path === 'courses' || path === 'courses_archive' || path === 'pointages') && _chauffeurSimple()) || ((path === 'courses' || path === 'pointages') && _estGerant())) {
+  if(!window._lectureComplete && (path === 'courses' || path === 'courses_archive' || path === 'pointages' || path === 'chauffeurs') && (_chauffeurSimple() || _estGerant())) {
     let cible = null;
     try {
-      if(_estGerant()) cible = await (path === 'courses' ? fbCoursesGerant() : fbPointagesGerant());
+      if(path === 'chauffeurs') cible = await fbChauffeursPourMoi();
+      else if(_estGerant()) cible = await (path === 'courses' ? fbCoursesGerant() : (path === 'pointages' ? fbPointagesGerant() : fbArchiveGerant()));
       else cible = await (path === 'courses' ? fbCoursesPourMoi() : (path === 'pointages' ? fbPointagesPourMoi() : fbArchivePourMoi()));
     } catch(e) { cible = null; }
     if(Array.isArray(cible)) {
@@ -3012,8 +3088,9 @@ async function _doChauffeurLoginInner(err) {
     while(!window.fbAuth.currentUser && _wu < 20) { await new Promise(r=>setTimeout(r,100)); _wu++; }
   }
 
-  // Trouver le chauffeur correspondant à cet email
-  const chauf = await fbGet('chauffeurs');
+  // Trouver le chauffeur correspondant à cet email (audit sécurité H1 : sans
+  // télécharger toute la liste quand c'est possible).
+  const chauf = await fbChauffeurPourConnexion(email);
   const normEmail = s => (s||'').toLowerCase().replace(/\u00a0/g,'').replace(/\s+/g,'').trim();
   const emailN = normEmail(email);
   // SÉCURITÉ (séparation des rôles) : un email d'admin/dispatch NE PEUT PAS
