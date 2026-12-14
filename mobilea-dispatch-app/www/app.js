@@ -531,6 +531,11 @@ async function fbCoursesPourMoi() {
   if(!_chauffeurSimple()) return null;
   try { return await fbGetCoursesChauffeurCible(); } catch(e) { return null; }
 }
+// Audit sécurité M3, étape B : un chauffeur simple ne lit que SES pointages.
+async function fbPointagesPourMoi() {
+  if(!_chauffeurSimple() || !SESSION.chauffeurId) return null;
+  try { return await fbQueryEq('pointages', 'chauffeurId', SESSION.chauffeurId); } catch(e) { return null; }
+}
 async function fbArchivePourMoi() {
   if(!_chauffeurSimple()) return null;
   try {
@@ -636,7 +641,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-14-m1';
+const APP_JEU = '2026-12-14-m3';
 function chBattementCoeur() {
   const id = SESSION && SESSION.chauffeurId; if(!id) return;
   const now = Date.now();
@@ -1456,9 +1461,9 @@ async function fbGet(path) {
     return null;
   };
   // Audit sécurité M1 : chauffeur simple → lecture ciblée (voir fbCoursesPourMoi).
-  if((path === 'courses' || path === 'courses_archive') && _chauffeurSimple()) {
+  if((path === 'courses' || path === 'courses_archive' || path === 'pointages') && _chauffeurSimple()) {
     let cible = null;
-    try { cible = await (path === 'courses' ? fbCoursesPourMoi() : fbArchivePourMoi()); } catch(e) { cible = null; }
+    try { cible = await (path === 'courses' ? fbCoursesPourMoi() : (path === 'pointages' ? fbPointagesPourMoi() : fbArchivePourMoi())); } catch(e) { cible = null; }
     if(Array.isArray(cible)) {
       _setOffline(false);
       let arrC = cible;
