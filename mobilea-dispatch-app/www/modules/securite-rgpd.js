@@ -398,7 +398,7 @@ function srExportRgpdCsv() {
 function _srDownloadCsv(rows, filename) {
   var csv = rows.map(function(r){
     return r.map(function(cell){
-      var s = String(cell == null ? '' : cell);
+      var s = csvSur(cell);
       if (s.indexOf(',') >= 0 || s.indexOf('"') >= 0 || s.indexOf('\n') >= 0) return '"' + s.replace(/"/g, '""') + '"';
       return s;
     }).join(',');

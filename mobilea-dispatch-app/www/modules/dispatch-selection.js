@@ -549,7 +549,7 @@ window.editCourse = function(id) {
   // Ajout d'une case a cocher par passager pour les actions groupees :
   // deplacer vers un transfert existant OU creer un nouveau transfert
   const paxRows = (c.passagers||[]).map((p,i)=>{
-    const copyText = `${E(p.prenom||'')}/${E(p.nom||'')}/${E(p.tel||'')}/${E(p.vol||'')}/${E(p.terminal||'')}/${E(p.harrivee||'')}/${E(p.refClient||'')}`;
+    const copyText = JA([p.prenom||'', p.nom||'', p.tel||'', p.vol||'', p.terminal||'', p.harrivee||'', p.refClient||''].join('/'));
     return `<tr id="edit-pax-row-${i}" style="background:${p.present===false?'var(--red-dim)':''};transition:background 0.2s">
       <td style="width:28px;text-align:center"><input type="checkbox" class="pax-select-chk" data-idx="${i}" onchange="onPaxSelectChange()" style="width:18px;height:18px;cursor:pointer;accent-color:var(--gold)"></td>
       <td style="font-size:12px;font-weight:600">${E(p.prenom||'')} ${E(p.nom||'')}</td>

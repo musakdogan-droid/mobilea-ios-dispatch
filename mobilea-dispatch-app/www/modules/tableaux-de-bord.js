@@ -245,7 +245,7 @@ function renderDirigeant() {
   if(tcEl) tcEl.innerHTML = topClients.length ? topClients.map(([name,ca],i)=>`
     <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
       <div style="width:22px;height:22px;border-radius:50%;background:${['var(--gold)','var(--muted2)','var(--orange)','var(--blue)','var(--purple)','var(--green)'][i]||'var(--muted)'};display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#fff;flex-shrink:0">${i+1}</div>
-      <div style="flex:1;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${name}</div>
+      <div style="flex:1;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${E(name)}</div>
       <div class="text-gold fw7 ff-syne" style="font-size:12px">${ca.toFixed(0)}€</div>
     </div>`).join('') : '<div style="color:var(--muted);font-size:12px">Aucune donnée</div>';
 
@@ -260,7 +260,7 @@ function renderDirigeant() {
   if(tdEl) tdEl.innerHTML = topDest.length ? topDest.map(([name,d],i)=>`
     <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
       <div style="width:22px;height:22px;border-radius:50%;background:${['var(--gold)','var(--muted2)','var(--orange)','var(--blue)','var(--purple)','var(--green)'][i]||'var(--muted)'};display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#fff;flex-shrink:0">${i+1}</div>
-      <div style="flex:1;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">📍 ${name}</div>
+      <div style="flex:1;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">📍 ${E(name)}</div>
       <div style="font-size:11px;color:var(--muted)">${d.nb}×</div>
     </div>`).join('') : '<div style="color:var(--muted);font-size:12px">Aucune donnée</div>';
 

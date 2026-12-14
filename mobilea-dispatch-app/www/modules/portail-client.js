@@ -329,7 +329,7 @@ function renderClientPortal() {
           </div>
           <div style="display:flex;gap:6px;flex-shrink:0">
             ${drvInfo.tel?`<a href="tel:${E(drvInfo.tel).replace(/\\s/g,'')}" style="width:36px;height:36px;border-radius:50%;background:#22c55e;display:flex;align-items:center;justify-content:center;color:#fff;text-decoration:none;font-size:14px" title="Appeler le chauffeur"><i class="fas fa-phone"></i></a>`:''}
-            ${drvInfo.id?`<button onclick="openDriverChatFromClient('drv_${drvInfo.id}','${E(drvInfo.name)}')" style="width:36px;height:36px;border-radius:50%;background:${color};border:none;color:#fff;cursor:pointer;font-size:14px" title="Message au chauffeur" aria-label="Message au chauffeur"><i class="fas fa-comment" aria-hidden="true"></i></button>`:''}
+            ${drvInfo.id?`<button onclick="openDriverChatFromClient('drv_${drvInfo.id}','${JA(drvInfo.name)}')" style="width:36px;height:36px;border-radius:50%;background:${color};border:none;color:#fff;cursor:pointer;font-size:14px" title="Message au chauffeur" aria-label="Message au chauffeur"><i class="fas fa-comment" aria-hidden="true"></i></button>`:''}
           </div>
         </div>` : '';
         const cliNavAddr = encodeURIComponent(c.depart||c.lieu||'');
@@ -1252,7 +1252,7 @@ window.openClientCourseDetail = function(courseId) {
           ${(drvInfo.marque||drvInfo.modele)?`<div style="font-size:12px;color:#888;margin-top:2px">🚘 ${E(((drvInfo.marque||'')+(drvInfo.modele?' '+drvInfo.modele:'')+(drvInfo.couleur?' · '+drvInfo.couleur:'')).trim())}</div>`:''}${drvInfo.immat?`<div style="display:inline-block;font-size:13px;color:#111;background:#fff;border:1.5px solid #1f3a93;border-radius:4px;margin-top:5px;padding:1px 8px;font-weight:800;letter-spacing:1px;font-family:monospace">${E(drvInfo.immat)}</div>`:''}${(drvInfo.tel && !drvInfo.apres)?`<div style="font-size:13px;margin-top:5px"><a href="tel:${E(drvInfo.tel).replace(/\s/g,'')}" style="color:#16a34a;font-weight:700;text-decoration:none">📞 ${E(drvInfo.tel)}</a></div>`:''}</div>
           <div style="display:flex;gap:8px">
             ${drvInfo.tel?`<a href="tel:${E(drvInfo.tel).replace(/\\s/g,'')}" style="width:42px;height:42px;border-radius:50%;background:#22c55e;display:flex;align-items:center;justify-content:center;color:#fff;text-decoration:none;font-size:16px">📞</a>`:''}
-            ${drvInfo.id?`<button onclick="document.getElementById('client-course-detail-ov').remove();openDriverChatFromClient('drv_${drvInfo.id}','${E(drvInfo.name)}')" style="width:42px;height:42px;border-radius:50%;background:#b8860b;border:none;color:#fff;cursor:pointer;font-size:16px">💬</button>`:''}
+            ${drvInfo.id?`<button onclick="document.getElementById('client-course-detail-ov').remove();openDriverChatFromClient('drv_${drvInfo.id}','${JA(drvInfo.name)}')" style="width:42px;height:42px;border-radius:50%;background:#b8860b;border:none;color:#fff;cursor:pointer;font-size:16px">💬</button>`:''}
           </div>
         </div>
       </div>`:''}

@@ -564,8 +564,8 @@ function renderMesCourses() {
       // Comportement classique : un seul numéro → liens directs
       const t = _normalizeTelForContact(contactsCourse[0].tel);
       callBtn = '<div style="display:flex;gap:8px;margin-bottom:14px">'
-        + '<a href="tel:'+t.tel+'" style="flex:1;text-align:center;background:#22c55e;border-radius:10px;padding:12px;color:#fff;text-decoration:none;font-size:13px;font-weight:800;box-shadow:0 4px 12px rgba(34,197,94,0.3)">📞 Appeler client</a>'
-        + '<a href="sms:'+t.tel+'" style="flex:1;text-align:center;background:#2563eb;border-radius:10px;padding:12px;color:#fff;text-decoration:none;font-size:13px;font-weight:800">💬 SMS</a>'
+        + '<a href="tel:'+E(t.tel)+'" style="flex:1;text-align:center;background:#22c55e;border-radius:10px;padding:12px;color:#fff;text-decoration:none;font-size:13px;font-weight:800;box-shadow:0 4px 12px rgba(34,197,94,0.3)">📞 Appeler client</a>'
+        + '<a href="sms:'+E(t.tel)+'" style="flex:1;text-align:center;background:#2563eb;border-radius:10px;padding:12px;color:#fff;text-decoration:none;font-size:13px;font-weight:800">💬 SMS</a>'
         + '<a href="https://wa.me/'+t.wa+'" target="_blank" style="flex:1;text-align:center;background:#25d366;border-radius:10px;padding:12px;color:#fff;text-decoration:none;font-size:13px;font-weight:800">📱 WhatsApp</a>'
         + '</div>';
     } else if(contactsCourse.length > 1) {

@@ -284,7 +284,7 @@ window.openConv = async function(convId, name, role) {
   if(header) header.innerHTML = `
     <button class="msg-back-btn" onclick="backToConvList()" style="background:none;border:none;color:var(--white);font-size:18px;cursor:pointer;padding:4px 8px 4px 0;flex-shrink:0" aria-label="Retour"><i class="fas fa-arrow-left" aria-hidden="true"></i></button>
     <div style="width:36px;height:36px;border-radius:50%;background:${bgColor};display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0">${icon}</div>
-    <div><div style="font-size:14px;font-weight:700">${name}</div><div style="font-size:11px;color:${statusColor}">● ${statusLabel}</div></div>`;
+    <div><div style="font-size:14px;font-weight:700">${E(name)}</div><div style="font-size:11px;color:${statusColor}">● ${statusLabel}</div></div>`;
 
   // Input — bloquer si la course est terminée
   const inputWrap = document.getElementById('chat-input-wrap');

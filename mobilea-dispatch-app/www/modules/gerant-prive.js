@@ -746,7 +746,7 @@ window.gaAttribuerListe = function() {
     const p = x.p;
     return '<div style="border:1px solid #fde68a;background:#fffbeb;border-radius:10px;margin-bottom:6px;overflow:hidden">'
       + '<div onclick="gaConfierSt(\'' + p._id + '\',\'\')" style="padding:10px 12px;cursor:pointer"><div style="font-weight:700;font-size:14px">🤝 ' + E(p.nom || '') + '</div><div style="font-size:12px;color:#92400e">Confier au sous-traitant' + (x.chs.length ? ' (il choisit son chauffeur)' : '') + '</div></div>'
-      + x.chs.map(function(ch){ return '<div onclick="gaConfierSt(\'' + p._id + '\',\'' + E(ch.k || '') + '\')" style="padding:9px 12px 9px 26px;border-top:1px solid #fde68a;cursor:pointer;background:#fff"><div style="font-weight:600;font-size:13.5px">🚘 ' + E(ch.nom) + '</div><div style="font-size:12px;color:#6b7280">' + [ch.tel, ch.vehicule, ch.immat].filter(Boolean).map(E).join(' · ') + '</div></div>'; }).join('')
+      + x.chs.map(function(ch){ return '<div onclick="gaConfierSt(\'' + p._id + '\',\'' + JA(ch.k || '') + '\')" style="padding:9px 12px 9px 26px;border-top:1px solid #fde68a;cursor:pointer;background:#fff"><div style="font-weight:600;font-size:13.5px">🚘 ' + E(ch.nom) + '</div><div style="font-size:12px;color:#6b7280">' + [ch.tel, ch.vehicule, ch.immat].filter(Boolean).map(E).join(' · ') + '</div></div>'; }).join('')
       + '</div>';
   };
   box.innerHTML = titre('👔 Mes chauffeurs (' + miens.length + ')') + (miens.map(rang).join('') || '<div style="font-size:13px;color:#9ca3af;padding:6px 0">Aucun</div>')
@@ -1625,7 +1625,7 @@ window.gaSuivi = async function(id) {
     '<div style="font-size:13px;color:#374151;line-height:1.5;margin-bottom:12px">Le passager suit son chauffeur en direct (nom, véhicule, plaque, position) sans compte ni application. Le lien ne montre ni prix ni autre transfert, et s\'arrête à la fin de la course.</div>'
     + '<div style="background:#f8fafc;border:1px solid #e5e7eb;border-radius:10px;padding:10px 12px;font-size:13px;word-break:break-all;user-select:all">' + E(lien) + '</div>'
     + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px">'
-    +   gBtn('📋 Copier', 'gsCopier(\'' + E(lien) + '\')', '#475569')
+    +   gBtn('📋 Copier', 'gsCopier(\'' + JA(lien) + '\')', '#475569')
     +   '<a href="sms:' + E(tel) + '?&body=' + encodeURIComponent(msg) + '" style="display:block;text-align:center;background:#2563eb;color:#fff;border-radius:10px;padding:12px;font-weight:700;text-decoration:none;font-size:14px">💬 SMS</a>'
     +   '<a href="https://wa.me/' + E(telWa) + '?text=' + encodeURIComponent(msg) + '" target="_blank" rel="noopener" style="display:block;text-align:center;background:#16a34a;color:#fff;border-radius:10px;padding:12px;font-weight:700;text-decoration:none;font-size:14px">WhatsApp</a>'
     +   gBtn('↩ Retour', 'gaDetail(\'' + id + '\')', '#6b7280')
@@ -1655,7 +1655,7 @@ window.mobSuivi = async function(id) {
     '<div style="font-size:13px;color:#374151;line-height:1.5;margin-bottom:12px">Le passager suit son chauffeur en direct (nom, véhicule, plaque, position) sans compte ni application. Le lien ne montre ni prix ni autre transfert, et s\'arrête à la fin de la course.</div>'
     + '<div style="background:#f8fafc;border:1px solid #e5e7eb;border-radius:10px;padding:10px 12px;font-size:13px;word-break:break-all;user-select:all">' + E(lien) + '</div>'
     + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px">'
-    +   gBtn('📋 Copier', 'gsCopier(\'' + E(lien) + '\')', '#475569')
+    +   gBtn('📋 Copier', 'gsCopier(\'' + JA(lien) + '\')', '#475569')
     +   '<a href="sms:' + E(tel) + '?&body=' + encodeURIComponent(msg) + '" style="display:block;text-align:center;background:#2563eb;color:#fff;border-radius:10px;padding:12px;font-weight:700;text-decoration:none;font-size:14px">💬 SMS</a>'
     +   '<a href="https://wa.me/' + E(telWa) + '?text=' + encodeURIComponent(msg) + '" target="_blank" rel="noopener" style="display:block;text-align:center;background:#16a34a;color:#fff;border-radius:10px;padding:12px;font-weight:700;text-decoration:none;font-size:14px">WhatsApp</a>'
     +   gBtn('Fermer', 'gSheetFermer(\'mob-suivi-sheet\')', '#6b7280')
@@ -2376,7 +2376,7 @@ window.renderGerantRapports = async function(sansCharger) {
 };
 window.grExport = function() {
   if (!GR.lignes.length) { showToast('Aucun transfert sur ce mois', true); return; }
-  const q = function(v){ return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; };
+  const q = function(v){ return '"' + csvSur(v).replace(/"/g, '""') + '"'; };
   const csv = '﻿' + ['Date;Heure;Client;Départ;Arrivée;Véhicule;Chauffeur;Sous-traitant;Statut;Prix client TTC;Prix chauffeur / sous-traitant;Marge'].concat(GR.lignes.slice().sort(function(a,b){ return String(a.datetime).localeCompare(String(b.datetime)); }).map(function(c){
     const p = parseFloat(c.prix) || 0, pc = parseFloat(c.prixChauffeur) || 0;
     return [(c.datetime || '').slice(0,10), (c.datetime || '').slice(11,16), (c._priv && c._priv.clientNom) || c.client || '', c.depart || c.lieu || '', c.arrivee || '', gVehNom(c.vehicule), c.chauffeur || '', (c._priv && c._priv.st && c._priv.st.nom) || '', c.statut || '', p.toFixed(2).replace('.', ','), pc.toFixed(2).replace('.', ','), (p - pc).toFixed(2).replace('.', ',')].map(q).join(';');

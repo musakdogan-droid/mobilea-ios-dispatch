@@ -870,7 +870,7 @@ window.rgExporter = async function(fmt) {
     await gxEnregistrer(wb, nomBase + '.xlsx');
   } else if (fmt === 'csv') {
     const L = F[onglet]; if (!L.length) { showToast('Rien à exporter', true); return; }
-    const cols = Object.keys(L[0]), q = function(v){ return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; };
+    const cols = Object.keys(L[0]), q = function(v){ return '"' + csvSur(v).replace(/"/g, '""') + '"'; };
     const csv = '﻿' + [cols.map(q).join(';')].concat(L.map(function(o){ return cols.map(function(c){ return q(typeof o[c] === 'number' ? String(o[c]).replace('.', ',') : o[c]); }).join(';'); })).join('\r\n');
     if (typeof gExporterFichier === 'function') await gExporterFichier(nomBase + '_' + onglet + '.csv', csv, 'text/csv');
   } else {

@@ -89,7 +89,7 @@ window.openGerantPanel = async function() {
             <div style="font-size:11px;color:#888;margin-top:2px">${E(ch.tel||'—')}${ch.email?' · '+E(ch.email):''}</div>
           </div>
           <button onclick="gerantEditChauffeur('${ch._id}')" style="background:#eff6ff;border:1px solid #93c5fd;border-radius:8px;padding:6px 10px;font-size:12px;color:#2563eb;cursor:pointer;flex-shrink:0">✏️</button>
-          ${!ch.gerant ? `<button onclick="gerantArchiveChauffeur('${ch._id}','${E(nomCh)}')" style="background:#fef2f2;border:1px solid #fca5a5;border-radius:8px;padding:6px 10px;font-size:12px;color:#dc2626;cursor:pointer;flex-shrink:0">🗄️</button>` : ''}
+          ${!ch.gerant ? `<button onclick="gerantArchiveChauffeur('${ch._id}','${JA(nomCh)}')" style="background:#fef2f2;border:1px solid #fca5a5;border-radius:8px;padding:6px 10px;font-size:12px;color:#dc2626;cursor:pointer;flex-shrink:0">🗄️</button>` : ''}
         </div>`;
       }).join('') : '<div style="text-align:center;padding:14px;color:#999;font-size:12px">Aucun chauffeur</div>'}
 
@@ -206,7 +206,7 @@ window.gerantSaveChauffeur = async function() {
     } else {
       // ── CRÉATION : compte de connexion + rôle + fiche ──
       if(!email || !isValidEmail(email)) { err.textContent='Un email valide est obligatoire (il sert à sa connexion).'; return; }
-      if(pass.length < 6) { err.textContent='Mot de passe : min. 6 caractères.'; return; }
+      if(pass.length < 8) { err.textContent='Mot de passe : min. 8 caractères.'; return; }
       let tous = [];
       try { fbInvalidate('chauffeurs'); tous = await fbGet('chauffeurs') || []; } catch(e){}
       if(tous.some(c => String(c.email||'').trim().toLowerCase() === email)) { err.textContent='Un chauffeur existe déjà avec cet email.'; return; }
@@ -404,9 +404,9 @@ async function renderGerantChauffeurs() {
             <div style="font-size:10px;color:var(--muted)">${l.courses} course(s)</div>
             <div style="display:flex;gap:4px;margin-top:6px">
               <button class="btn btn-ghost btn-xs" onclick='gerantVoirDetailGains(${JSON.stringify(l.nom)})' style="color:#3b82f6" title="Détail des gains" aria-label="Détail des gains"><i class="fas fa-list" aria-hidden="true"></i></button>
-              <button class="btn btn-ghost btn-xs" onclick="gerantVoirHeures('${l.ch._id}','${E(l.nom)}')" style="color:#2563eb" aria-label="Horaires"><i class="fas fa-clock" aria-hidden="true"></i></button>
+              <button class="btn btn-ghost btn-xs" onclick="gerantVoirHeures('${l.ch._id}','${JA(l.nom)}')" style="color:#2563eb" aria-label="Horaires"><i class="fas fa-clock" aria-hidden="true"></i></button>
               ${gOpt('chauffeurs')?`<button class="btn btn-ghost btn-xs" onclick="gerantEditChauffeur('${l.ch._id}')" aria-label="Modifier"><i class="fas fa-edit" aria-hidden="true"></i></button>`:''}
-              ${(gOpt('chauffeurs') && !l.ch.gerant)?`<button class="btn btn-ghost btn-xs" onclick="gerantArchiveChauffeur('${l.ch._id}','${E(l.nom)}')" style="color:#dc2626" aria-label="Archiver"><i class="fas fa-archive" aria-hidden="true"></i></button>`:''}
+              ${(gOpt('chauffeurs') && !l.ch.gerant)?`<button class="btn btn-ghost btn-xs" onclick="gerantArchiveChauffeur('${l.ch._id}','${JA(l.nom)}')" style="color:#dc2626" aria-label="Archiver"><i class="fas fa-archive" aria-hidden="true"></i></button>`:''}
             </div>
           </div>
         </div>

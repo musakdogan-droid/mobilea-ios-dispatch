@@ -206,8 +206,7 @@ window.generateApiKey = async function() {
   const nom = (nameEl?.value||'').trim();
   if(!nom) { showToast('Saisissez le nom du partenaire', true); return; }
   // Générer une clé aléatoire solide
-  const rand = () => Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
-  const key = 'mbla_' + rand() + rand();
+  const key = 'mbla_' + Array.from(crypto.getRandomValues(new Uint8Array(24))).map(function(b){ return b.toString(16).padStart(2, '0'); }).join('');
   try {
     await fbPush('api_keys', { nom: nom.slice(0,80), key, active: true, createdAt: new Date().toISOString() });
     await addLog(`Clé API générée pour le partenaire : ${nom}`);
@@ -232,12 +231,12 @@ async function renderApiKeys() {
         <div style="font-weight:700;font-size:13px">${E(k.nom||'Partenaire')} ${k.active===false?'<span style="color:#ef4444;font-size:11px">(désactivée)</span>':'<span style="color:#22c55e;font-size:11px">(active)</span>'}</div>
         <div style="display:flex;gap:6px">
           <button onclick="toggleApiKey('${k._id}',${k.active===false})" style="background:var(--dark);border:1px solid var(--border2);border-radius:6px;padding:5px 10px;color:var(--white);font-size:11px;cursor:pointer">${k.active===false?'Réactiver':'Désactiver'}</button>
-          <button onclick="deleteApiKey('${k._id}','${E(k.nom||'')}')" style="background:rgba(239,68,68,0.15);border:1px solid rgba(239,68,68,0.4);border-radius:6px;padding:5px 10px;color:#ef4444;font-size:11px;cursor:pointer">🗑️</button>
+          <button onclick="deleteApiKey('${k._id}','${JA(k.nom||'')}')" style="background:rgba(239,68,68,0.15);border:1px solid rgba(239,68,68,0.4);border-radius:6px;padding:5px 10px;color:#ef4444;font-size:11px;cursor:pointer">🗑️</button>
         </div>
       </div>
       <div style="margin-top:8px;display:flex;gap:6px;align-items:center">
         <input readonly value="${E(k.key||'')}" style="flex:1;background:var(--dark);border:1px solid var(--border2);border-radius:6px;padding:6px 10px;color:var(--gold);font-size:11px;font-family:monospace" onclick="this.select()">
-        <button onclick="copyApiKey('${E(k.key||'')}')" style="background:var(--gold);border:none;border-radius:6px;padding:6px 12px;color:#111;font-size:11px;font-weight:700;cursor:pointer">Copier</button>
+        <button onclick="copyApiKey('${JA(k.key||'')}')" style="background:var(--gold);border:none;border-radius:6px;padding:6px 12px;color:#111;font-size:11px;font-weight:700;cursor:pointer">Copier</button>
       </div>
     </div>
   `).join('');
@@ -268,7 +267,7 @@ window.changeAdminPass = async function() {
   const p2=document.getElementById('conf-pass').value;
   if(!p1||!p2){showToast('Remplissez les deux champs',true);return;}
   if(p1!==p2){showToast('Les mots de passe ne correspondent pas',true);return;}
-  if(p1.length<6){showToast('Minimum 6 caractères',true);return;}
+  if(p1.length<8){showToast('Minimum 8 caractères',true);return;}
   await fetch(`${FB_URL}/config/admin_pass.json${authParam(await getAuthToken())}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(p1)});
   showToast('Mot de passe changé ✓');
 };

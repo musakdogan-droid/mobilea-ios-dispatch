@@ -78,10 +78,13 @@ async function sendTwilioSMS(to, body, isAuto) {
     }
   }
   try {
+    // Jeton de la personne connectée : le service SMS refuse les envois anonymes.
+    let _idToken = null;
+    try { _idToken = (window.fbAuth && window.fbAuth.currentUser) ? await window.fbAuth.currentUser.getIdToken() : null; } catch(e){}
     const r = await fetch(TWILIO_PROXY, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({to, body})
+      body: JSON.stringify({to, body, idToken: _idToken})
     });
     const data = await r.json();
     return data.sid ? true : (data.message||data.error||'Erreur');
@@ -271,7 +274,7 @@ window.showSMSPopup = function(c) {
       <div style="padding:16px 20px;overflow-y:auto;flex:1">
         <!-- Aperçu message - se met à jour par passager -->
         <div style="margin-bottom:10px;font-size:11px;color:var(--muted2)">Aperçu du message (personnalisé par passager) :</div>
-        <div style="background:#f8f9fa;border:1px solid #e0e3e8;border-radius:10px;padding:12px;margin-bottom:14px;font-size:12px;color:#333;white-space:pre-line;line-height:1.6" id="sms-preview">${tpl(passagers[0]?.prenom||'[Prénom]')}</div>
+        <div style="background:#f8f9fa;border:1px solid #e0e3e8;border-radius:10px;padding:12px;margin-bottom:14px;font-size:12px;color:#333;white-space:pre-line;line-height:1.6" id="sms-preview">${E(tpl(passagers[0]?.prenom||'[Prénom]'))}</div>
         <!-- Liste passagers avec prénom éditable -->
         <div id="sms-pax-list">
           ${passagers.map((p,i)=>{
@@ -288,24 +291,24 @@ window.showSMSPopup = function(c) {
             return '<div style="padding:12px;background:#f8f9fa;border:1px solid '+((prenomVal&&telVal)?'#e0e3e8':'#fde68a')+';border-radius:10px;margin-bottom:8px">'
               +'<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">'
               +'<input type="checkbox" id="sms-chk-'+i+'" checked style="width:16px;height:16px;cursor:pointer;flex-shrink:0">'
-              +'<div style="flex:1"><div style="font-size:13px;font-weight:700;color:#111">'+(p.nom||p.prenom||'—')+'</div></div>'
+              +'<div style="flex:1"><div style="font-size:13px;font-weight:700;color:#111">'+E(p.nom||p.prenom||'—')+'</div></div>'
               +'<span id="sms-status-'+i+'" style="font-size:11px;color:#aaa">En attente</span>'
               +'</div>'
               +'<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px">'
               +'<div style="font-size:11px;color:#555;white-space:nowrap;width:60px">Prénom :</div>'
-              +'<input type="text" id="sms-prenom-'+i+'" value="'+prenomVal+'" placeholder="Prénom" '
-              +'oninput="updateSMSPreview('+i+',\''+(c.client||'').replace(/\'/g,"")+'\',\''+SESSION.name.replace(/\'/g,"")+'\',\''+chauffeurTel+'\',\''+(c.arrivee||c.depart||'').replace(/\'/g,"")+'\')" '
+              +'<input type="text" id="sms-prenom-'+i+'" value="'+E(prenomVal)+'" placeholder="Prénom" '
+              +'oninput="updateSMSPreview('+i+',\''+JA(c.client||'')+'\',\''+JA(SESSION.name)+'\',\''+JA(chauffeurTel)+'\',\''+JA(c.arrivee||c.depart||'')+'\')" '
               +'style="flex:1;background:#fff;border:1px solid '+(prenomVal?'#e0e3e8':'#f59e0b')+';border-radius:8px;padding:7px 10px;font-size:13px;color:#111;outline:none;font-weight:600" maxlength="200">'
               +'</div>'
               +'<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px">'
               +'<div style="font-size:11px;color:#555;white-space:nowrap;width:60px">Tél :</div>'
-              +'<input type="tel" id="sms-tel-'+i+'" value="'+(telVal||'')+'" placeholder="+33612345678" '
+              +'<input type="tel" id="sms-tel-'+i+'" value="'+E(telVal||'')+'" placeholder="+33612345678" '
               +'style="flex:1;background:#fff;border:1px solid '+(telVal?'#e0e3e8':'#f59e0b')+';border-radius:8px;padding:7px 10px;font-size:13px;color:#111;outline:none;font-weight:600" maxlength="20">'
               +'</div>'
               +'<div style="display:flex;gap:8px;align-items:flex-start">'
               +'<div style="font-size:11px;color:#555;white-space:nowrap;width:60px;margin-top:7px">Message :</div>'
               +'<textarea id="sms-msg-'+i+'" rows="4" '
-              +'style="flex:1;background:#fffef5;border:1px solid #e0e3e8;border-radius:8px;padding:8px 10px;font-size:12px;color:#111;outline:none;resize:vertical;line-height:1.5;font-family:inherit" maxlength="2000">'+tpl(prenomVal).replace(/</g,'&lt;')+'</textarea>'
+              +'style="flex:1;background:#fffef5;border:1px solid #e0e3e8;border-radius:8px;padding:8px 10px;font-size:12px;color:#111;outline:none;resize:vertical;line-height:1.5;font-family:inherit" maxlength="2000">'+E(tpl(prenomVal))+'</textarea>'
               +'</div>'
               +((!prenomVal||!telVal)?'<div style="font-size:10px;color:#f59e0b;margin-top:5px">⚠️ Vérifier prénom, numéro et message avant envoi</div>':'')
               +'</div>';
@@ -316,7 +319,7 @@ window.showSMSPopup = function(c) {
         <div style="font-size:11px;color:var(--muted)">via Twilio SMS • ${passagers.length} passager(s)</div>
         <div style="display:flex;gap:8px">
           <button onclick="this.closest('div[style*=fixed]').remove()" class="btn btn-ghost btn-sm">Annuler</button>
-          <button onclick="doSendSMSFromPopup(${passagers.length},'${E(c.client)}','${E(c.arrivee||c.depart||'')}','${E(SESSION.name)}','${chauffeurTel}',this.closest('div[style*=fixed]'))" class="btn btn-p btn-sm"><i class="fas fa-paper-plane"></i> Envoyer à tous</button>
+          <button onclick="doSendSMSFromPopup(${passagers.length},'${JA(c.client)}','${JA(c.arrivee||c.depart||'')}','${JA(SESSION.name)}','${JA(chauffeurTel)}',this.closest('div[style*=fixed]'))" class="btn btn-p btn-sm"><i class="fas fa-paper-plane"></i> Envoyer à tous</button>
         </div>
       </div>
     </div>`;

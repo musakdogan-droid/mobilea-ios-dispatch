@@ -458,8 +458,8 @@ window._ccRenderList = function() {
       : '';
     const trajetsBtn = c.externe ? '' : `<button onclick="openCarteTrajets('${c._id}')" title="Voir trajets et arrêts du jour" style="background:#8b5cf6;color:#fff;border:none;border-radius:6px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer">🗺️ Trajets</button>`;
     const telBtns = telIntl ? `
-      <a href="tel:${telIntl}" title="Appeler" style="background:#22c55e;color:#fff;border-radius:6px;padding:6px 10px;font-size:12px;font-weight:700;text-decoration:none">📞</a>
-      <a href="sms:${telIntl}" title="SMS" style="background:#2563eb;color:#fff;border-radius:6px;padding:6px 10px;font-size:12px;font-weight:700;text-decoration:none">💬</a>
+      <a href="tel:${E(telIntl)}" title="Appeler" style="background:#22c55e;color:#fff;border-radius:6px;padding:6px 10px;font-size:12px;font-weight:700;text-decoration:none">📞</a>
+      <a href="sms:${E(telIntl)}" title="SMS" style="background:#2563eb;color:#fff;border-radius:6px;padding:6px 10px;font-size:12px;font-weight:700;text-decoration:none">💬</a>
       <a href="https://wa.me/${waNum}" target="_blank" title="WhatsApp" style="background:#25d366;color:#fff;border-radius:6px;padding:6px 10px;font-size:12px;font-weight:700;text-decoration:none">📱</a>
     ` : '<span style="font-size:10px;color:var(--muted)">(pas de n°)</span>';
 

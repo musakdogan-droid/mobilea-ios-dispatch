@@ -901,7 +901,7 @@ function renderRapports() {
       const ponctualite = (s.aHeure+s.retards)>0 ? Math.round((s.aHeure/(s.aHeure+s.retards))*100) : null;
       const ponctColor = ponctualite===null?'var(--muted)':ponctualite>=90?'var(--green)':ponctualite>=70?'var(--orange)':'var(--red)';
       return `<tr>
-        <td><strong style="font-size:12px">${name}</strong></td>
+        <td><strong style="font-size:12px">${E(name)}</strong></td>
         <td style="font-size:12px">${s.total}</td>
         <td style="font-size:12px;color:var(--green)">${s.terminee}</td>
         <td style="font-size:12px;color:${s.noshow?'var(--gold)':'var(--muted)'}">${s.noshow}</td>
@@ -986,7 +986,7 @@ window.exportRapportCSV = function(){
   var list = window._rapLastCourses || [];
   if(!list.length){ showToast('Aucune course à exporter', true); return; }
   var cols = ['Date','Client','Départ','Arrivée','Véhicule','Pax','Chauffeur','Statut','Prix TTC','Prix chauffeur'];
-  var esc = function(v){ v = (v==null?'':String(v)); return '"'+v.replace(/"/g,'""')+'"'; };
+  var esc = function(v){ v = csvSur(v); return '"'+v.replace(/"/g,'""')+'"'; };
   var rows = [cols.join(';')];
   list.slice().sort(function(a,b){ return (a.datetime||'').localeCompare(b.datetime||''); }).forEach(function(c){
     rows.push([ c.datetime||'', c.client||'', (c.depart||c.lieu||''), (c.arrivee||''), c.vehicule||'', c.pax||1, c.chauffeur||'', c.statut||'', (c.prix!=null?c.prix:''), (c.prixChauffeur!=null?c.prixChauffeur:'') ].map(esc).join(';'));

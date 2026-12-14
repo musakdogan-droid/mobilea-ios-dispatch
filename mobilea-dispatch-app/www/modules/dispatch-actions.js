@@ -487,7 +487,7 @@ window.genererLienExterne = async function(id) {
   // Réutiliser le token existant s'il y en a déjà un (le lien reste stable)
   let token = c.extToken;
   if(!token) {
-    token = 'ext_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2,12);
+    token = 'ext_' + Date.now().toString(36) + '_' + Array.from(crypto.getRandomValues(new Uint8Array(12))).map(function(b){ return b.toString(16).padStart(2, '0'); }).join('');
     await fbUpdate('courses', id, { extToken: token });
     c.extToken = token;
   }

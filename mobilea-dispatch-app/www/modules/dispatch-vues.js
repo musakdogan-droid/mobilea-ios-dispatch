@@ -1135,23 +1135,23 @@ window.viewCourseDetail = function(id) {
       ${codeFact?section('🔖', 'CODE FACTURATION', E(codeFact)):''}
 
       <!-- Chauffeur -->
-      ${section('👤', 'CHAUFFEUR', c.chauffeur?E(c.chauffeur)+(c.chauffeurTel?' · <a href="tel:'+String(c.chauffeurTel).replace(/\s/g,'')+'" style="color:#1a73e8;text-decoration:none">'+E(c.chauffeurTel)+'</a>':''):'<em style="color:#999">À assigner</em>')}
+      ${section('👤', 'CHAUFFEUR', c.chauffeur?E(c.chauffeur)+(c.chauffeurTel?' · <a href="tel:'+E(String(c.chauffeurTel).replace(/\s/g,''))+'" style="color:#1a73e8;text-decoration:none">'+E(c.chauffeurTel)+'</a>':''):'<em style="color:#999">À assigner</em>')}
 
       <!-- Client / Téléphone -->
-      ${twoCol('👤 CLIENT', E(c.client||'—'), '📞 TÉLÉPHONE', c.tel?'<a href="tel:'+String(c.tel).replace(/\s/g,'')+'" style="color:#1a73e8;text-decoration:none">'+E(c.tel)+'</a>':'—')}
+      ${twoCol('👤 CLIENT', E(c.client||'—'), '📞 TÉLÉPHONE', c.tel?'<a href="tel:'+E(String(c.tel).replace(/\s/g,''))+'" style="color:#1a73e8;text-decoration:none">'+E(c.tel)+'</a>':'—')}
 
       <!-- Passagers : liste complete avec ✅ present / ❌ absent -->
       ${(c.passagers && c.passagers.length)
         ? section('🧳', 'PASSAGERS', c.passagers.map((p,i) => {
             const isPresent = p.present !== false;
             const nom = ((p.prenom||'')+' '+(p.nom||'')).trim() || ('Passager '+(i+1));
-            const telLink = p.tel ? ' · <a href="tel:'+String(p.tel).replace(/\s/g,'')+'" style="color:#1a73e8;text-decoration:none;font-size:15px">'+E(p.tel)+'</a>' : '';
+            const telLink = p.tel ? ' · <a href="tel:'+E(String(p.tel).replace(/\s/g,''))+'" style="color:#1a73e8;text-decoration:none;font-size:15px">'+E(p.tel)+'</a>' : '';
             return '<div style="display:flex;align-items:center;gap:10px;padding:6px 0'+(i<c.passagers.length-1?';border-bottom:1px solid #eee':'')+'">'
               + '<span style="font-size:20px;flex-shrink:0">'+(isPresent?'✅':'❌')+'</span>'
               + '<span style="flex:1;min-width:0"><strong style="color:'+(isPresent?'#1a1a1a':'#999')+(isPresent?'':';text-decoration:line-through')+'">'+E(nom)+'</strong>'+telLink+'</span>'
               + '</div>';
           }).join(''))
-        : (passagerNom.trim()?section('🧳', 'PASSAGER', '<strong>'+E(passagerNom.trim())+'</strong>'+(passagerTel?' · <a href="tel:'+String(passagerTel).replace(/\s/g,'')+'" style="color:#1a73e8;text-decoration:none">'+E(passagerTel)+'</a>':'')):'')}
+        : (passagerNom.trim()?section('🧳', 'PASSAGER', '<strong>'+E(passagerNom.trim())+'</strong>'+(passagerTel?' · <a href="tel:'+E(String(passagerTel).replace(/\s/g,''))+'" style="color:#1a73e8;text-decoration:none">'+E(passagerTel)+'</a>':'')):'')}
 
       <!-- Véhicule + Pax -->
       ${twoCol(vehIcon+' VÉHICULE', E(vehNom), '👥 PASSAGERS', pax+' pax'+(c.bags||c.bagages?' · 🧳 '+(c.bags||c.bagages):''))}
