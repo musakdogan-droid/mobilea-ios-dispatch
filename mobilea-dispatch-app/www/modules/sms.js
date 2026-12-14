@@ -363,7 +363,7 @@ window.doSendSMSFromPopup = async function(count, client, destination, chauffeur
       if(st) { st.textContent = '✅ Envoyé'; st.style.color = 'var(--green)'; }
     } else {
       failed++;
-      if(st) { st.textContent = '❌ Échec'; st.style.color = 'var(--red)'; }
+      if(st) { st.textContent = '❌ Échec' + ((typeof result === 'string' && result) ? ' : ' + result.slice(0, 90) : ''); st.style.color = 'var(--red)'; }
       console.log('SMS error:', result);
     }
   }
