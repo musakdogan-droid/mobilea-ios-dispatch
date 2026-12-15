@@ -159,6 +159,8 @@
   initFirebaseAuth();
 </script>
 <style>
+/* 15/12/2026 : un double appui ne zoome plus la page (le pincement reste possible). */
+*{touch-action:manipulation}
 :root{
   --black:#ffffff;--dark:#f5f6f8;--card:#ffffff;--card2:#f0f2f5;--card3:#e8eaed;
   --border:#e0e3e8;--border2:#d0d3d8;--border3:#b8bcc4;
@@ -1988,9 +1990,30 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
           </div>
           <div id="mc-ca-card" onclick="openDriverEarnings()" style="background:#fff;border:1px solid #e0e3e8;border-radius:12px;padding:14px;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,0.06);cursor:pointer;position:relative" title="Voir le détail de mes gains">
             <div style="position:absolute;top:8px;right:10px;color:var(--gold);font-size:11px;opacity:0.75">›</div>
+            <!-- Revenus masquables (15/12/2026) : l'œil affiche ou cache le montant ; le choix est gardé sur ce téléphone. -->
             <div style="font-size:22px;font-weight:800;font-family:'Inter',sans-serif;color:var(--gold)" id="mc-ca">0€</div>
-            <div style="font-size:11px;color:#777;margin-top:2px">Revenus mois</div>
+            <div style="font-size:22px;font-weight:800;font-family:'Inter',sans-serif;color:var(--gold);display:none;letter-spacing:2px" id="mc-ca-masque" aria-label="Montant masqué">•••</div>
+            <button type="button" id="mc-ca-oeil" onclick="event.stopPropagation();mcCaBasculer()" aria-label="Afficher ou masquer mes revenus du mois" aria-pressed="false" style="display:flex;align-items:center;justify-content:center;gap:5px;width:calc(100% + 28px);margin:-4px -14px -14px;padding:8px 0 14px;border:none;background:transparent;font-family:inherit;font-size:11px;color:#5f6368;cursor:pointer">
+              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path id="mc-ca-oeil-barre" d="M4 4l16 16" style="display:none"/></svg>
+              <span>Revenus mois</span>
+            </button>
           </div>
+          <script>
+          (function(){
+            var CLE = 'mobilea_revenus_caches';
+            var mem = null;   // choix gardé en mémoire si le téléphone refuse l'enregistrement
+            function cache(){ if(mem !== null) return mem; try { return localStorage.getItem(CLE) !== '0'; } catch(e){ return true; } }   // masqué par défaut
+            function appliquer(){
+              var c = cache(), v = document.getElementById('mc-ca'), m = document.getElementById('mc-ca-masque'), b = document.getElementById('mc-ca-oeil'), t = document.getElementById('mc-ca-oeil-barre');
+              if(v) v.style.display = c ? 'none' : '';
+              if(m) m.style.display = c ? '' : 'none';
+              if(t) t.style.display = c ? '' : 'none';
+              if(b) b.setAttribute('aria-pressed', c ? 'true' : 'false');
+            }
+            window.mcCaBasculer = function(){ var n = !cache(); mem = n; try { localStorage.setItem(CLE, n ? '1' : '0'); } catch(e){} appliquer(); };
+            appliquer();
+          })();
+          </script>
         </div>
 
         <!-- TABS -->
@@ -2042,13 +2065,14 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
           <div style="font-size:12px;color:var(--muted)" id="gd-soc">Activité de ma société</div>
         </div>
         <div style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap">
-          <select class="fsel" id="gd-period" onchange="renderGerantDashboard()">
+          <select class="fsel" id="gd-period" onchange="renderGerantDashboard()" aria-label="Période" style="color:#111;font-size:14px;font-weight:600;min-height:44px;padding:8px 14px">
             <option value="month">Ce mois</option>
             <option value="all">Tout</option>
           </select>
         </div>
-        <div class="sg" style="grid-template-columns:repeat(4,1fr);margin-bottom:18px">
-          <div class="sc cg"><div class="sc-head"><div class="sc-ico"><i class="fas fa-euro-sign"></i></div></div><div class="sc-val" id="gd-ca-client">0€</div><div class="sc-lbl">CA client (TTC)</div></div>
+        <!-- 15/12/2026 : 2 cartes par ligne sur téléphone, 4 sur grand écran (avant : 4 colonnes trop étroites). -->
+        <div class="sg" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr));margin-bottom:18px">
+          <div class="sc cg" style="display:block"><div class="sc-head"><div class="sc-ico"><i class="fas fa-euro-sign"></i></div></div><div class="sc-val" id="gd-ca-client">0€</div><div class="sc-lbl">CA client (TTC)</div></div>
           <div class="sc cgr"><div class="sc-head"><div class="sc-ico"><i class="fas fa-hand-holding-usd"></i></div></div><div class="sc-val" id="gd-marge">0€</div><div class="sc-lbl">Marge</div></div>
           <div class="sc cb"><div class="sc-head"><div class="sc-ico"><i class="fas fa-route"></i></div></div><div class="sc-val" id="gd-courses">0</div><div class="sc-lbl">Courses terminées</div></div>
           <div class="sc co"><div class="sc-head"><div class="sc-ico"><i class="fas fa-users"></i></div></div><div class="sc-val" id="gd-nbch">0</div><div class="sc-lbl">Chauffeurs</div></div>
