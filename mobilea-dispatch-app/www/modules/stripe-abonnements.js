@@ -6,7 +6,7 @@
 //  gérants. La clé secrète reste dans le worker « mobilea-stripe » : l'app ne
 //  fait que demander un lien, Stripe héberge la page de paiement.
 // ═══════════════════════════════════════════════════════════════════════════
-const STRIPE_WORKER = 'https://mobilea-stripe.mus-akdogan.workers.dev';
+const STRIPE_WORKER = 'https://paiement.mobilea-app.com';
 async function stripeApi(chemin, corps) {
   let idToken = null;
   try { idToken = await getAuthToken(); } catch(e) {}

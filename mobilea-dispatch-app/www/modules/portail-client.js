@@ -478,7 +478,7 @@ window.clPourboireValider = async function(id, montant){
 // La clé PUBLIQUE Stripe est fournie par le Worker (STRIPE_PUBLISHABLE_KEY)
 // pour qu'elle soit toujours du MÊME compte que sa clé secrète (sinon Stripe
 // répond « No such setupintent »). À défaut, on prend celle de la page.
-window.MOBILEA_CARDS_WORKER = 'https://mobilea-cards.mus-akdogan.workers.dev';
+window.MOBILEA_CARDS_WORKER = 'https://cartes.mobilea-app.com';
 var _ccStripe = null, _ccStripePk = '', _ccCardEl = null, _ccPkServeur = '', _ccCartes = [];
 // Clé publique du compte Stripe MOBILEA (même compte que la clé secrète des workers).
 var _ccPkDefaut = 'pk_live_51IGexVIE2Uad430gD9rKh8FU055Mq4byAUflFySR0EUlB5AdbdTQ9euolOkwzh4yVEFgBhSQdM5o3yhNrxe8fHuj00M3diEuZ5';

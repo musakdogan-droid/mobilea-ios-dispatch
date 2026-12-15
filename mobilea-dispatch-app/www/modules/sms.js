@@ -48,7 +48,7 @@ function getSMSTemplate(clientName, chauffeurName, chauffeurTel, destination) {
   return (prenom) => `Hello${prenom?' '+prenom:''},\nI am ${chauffeurName}, your driver for your transfer to ${dest}.\nI am waiting for you at the transfer meeting point.\nIn case you need to reach me: ${chauffeurTel}`;
 }
 
-const TWILIO_PROXY = 'https://simplycab-sms.mus-akdogan.workers.dev';
+const TWILIO_PROXY = 'https://sms.mobilea-app.com';
 
 async function sendTwilioSMS(to, body, isAuto) {
   // Hors connexion : le SMS part au retour du réseau.
