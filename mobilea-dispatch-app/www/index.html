@@ -90,6 +90,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-check-compat.js"></script>
 <script>
   // Configuration Firebase (identifiants publics — protégés par les règles de sécurité)
   const firebaseConfig = {
@@ -111,6 +112,16 @@
       if (!firebase.apps || !firebase.apps.length) {
         firebase.initializeApp(firebaseConfig);
       }
+      // APP CHECK (15/12/2026) — en OBSERVATION : Firebase n'exige rien pour l'instant.
+      // Preuve que la demande vient bien du site officiel (reCAPTCHA Enterprise, invisible).
+      // Site web seulement : les applications iPhone/Android auront leur module natif.
+      try {
+        var _acNatif = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+        if (!window._appCheck && firebase.appCheck && !_acNatif && location.hostname === 'mobilea-6tg.pages.dev') {
+          window._appCheck = firebase.appCheck();
+          window._appCheck.activate(new firebase.appCheck.ReCaptchaEnterpriseProvider('6Ld0NkguAAAAAOlcPC0XE2yV-LLNwrz_BTMUht6o'), true);
+        }
+      } catch (e) { try { console.warn('[AppCheck] non activé :', e && e.message); } catch (e2) {} }
       window.fbAuth = firebase.auth();
       // PERSISTANCE explicite : indispensable en app native (WebView), sinon la
       // session Firebase n'est pas restaurée au redémarrage — l'app croit être
