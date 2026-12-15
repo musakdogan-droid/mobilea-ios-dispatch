@@ -518,16 +518,20 @@ function renderMesCourses() {
     const navSubLabel = navTextRaw.slice(0,40);
     const navArg = hasCoords ? navLat+','+navLng : 'null,null';
     const navAddrJs = (navTextRaw||'').replace(/'/g,"\\'");
-    const navBtns = (navAddr||hasCoords) ? '<div style="margin-bottom:14px">'
-        + '<div style="font-size:11px;color:#777;margin-bottom:6px;font-weight:600">'+navLabel+' — '+navSubLabel+'</div>'
-        + '<div style="display:flex;gap:8px">'
-        + '<button onclick="openNav(\'waze\','+(hasCoords?navLat:'null')+','+(hasCoords?navLng:'null')+',\''+navAddrJs+'\')" style="flex:1;display:flex;align-items:center;justify-content:center;gap:8px;background:#00b4ff;border:none;border-radius:12px;padding:13px;cursor:pointer;box-shadow:0 4px 12px rgba(0,180,255,0.3)"><span style="font-size:20px">&#128507;</span><span style="font-family:Inter,sans-serif;font-size:13px;font-weight:800;color:#fff">Waze</span></button>'
-        + '<button onclick="openNav(\'gmaps\','+(hasCoords?navLat:'null')+','+(hasCoords?navLng:'null')+',\''+navAddrJs+'\')" style="flex:1;display:flex;align-items:center;justify-content:center;gap:8px;background:#34a853;border:none;border-radius:12px;padding:13px;cursor:pointer;box-shadow:0 4px 12px rgba(52,168,83,0.3)"><span style="font-size:20px">&#128506;</span><span style="font-family:Inter,sans-serif;font-size:13px;font-weight:800;color:#fff">Google Maps</span></button>'
-        + '</div></div>' : '';
+    // Écran compact (c7) : deux boutons de navigation courts, placés sur la
+    // même rangée que le bon de commande. L'adresse visée reste celle calculée
+    // plus haut (prise en charge avant « sur place », destination après).
+    const _navStyle = 'flex:1;min-width:0;height:48px;border:none;border-radius:12px;color:#fff;font-family:Inter,sans-serif;font-size:14px;font-weight:800;cursor:pointer';
+    const navBtns = (navAddr||hasCoords)
+      ? '<button aria-label="'+navLabel+' avec Waze" onclick="openNav(\'waze\','+(hasCoords?navLat:'null')+','+(hasCoords?navLng:'null')+',\''+navAddrJs+'\')" style="'+_navStyle+';background:#0369a1">Waze</button>'
+        + '<button aria-label="'+navLabel+' avec Google Maps" onclick="openNav(\'gmaps\','+(hasCoords?navLat:'null')+','+(hasCoords?navLng:'null')+',\''+navAddrJs+'\')" style="'+_navStyle+';background:#166534">Maps</button>'
+      : '';
     const wazeBtn = navBtns;
 
     // Passagers — affiche le nom (ou "Passager N" si le nom est vide) + vol
     let paxBtn = '';
+    const _paxTitre = 'font-size:15px;font-weight:700;color:#111;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+    const _paxSous = 'font-size:13px;color:#5f6368;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
     if (c.passagers && c.passagers.length) {
       // Récap des 2 premiers : nom OU "Passager N" OU vol
       const paxPreview = c.passagers.slice(0,2).map(function(p, i){
@@ -536,22 +540,22 @@ function renderMesCourses() {
         if (p.vol) return 'Vol ' + E(p.vol);
         return 'Passager ' + (i+1);
       }).join(', ') + (c.passagers.length>2 ? '...' : '');
-      paxBtn = '<button onclick="viewPax(\''+c._id+'\')" style="width:100%;background:#f0f2f5;border:1px solid #e0e3e8;border-radius:10px;padding:10px 14px;display:flex;align-items:center;gap:8px;cursor:pointer;margin-bottom:14px;text-align:left"><span style="font-size:18px">&#128101;</span><div><div style="font-size:13px;font-weight:700;color:#111">'+paxCount+' passager'+(paxCount>1?'s':'')+'</div><div style="font-size:11px;color:#777">'+paxPreview+'</div></div><i class="fas fa-chevron-right" style="margin-left:auto;color:#aaa;font-size:12px"></i></button>';
+      paxBtn = '<button onclick="viewPax(\''+c._id+'\')" aria-label="Voir la liste des passagers" style="flex:1;min-width:0;min-height:48px;background:none;border:none;padding:0;text-align:left;cursor:pointer;font-family:inherit"><div style="'+_paxTitre+'">'+paxPreview+'</div><div style="'+_paxSous+'">'+paxCount+' passager'+(paxCount>1?'s':'')+' &middot; voir la liste &#9656;</div></button>';
     } else {
       // Fallback : pas de tableau structuré → on affiche quand même le nom/tel
       // depuis les champs simples (c.passager, c.tel) ou à défaut c.client
       const _paxNom = nomPassagerChauffeur(c);
       const _paxTel = telPassagerChauffeur(c);
       if (_paxNom && _paxNom !== '—') {
-        paxBtn = '<div style="width:100%;background:#f0f2f5;border:1px solid #e0e3e8;border-radius:10px;padding:10px 14px;display:flex;align-items:center;gap:8px;margin-bottom:14px;text-align:left"><span style="font-size:18px">&#128100;</span><div><div style="font-size:13px;font-weight:700;color:#111">'+paxCount+' passager'+(paxCount>1?'s':'')+'</div><div style="font-size:11px;color:#777">'+E(_paxNom)+(_paxTel?' &middot; '+E(_paxTel):'')+'</div></div></div>';
+        paxBtn = '<div style="flex:1;min-width:0"><div style="'+_paxTitre+'">'+E(_paxNom)+'</div><div style="'+_paxSous+'">'+(_paxTel?E(_paxTel):(paxCount+' passager'+(paxCount>1?'s':'')))+'</div></div>';
       }
     }
 
     // Lien de suivi du vol (Flightradar24 — gratuit, pas de requête API)
-    const flightBtn = c.vol ? '<a href="https://www.flightradar24.com/data/flights/'+encodeURIComponent(c.vol.replace(/\s+/g,'').toLowerCase())+'" target="_blank" style="width:100%;background:#e0f7fa;border:1px solid #0891b2;border-radius:10px;padding:10px 14px;display:flex;align-items:center;gap:8px;cursor:pointer;margin-bottom:14px;text-align:left;text-decoration:none;box-sizing:border-box"><span style="font-size:18px">&#9992;&#65039;</span><div><div style="font-size:13px;font-weight:700;color:#0891b2">Vol '+c.vol+'</div><div style="font-size:11px;color:#0891b2">Toucher pour suivre le vol en direct</div></div><i class="fas fa-external-link-alt" style="margin-left:auto;color:#0891b2;font-size:12px"></i></a>' : '';
+    const flightBtn = c.vol ? '<a href="https://www.flightradar24.com/data/flights/'+encodeURIComponent(c.vol.replace(/\s+/g,'').toLowerCase())+'" target="_blank" style="height:44px;background:#e0f7fa;border:1px solid #0891b2;border-radius:12px;padding:0 14px;display:flex;align-items:center;gap:8px;text-decoration:none;box-sizing:border-box;color:#0e7490"><span style="font-size:14px;font-weight:800">Vol '+E(c.vol)+'</span><span style="flex:1;font-size:12px;font-weight:600">suivre en direct</span><span aria-hidden="true" style="font-size:14px;font-weight:800">&#8599;</span></a>' : '';
 
     // Bouton bon de commande PDF
-    const pdfBtn = '<button onclick="generateDriverPDF(\''+c._id+'\')" style="width:100%;background:#fff;border:1px solid #b8860b;border-radius:10px;padding:10px 14px;display:flex;align-items:center;gap:8px;cursor:pointer;margin-bottom:14px;text-align:left;box-sizing:border-box"><span style="font-size:18px">&#128196;</span><div><div style="font-size:13px;font-weight:700;color:#b8860b">Bon de commande PDF</div><div style="font-size:11px;color:#b8860b">Télécharger le détail de la course</div></div><i class="fas fa-download" style="margin-left:auto;color:#b8860b;font-size:12px"></i></button>';
+    const pdfBtn = '<button onclick="generateDriverPDF(\''+c._id+'\')" aria-label="Télécharger le bon de commande PDF" style="flex:1;min-width:0;height:48px;background:#fff;border:1.5px solid #8a5a00;border-radius:12px;color:#8a5a00;font-family:Inter,sans-serif;font-size:14px;font-weight:800;cursor:pointer">Bon PDF</button>';
 
     // Notes
     // ── APPELER LE CLIENT ─────────────────────────────────────────────────
@@ -560,25 +564,39 @@ function renderMesCourses() {
     // appeler / contacter. S'il n'y a qu'un seul contact, lien direct comme avant.
     const contactsCourse = _collectCourseContacts(c);
     let callBtn = '';
+    // Écran compact (c7) : trois boutons carrés à icône (appel, SMS, WhatsApp)
+    // à droite du nom du passager, au lieu de trois grands boutons.
+    const _icoStyle = 'width:48px;height:48px;flex-shrink:0;box-sizing:border-box;border:none;border-radius:12px;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;text-decoration:none;position:relative;padding:0';
+    const _svg = function(d){ return '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'+d+'</svg>'; };
+    const _icoTel = _svg('<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/>');
+    const _icoSms = _svg('<path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>');
+    const _icoWa = _svg('<path d="M3 21l1.7-5A8.5 8.5 0 1 1 8 19.3z"/><path d="M9 10c0 3 2 5 5 5"/>');
     if(contactsCourse.length === 1) {
       // Comportement classique : un seul numéro → liens directs
       const t = _normalizeTelForContact(contactsCourse[0].tel);
-      callBtn = '<div style="display:flex;gap:8px;margin-bottom:14px">'
-        + '<a href="tel:'+E(t.tel)+'" style="flex:1;text-align:center;background:#22c55e;border-radius:10px;padding:12px;color:#fff;text-decoration:none;font-size:13px;font-weight:800;box-shadow:0 4px 12px rgba(34,197,94,0.3)">📞 Appeler client</a>'
-        + '<a href="sms:'+E(t.tel)+'" style="flex:1;text-align:center;background:#2563eb;border-radius:10px;padding:12px;color:#fff;text-decoration:none;font-size:13px;font-weight:800">💬 SMS</a>'
-        + '<a href="https://wa.me/'+t.wa+'" target="_blank" style="flex:1;text-align:center;background:#25d366;border-radius:10px;padding:12px;color:#fff;text-decoration:none;font-size:13px;font-weight:800">📱 WhatsApp</a>'
-        + '</div>';
+      callBtn = '<a href="tel:'+E(t.tel)+'" aria-label="Appeler le client" style="'+_icoStyle+';background:#15803d">'+_icoTel+'</a>'
+        + '<a href="sms:'+E(t.tel)+'" aria-label="Envoyer un SMS au client" style="'+_icoStyle+';background:#1d4ed8">'+_icoSms+'</a>'
+        + '<a href="https://wa.me/'+t.wa+'" target="_blank" aria-label="Ouvrir WhatsApp avec le client" style="'+_icoStyle+';background:#0f7a4f">'+_icoWa+'</a>';
     } else if(contactsCourse.length > 1) {
       // Plusieurs contacts : boutons qui ouvrent un sélecteur
-      const badge = ' <span style="background:rgba(255,255,255,0.3);border-radius:10px;padding:1px 6px;font-size:11px;font-weight:900">'+contactsCourse.length+'</span>';
-      callBtn = '<div style="display:flex;gap:8px;margin-bottom:14px">'
-        + '<button onclick="openContactChooser(\''+c._id+'\',\'call\')" style="flex:1;text-align:center;background:#22c55e;border:none;border-radius:10px;padding:12px;color:#fff;font-size:13px;font-weight:800;box-shadow:0 4px 12px rgba(34,197,94,0.3);cursor:pointer">📞 Appeler'+badge+'</button>'
-        + '<button onclick="openContactChooser(\''+c._id+'\',\'sms\')" style="flex:1;text-align:center;background:#2563eb;border:none;border-radius:10px;padding:12px;color:#fff;font-size:13px;font-weight:800;cursor:pointer">💬 SMS'+badge+'</button>'
-        + '<button onclick="openContactChooser(\''+c._id+'\',\'whatsapp\')" style="flex:1;text-align:center;background:#25d366;border:none;border-radius:10px;padding:12px;color:#fff;font-size:13px;font-weight:800;cursor:pointer">📱 WhatsApp'+badge+'</button>'
-        + '</div>';
+      const badge = '<span style="position:absolute;top:-5px;right:-5px;background:#111;color:#fff;border-radius:10px;min-width:18px;height:18px;padding:0 3px;box-sizing:border-box;font-size:11px;font-weight:800;line-height:18px;text-align:center">'+contactsCourse.length+'</span>';
+      callBtn = '<button onclick="openContactChooser(\''+c._id+'\',\'call\')" aria-label="Appeler un passager" style="'+_icoStyle+';background:#15803d">'+_icoTel+badge+'</button>'
+        + '<button onclick="openContactChooser(\''+c._id+'\',\'sms\')" aria-label="Envoyer un SMS à un passager" style="'+_icoStyle+';background:#1d4ed8">'+_icoSms+badge+'</button>'
+        + '<button onclick="openContactChooser(\''+c._id+'\',\'whatsapp\')" aria-label="Ouvrir WhatsApp avec un passager" style="'+_icoStyle+';background:#0f7a4f">'+_icoWa+badge+'</button>';
     }
+    // Rangée passager : nom à gauche, boutons de contact à droite.
+    const paxRow = (paxBtn || callBtn)
+      ? '<div style="border:1px solid #e1e3ea;border-radius:14px;padding:8px 8px 8px 14px;display:flex;align-items:center;gap:8px">'
+        + (paxBtn || '<div style="flex:1;min-width:0;font-size:15px;font-weight:700;color:#111">Contact client</div>')
+        + callBtn + '</div>'
+      : '';
 
-    const notesHtml = c.notes ? '<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:12px;color:#92400e"><i class="fas fa-info-circle"></i> '+c.notes.replace(/\n/g,'<br>')+'</div>' : '';
+    // Notes : entières si elles sont courtes ; au-delà, 3 lignes puis « Lire la suite ».
+    const _notesLong = !!c.notes && (c.notes.length > 150 || c.notes.split('\n').length > 3);
+    const notesHtml = c.notes ? '<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:12px;padding:8px 12px;font-size:13px;line-height:1.4;color:#92400e">'
+      + '<div'+(_notesLong?' style="display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden"':'')+'>'+c.notes.replace(/\n/g,'<br>')+'</div>'
+      + (_notesLong?'<button onclick="var n=this.previousElementSibling;var o=n.style.display!==\'block\';n.style.display=o?\'block\':\'-webkit-box\';this.textContent=o?\'Réduire\':\'Lire la suite\'" style="background:none;border:none;padding:0;min-height:44px;font-family:inherit;font-size:13px;font-weight:800;color:#92400e;text-decoration:underline;cursor:pointer">Lire la suite</button>':'')
+      + '</div>' : '';
 
     // PAIEMENT À BORD : le chauffeur doit encaisser le PRIX CLIENT (pas son prix
     // à lui) et sait combien reverser à MOBILEA. Sans ça, il annonçait son
@@ -596,16 +614,12 @@ function renderMesCourses() {
       // Pour un transfert de gérant, c'est SON donneur d'ordre, pas MOBILEA.
       const _benefComm = (c.creePar==='gerant' && c.donneurOrdre && (c.donneurOrdre.nom||'').trim()) ? c.donneurOrdre.nom : 'MOBILEA';
       if(prixClient > 0) {
-        paiementBordHtml = '<div style="background:#ecfdf5;border:2px solid #16a34a;border-radius:12px;padding:14px;margin-bottom:14px">'
-          + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:18px">💵</span><span style="font-family:Inter,sans-serif;font-size:13px;font-weight:800;color:#15803d">Paiement à bord</span></div>'
-          + '<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #bbf7d0">'
-          + '<span style="font-size:13px;color:#111;font-weight:600">À encaisser du client</span>'
+        paiementBordHtml = '<div style="background:#ecfdf5;border:2px solid #16a34a;border-radius:12px;padding:8px 12px">'
+          + '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">'
+          + '<span style="font-size:13px;color:#14532d;font-weight:800">À encaisser du client</span>'
           + '<span style="font-family:Inter,sans-serif;font-size:20px;font-weight:800;color:#15803d">'+prixClient.toFixed(2)+'€</span></div>'
           + (retro > 0
-              ? '<div style="display:flex;justify-content:space-between;align-items:center;padding-top:8px">'
-                + '<span style="font-size:12px;color:#92400e">dont à reverser à '+E(_benefComm)+'</span>'
-                + '<span style="font-size:14px;font-weight:700;color:#d97706">'+retro.toFixed(2)+'€</span></div>'
-                + '<div style="font-size:10px;color:#777;margin-top:6px;line-height:1.4">Annoncez bien '+prixClient.toFixed(0)+'€ au client. Votre part ('+prixCh.toFixed(0)+'€) est déjà déduite ; les '+retro.toFixed(0)+'€ de commission reviennent à '+E(_benefComm)+'.</div>'
+              ? '<div style="font-size:12px;color:#7c4a03;line-height:1.35;margin-top:2px">dont <b>'+retro.toFixed(2)+'€</b> à reverser à '+E(_benefComm)+' &middot; votre part '+prixCh.toFixed(0)+'€</div>'
               : '')
           + '</div>';
       }
@@ -614,8 +628,8 @@ function renderMesCourses() {
     // Badge clair du MODE DE PAIEMENT — visible même si les prix sont masqués,
     // pour que le chauffeur sache s'il doit encaisser (à bord) ou non (en compte).
     const modePaiementBadge = estPaiementBord
-      ? '<div style="display:inline-flex;align-items:center;gap:6px;background:#dcfce7;border:1px solid #16a34a;border-radius:20px;padding:6px 13px;margin-bottom:12px;font-size:12px;font-weight:800;color:#15803d">💵 À encaisser à bord</div>'
-      : '<div style="display:inline-flex;align-items:center;gap:6px;background:#eff6ff;border:1px solid #2563eb;border-radius:20px;padding:6px 13px;margin-bottom:12px;font-size:12px;font-weight:800;color:#1d4ed8">🧾 En compte — rien à encaisser</div>';
+      ? '<div style="font-size:13px;font-weight:800;color:#15803d">À encaisser à bord</div>'
+      : '<div style="font-size:13px;font-weight:700;color:#1d4ed8">En compte — rien à encaisser</div>';
 
 
     // Action button - one direction only, one at a time
@@ -660,34 +674,37 @@ function renderMesCourses() {
       const btnLbl = isBlocked ? '🔒 Verrouillé — contactez le dispatch' : flow.label;
       // Pas de bouton "No show" non plus : un chauffeur ne peut pas no-show une
       // course alors qu'il en a déjà une en cours (ambigüité facturation).
-      const noShowHtml = isBlocked ? '' : '<button onclick="driverNoShow(\''+c._id+'\')" style="background:#f5f6f8;border:1px solid #e0e3e8;border-radius:12px;padding:16px 18px;font-size:13px;font-weight:700;color:#444;cursor:pointer;white-space:nowrap">No show</button>';
+      const noShowHtml = isBlocked ? '' : '<button onclick="driverNoShow(\''+c._id+'\')" style="height:56px;background:#f5f6f8;border:1px solid #d5d8e0;border-radius:14px;padding:0 16px;font-family:Inter,sans-serif;font-size:14px;font-weight:700;color:#333;cursor:pointer;white-space:nowrap">No show</button>';
 
       // Case "récupération aéroport" + heure d'atterrissage : visible quand le
       // chauffeur est en route vers la prise en charge (avant de se déclarer sur
       // place). L'heure d'atterrissage saisie sert de départ au calcul d'attente.
+      // Écran compact (c7) : la case tient sur la rangée de la note au dispatch ;
+      // la saisie de l'heure d'atterrissage s'ouvre juste dessous quand elle est cochée.
       let airportHtml = '';
+      let atterHtml = '';
       if(c.statut === 'en_route' || c.statut === 'sur_place') {
         const checked = c.recupAeroport ? 'checked' : '';
-        const showTime = c.recupAeroport ? '' : 'style="display:none"';
         const atterVal = c.heureAtterrissage ? new Date(c.heureAtterrissage).toTimeString().slice(0,5) : '';
-        airportHtml = '<div style="background:#fff8ed;border:1px solid #f0c674;border-radius:12px;padding:12px;margin-bottom:8px">'
-          + '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:700;color:#b8860b">'
-          + '<input type="checkbox" '+checked+' onchange="toggleRecupAeroport(\''+c._id+'\',this.checked)" style="width:18px;height:18px;accent-color:#b8860b">'
-          + '✈️ Récupération à l\'aéroport</label>'
-          + '<div id="atter-wrap-'+c._id+'" '+showTime+' style="margin-top:10px">'
-          + '<div style="font-size:11px;color:#92700a;margin-bottom:5px">Heure d\'atterrissage du vol (l\'attente démarre à cette heure) :</div>'
+        airportHtml = '<label title="Récupération à l\'aéroport" style="display:flex;align-items:center;gap:7px;flex-shrink:0;height:46px;box-sizing:border-box;padding:0 10px;background:#fff8ed;border:1px solid #e6c36a;border-radius:12px;cursor:pointer;font-size:13px;font-weight:700;color:#8a5a00">'
+          + '<input type="checkbox" '+checked+' aria-label="Récupération à l\'aéroport" onchange="toggleRecupAeroport(\''+c._id+'\',this.checked)" style="width:18px;height:18px;margin:0;accent-color:#8a5a00">'
+          + 'Aéroport</label>';
+        atterHtml = '<div id="atter-wrap-'+c._id+'" style="background:#fff8ed;border:1px solid #e6c36a;border-radius:12px;padding:8px 10px'+(c.recupAeroport?'':';display:none')+'">'
+          + '<div style="font-size:12px;color:#7c4a03;margin-bottom:5px">Heure d\'atterrissage du vol (l\'attente démarre à cette heure) :</div>'
           + '<div style="display:flex;gap:6px">'
-          + '<input type="time" id="atter-'+c._id+'" value="'+atterVal+'" style="flex:1;border:1px solid #f0c674;border-radius:8px;padding:8px;font-size:14px;color:#111">'
-          + '<button onclick="saveHeureAtterrissage(\''+c._id+'\')" style="background:#b8860b;border:none;border-radius:8px;padding:8px 14px;color:#fff;font-size:13px;font-weight:700;cursor:pointer">Enregistrer</button>'
-          + '</div></div></div>';
+          + '<input type="time" id="atter-'+c._id+'" value="'+atterVal+'" aria-label="Heure d\'atterrissage" style="flex:1;min-width:0;height:44px;box-sizing:border-box;border:1px solid #e6c36a;border-radius:10px;padding:0 10px;font-size:16px;color:#111;background:#fff">'
+          + '<button onclick="saveHeureAtterrissage(\''+c._id+'\')" style="height:44px;background:#8a5a00;border:none;border-radius:10px;padding:0 14px;color:#fff;font-size:13px;font-weight:800;cursor:pointer">Enregistrer</button>'
+          + '</div></div>';
       }
 
-      actionHtml = blockingHtml + airportHtml
-        + '<div style="display:flex;gap:8px;margin-bottom:8px">'
-        + '<button '+(isBlocked?'disabled':'')+' onclick="driverNextStep(\''+c._id+'\',\''+flow.next+'\')" style="flex:1;background:'+btnBg+';border:none;border-radius:12px;padding:16px;font-size:15px;font-weight:800;color:'+btnTxt+';cursor:'+(isBlocked?'not-allowed':'pointer')+';box-shadow:'+(isBlocked?'none':'0 4px 12px '+flow.color+'44')+'">'+btnLbl+'</button>'
-        + noShowHtml + '</div>'
-        + '<div style="display:flex;gap:6px"><input type="text" placeholder="Note dispatch..." id="note-'+c._id+'" style="flex:1;background:#f8f9fa;border:1px solid #e0e3e8;border-radius:10px;padding:10px 14px;font-size:12px;color:#111;outline:none" maxlength="200">'
-        + '<button onclick="driverUpd(\''+c._id+'\',null,document.getElementById(\'note-'+c._id+'\').value)" style="background:#b8860b;border:none;border-radius:10px;padding:10px 14px;font-size:13px;cursor:pointer;color:#fff;font-weight:700">OK</button></div>';
+      actionHtml = blockingHtml
+        + '<div style="display:flex;align-items:center;gap:8px">' + airportHtml
+        + '<input type="text" placeholder="Note dispatch…" aria-label="Note pour le dispatch" id="note-'+c._id+'" style="flex:1;min-width:0;height:46px;box-sizing:border-box;background:#fff;border:1px solid #d5d8e0;border-radius:12px;padding:0 12px;font-size:16px;color:#111;outline:none" maxlength="200">'
+        + '<button onclick="driverUpd(\''+c._id+'\',null,document.getElementById(\'note-'+c._id+'\').value)" aria-label="Envoyer la note au dispatch" style="height:46px;background:#8a5a00;border:none;border-radius:12px;padding:0 14px;font-size:14px;cursor:pointer;color:#fff;font-weight:800">OK</button></div>'
+        + atterHtml
+        + '<div style="display:flex;gap:8px">'
+        + '<button '+(isBlocked?'disabled':'')+' onclick="driverNextStep(\''+c._id+'\',\''+flow.next+'\')" style="flex:1;min-width:0;height:56px;background:'+btnBg+';border:none;border-radius:14px;padding:0 12px;font-family:Inter,sans-serif;font-size:'+(isBlocked?'13':'16')+'px;font-weight:800;color:'+btnTxt+';cursor:'+(isBlocked?'not-allowed':'pointer')+';box-shadow:'+(isBlocked?'none':'0 4px 12px '+flow.color+'44')+'">'+btnLbl+'</button>'
+        + noShowHtml + '</div>';
     }
 
     // ── COMPTEUR D'ATTENTE EN DIRECT ──────────────────────────────────────
@@ -720,7 +737,7 @@ function renderMesCourses() {
     const _etDern = etapes.length ? etapes[etapes.length - 1] : null;
     const _etAvant = etapes.slice(0, -1).reverse();
     const filHtml = _etDern
-      ? '<div style="margin-bottom:10px">'
+      ? '<div>'
         + '<div role="button" tabindex="0" aria-label="Déroulé : afficher ou masquer les étapes précédentes" onclick="var h=this.nextElementSibling;if(h){h.hidden=!h.hidden}" style="background:#f1f2f6;border-radius:12px;padding:12px 14px;display:flex;align-items:center;gap:9px;cursor:'+(_etAvant.length?'pointer':'default')+'">'
         + '<span style="font-size:14px;width:20px;text-align:center">'+_etDern.ico+'</span>'
         + '<span style="font-size:14px;font-weight:800;color:#111">'+_etDern.h+'</span>'
@@ -791,37 +808,44 @@ function renderMesCourses() {
         + '</div>';
     }
 
+    // ── ASSEMBLAGE (c7, maquette validée le 15/12/2026) ───────────────────
+    // Tout tient sur un écran de téléphone : un seul bandeau (nom + statut),
+    // des rangées serrées, et les actions en bas. Les blocs optionnels (vol,
+    // notes, paiement à bord, verrouillage) ne s'affichent que s'ils existent.
+    const _vehNom = ({berline:'Berline',van:'Van',sprinter:'Sprinter',bus:'Bus'}[c.vehicule]||'—');
+    const _tj = (trajetLabel(c)||'').replace(/^[^0-9≈~]+/,'').split(' · ');
+    const _pt = function(couleur, rayon, titre, texte){
+      return '<div style="display:flex;align-items:flex-start;gap:10px"><div style="width:10px;height:10px;border-radius:'+rayon+';background:'+couleur+';flex-shrink:0;margin-top:5px"></div><div style="min-width:0"><div style="font-size:10px;color:#5f6368;font-weight:700;letter-spacing:0.5px;text-transform:uppercase">'+titre+'</div><div style="font-size:15px;font-weight:700;color:#111;line-height:1.25;overflow-wrap:anywhere">'+texte+'</div></div></div>';
+    };
     return '<div class="mc-slide" style="flex:0 0 100%;scroll-snap-align:start;scroll-snap-stop:always"><div style="background:#fff;border:'+(isActiveCourse?'2px solid '+clientColor:'1px solid #e0e3e8')+';border-radius:16px;margin-bottom:4px;overflow:hidden;box-shadow:'+(isActiveCourse?'0 4px 20px '+clientColor+'44':'0 2px 12px rgba(0,0,0,0.08)')+'">'
-      // EN COURS banner
-      + (isActiveCourse ? '<div style="background:'+clientColor+';padding:6px 16px;text-align:center;font-family:Inter,sans-serif;font-size:11px;font-weight:800;color:#fff;letter-spacing:2px;text-transform:uppercase">&#9679; COURSE EN COURS</div>' : '')
-      // Header
-      + '<div onclick="openCourseFull(\''+c._id+'\')" style="background:'+clientColor+';padding:12px 16px;display:flex;justify-content:space-between;align-items:center;cursor:pointer">'
-      + '<div style="font-family:Inter,sans-serif;font-size:13px;font-weight:800;color:#fff">'+( nomPassagerChauffeur(c))+'</div>'
-      + '<span style="display:flex;align-items:center;gap:6px"><span style="background:rgba(255,255,255,0.25);color:#fff;font-size:11px;font-weight:700;padding:3px 10px;border-radius:20px">'+statusLabel+'</span><span style="color:#fff;font-size:16px;font-weight:800">&#9656;</span></span>'
+      // Bandeau unique : nom du passager + statut
+      + '<div onclick="openCourseFull(\''+c._id+'\')" style="background:'+clientColor+';padding:9px 14px;display:flex;justify-content:space-between;align-items:center;gap:10px;cursor:pointer">'
+      + '<div style="min-width:0;font-family:Inter,sans-serif;font-size:15px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+( nomPassagerChauffeur(c))+'</div>'
+      + '<span style="flex-shrink:0;background:#fff;color:#111;font-size:12px;font-weight:800;padding:5px 12px;border-radius:999px">'+(isActiveCourse?'<span aria-hidden="true" style="color:#16a34a">&#9679;</span> ':'')+statusLabel+'</span>'
       + '</div>'
-      // Body
-      + '<div style="padding:16px">'
-      // Time + vehicle
-      + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:14px">'
-      + '<div style="background:#f5f6f8;border-radius:10px;padding:8px 14px;text-align:center;min-width:70px"><div style="font-family:Inter,sans-serif;font-size:22px;font-weight:700;color:#111;letter-spacing:-0.5px">'+time+'</div><div style="font-size:10px;color:#777">'+date+'</div></div>'
-      + '<div style="flex:1"><div style="font-size:12px;color:#777">Véhicule</div><div style="font-size:14px;font-weight:700">'+vehIco+' '+({berline:'Berline',van:'Van',sprinter:'Sprinter',bus:'Bus'}[c.vehicule]||'—')+' &bull; '+paxCount+' pax'+(terms?' &bull; '+terms:'')+'</div></div>'
+      // Corps
+      + '<div style="padding:12px;display:flex;flex-direction:column;gap:8px">'
+      // Heure + véhicule + mode de paiement
+      + '<div style="display:flex;align-items:center;gap:12px">'
+      + '<div style="background:#f1f2f6;border-radius:12px;padding:6px 12px;text-align:center;min-width:70px;flex-shrink:0"><div style="font-family:Inter,sans-serif;font-size:24px;font-weight:800;color:#111;letter-spacing:-0.5px;line-height:1.15">'+time+'</div><div style="font-size:11px;font-weight:600;color:#5f6368">'+date+'</div></div>'
+      + '<div style="flex:1;min-width:0"><div style="font-size:15px;font-weight:700;color:#111">'+_vehNom+' &middot; '+paxCount+' passager'+(paxCount>1?'s':'')+(terms?' &middot; '+terms:'')+'</div>'+modePaiementBadge+'</div>'
       + '</div>'
       // Trajet
-      + '<div style="background:#f8f9fa;border-radius:12px;padding:14px;margin-bottom:14px">'
-      + '<div style="display:flex;align-items:flex-start;gap:10px;margin-bottom:12px"><div style="width:10px;height:10px;border-radius:50%;background:#22c55e;flex-shrink:0;margin-top:4px"></div><div><div style="font-size:10px;color:#999;font-weight:600;text-transform:uppercase">Prise en charge</div><div style="font-size:14px;font-weight:700;color:#111;margin-top:2px">'+(c.depart||c.lieu||'—')+'</div></div></div>'
-      + '<div style="width:2px;height:12px;background:#e0e3e8;margin-left:4px;margin-bottom:12px"></div>'
-      + ((c.etapes&&c.etapes.length)?(c.etapes.map(function(et){return '<div style="display:flex;align-items:flex-start;gap:10px;margin-bottom:12px"><div style="width:10px;height:10px;border-radius:50%;background:#f59e0b;flex-shrink:0;margin-top:4px"></div><div><div style="font-size:10px;color:#999;font-weight:600;text-transform:uppercase">Arrêt</div><div style="font-size:14px;font-weight:700;color:#111;margin-top:2px">'+E(et)+'</div></div></div><div style="width:2px;height:12px;background:#e0e3e8;margin-left:4px;margin-bottom:12px"></div>';}).join('')):'')
-      + '<div style="display:flex;align-items:flex-start;gap:10px"><div style="width:10px;height:10px;border-radius:3px;background:#e05c5c;flex-shrink:0;margin-top:4px"></div><div><div style="font-size:10px;color:#999;font-weight:600;text-transform:uppercase">Destination</div><div style="font-size:14px;font-weight:700;color:#111;margin-top:2px">'+(c.arrivee||'—')+'</div></div></div>'
-      + (trajetLabel(c)?'<div style="margin-top:10px;padding-top:10px;border-top:1px dashed #e8eaed;font-size:13px;color:#b8860b;font-weight:800">'+trajetLabel(c)+' (trajet)</div>':'')
-      + ((c.passagerAutre&&(c.passagerAutre.nom||c.passagerAutre.tel))?('<div style="margin-top:10px;padding-top:10px;border-top:1px dashed #e8eaed;font-size:13px;color:#111"><span style="color:#777">👤 Passager : </span><b>'+E(c.passagerAutre.nom||'')+'</b>'+(c.passagerAutre.tel?' · <a href="tel:'+E(c.passagerAutre.tel)+'" style="color:#2563eb;font-weight:700">'+E(c.passagerAutre.tel)+'</a>':'')+'</div>'):'')
+      + '<div style="background:#f7f8fb;border-radius:14px;padding:10px 12px">'
+      + '<div style="display:flex;gap:10px;align-items:center">'
+      + '<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:7px">'
+      + _pt('#16a34a','50%','Prise en charge',(c.depart||c.lieu||'—'))
+      + ((c.etapes&&c.etapes.length)?(c.etapes.map(function(et){return _pt('#f59e0b','50%','Arrêt',E(et));}).join('')):'')
+      + _pt('#dc2626','3px','Destination',(c.arrivee||'—'))
       + '</div>'
-      + paxBtn
-      + callBtn
+      + (_tj[0]?'<div style="flex-shrink:0;text-align:right"><div style="font-size:15px;font-weight:800;color:#8a5a00;white-space:nowrap">'+_tj[0]+'</div>'+(_tj[1]?'<div style="font-size:12px;font-weight:600;color:#8a5a00;white-space:nowrap">'+_tj[1]+'</div>':'')+'</div>':'')
+      + '</div>'
+      + ((c.passagerAutre&&(c.passagerAutre.nom||c.passagerAutre.tel))?('<div style="margin-top:6px;border-top:1px dashed #e1e3ea;font-size:13px;color:#111;display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-height:44px"><span style="color:#5f6368">Passager : </span><b>'+E(c.passagerAutre.nom||'')+'</b>'+(c.passagerAutre.tel?' · <a href="tel:'+E(c.passagerAutre.tel)+'" aria-label="Appeler ce passager" style="display:inline-flex;align-items:center;min-height:44px;min-width:44px;color:#1d4ed8;font-weight:700">'+E(c.passagerAutre.tel)+'</a>':'')+'</div>'):'')
+      + '</div>'
+      + paxRow
+      + '<div style="display:flex;gap:8px">' + wazeBtn + pdfBtn + '</div>'
       + flightBtn
-      + pdfBtn
-      + wazeBtn
       + notesHtml
-      + modePaiementBadge
       + paiementBordHtml
       + attenteHtml
       + filHtml

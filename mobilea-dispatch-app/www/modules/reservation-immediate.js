@@ -484,13 +484,13 @@ function openCourseFull(id) {
   ov.id = 'coursefull-overlay';
   ov.style.cssText = 'position:fixed;inset:0;z-index:9999998;background:#f4f5f7;overflow-y:auto;-webkit-overflow-scrolling:touch';
   ov.innerHTML =
-    '<div style="background:#111;color:#fff;padding:calc(14px + env(safe-area-inset-top)) 16px 14px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:5">'
-    +   '<button onclick="window._courseFullOpenId=null;var o=document.getElementById(\'coursefull-overlay\');if(o)o.remove();" style="background:rgba(255,255,255,0.15);border:none;border-radius:10px;width:38px;height:38px;color:#fff;font-size:18px;cursor:pointer;flex-shrink:0">✕</button>'
-    +   '<div><div style="font-family:Inter,sans-serif;font-size:16px;font-weight:800">Réservation</div><div style="font-size:11px;color:#b8860b;font-weight:700">'+statutLbl+'</div></div>'
+    '<div style="background:#111;color:#fff;padding:calc(10px + env(safe-area-inset-top)) 14px 10px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:5">'
+    +   '<button onclick="window._courseFullOpenId=null;var o=document.getElementById(\'coursefull-overlay\');if(o)o.remove();" style="background:rgba(255,255,255,0.15);border:none;border-radius:10px;width:44px;height:44px;color:#fff;font-size:18px;cursor:pointer;flex-shrink:0" aria-label="Fermer">✕</button>'
+    +   '<div style="flex:1;min-width:0"><div style="font-family:Inter,sans-serif;font-size:16px;font-weight:800">Réservation</div><div style="font-size:12px;color:#e8c36a;font-weight:700">'+statutLbl+'</div></div>'
+    +   '<button onclick="window._courseFullOpenId=null;var o=document.getElementById(\'coursefull-overlay\');if(o)o.remove();gp(\'mescourses\',null);" style="flex-shrink:0;height:44px;background:rgba(255,255,255,0.15);border:none;border-radius:10px;padding:0 12px;color:#fff;font-family:Inter,sans-serif;font-size:13px;font-weight:700;cursor:pointer">Mes courses</button>'
     + '</div>'
-    + '<div style="max-width:560px;margin:0 auto;padding:14px">'
+    + '<div style="max-width:560px;margin:0 auto;padding:10px 10px calc(10px + env(safe-area-inset-bottom))">'
     +   body
-    +   '<button onclick="window._courseFullOpenId=null;var o=document.getElementById(\'coursefull-overlay\');if(o)o.remove();gp(\'mescourses\',null);" style="width:100%;background:transparent;border:none;padding:12px;font-size:13px;font-weight:700;color:#777;cursor:pointer;margin-top:4px">Voir toutes mes courses</button>'
     + '</div>';
   document.body.appendChild(ov);
   try { if(typeof majCompteursAttente==='function') majCompteursAttente(); } catch(e){}
