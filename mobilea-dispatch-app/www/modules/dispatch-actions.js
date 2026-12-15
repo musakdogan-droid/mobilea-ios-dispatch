@@ -729,7 +729,7 @@ window.autoDispatch = function(courseId) {
   // L'utilisateur veut voir TOUS les chauffeurs et decider lui-meme.
   // On n'exclut ni par statut ni par vehicule : on garde juste l'info du
   // conflit (libre / occupe) et une note de compatibilite vehicule pour info.
-  const disponibles = D.chauffeurs.slice().map(ch => {
+  const disponibles = chActifs().map(ch => {
     // On calcule le conflit sans exclure : sert uniquement à l'affichage.
     const name = ch.prenom+(ch.nom?' '+ch.nom:'');
     const conflict = detectConflict(name, course.datetime, courseId, null, course.depart||course.lieu);

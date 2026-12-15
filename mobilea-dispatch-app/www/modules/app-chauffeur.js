@@ -1557,7 +1557,7 @@ window.ouvrirCourseATous = async function(id) {
   const c = D.courses.find(x=>x._id===id);
   if(!c) return;
   // Y a-t-il des chauffeurs prioritaires ?
-  const prioritaires = (D.chauffeurs||[]).filter(ch => ch.prioritaire === true);
+  const prioritaires = (D.chauffeurs||[]).filter(ch => ch.prioritaire === true && !ch.archived);
   const expire = new Date(Date.now() + DELAI_PRIORITAIRE_MIN*60000).toISOString();
   if(prioritaires.length > 0) {
     if(!confirm(`Proposer ce transfert aux ${prioritaires.length} chauffeur(s) prioritaire(s) ?\n\nSi personne n'accepte sous ${DELAI_PRIORITAIRE_MIN} min, il sera automatiquement proposé à TOUS.\n📍 ${(c.depart||c.lieu||'')} → ${(c.arrivee||'')}`)) return;

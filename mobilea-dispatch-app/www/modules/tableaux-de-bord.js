@@ -9,7 +9,7 @@ function renderDash() {
   const ca = mC.filter(c=>c.statut==='terminee').reduce((s,c)=>s+(parseFloat(c.prix)||0),0);
   const w = D.courses.filter(c=>['nouvelle','en_attente'].includes(c.statut));
   const e1=document.getElementById('sd-courses');const e2=document.getElementById('sd-ca');const e3=document.getElementById('sd-chauff');const e4=document.getElementById('sd-wait');
-  if(e1)e1.textContent=mC.length; if(e2)e2.textContent=ca.toFixed(0)+'€'; if(e3)e3.textContent=D.chauffeurs.length; if(e4)e4.textContent=w.length;
+  if(e1)e1.textContent=mC.length; if(e2)e2.textContent=ca.toFixed(0)+'€'; if(e3)e3.textContent=chActifs().length; if(e4)e4.textContent=w.length;
   const tl=document.getElementById('tl-dash');
   if(tl){
     const dc=['g','gr','b','r','o'];
@@ -155,7 +155,7 @@ function renderDirigeant() {
   // Populate chauffeur filter
   const sel = document.getElementById('dir-chauff-filter');
   if(sel && sel.options.length <= 1) {
-    D.chauffeurs.forEach(c=>{
+    chActifs().forEach(c=>{
       const opt=document.createElement('option');
       opt.value=c.prenom+(c.nom?' '+c.nom:'');
       opt.textContent=c.prenom+(c.nom?' '+c.nom:'');

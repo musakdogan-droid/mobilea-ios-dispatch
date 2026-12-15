@@ -199,7 +199,7 @@ window.proposerGroupeATous = async function() {
     showToast('Aucune course éligible (déjà attribuées, déjà proposées ou terminées)', true);
     return;
   }
-  const prioritaires = (D.chauffeurs||[]).filter(ch => ch.prioritaire === true);
+  const prioritaires = (D.chauffeurs||[]).filter(ch => ch.prioritaire === true && !ch.archived);
   if(prioritaires.length > 0) {
     if(!confirm(`Proposer ${eligibles.length} transfert(s) ?\n\nD'abord aux ${prioritaires.length} prioritaire(s), puis ouvert à TOUS si personne n'accepte dans ${DELAI_PRIORITAIRE_MIN} min.`)) return;
     const expire = new Date(Date.now() + DELAI_PRIORITAIRE_MIN*60000).toISOString();
@@ -321,7 +321,7 @@ function onChkChange() {
     // update groupe-drv options
     const sel = document.getElementById('groupe-drv');
     sel.innerHTML = '<option value="">— Choisir un chauffeur —</option>' +
-      D.chauffeurs.map(d=>`<option value="${E(d.prenom+(d.nom?' '+d.nom:''))}">${E(d.prenom)} ${E(d.nom||'')}</option>`).join('');
+      chActifs().map(d=>`<option value="${E(d.prenom+(d.nom?' '+d.nom:''))}">${E(d.prenom)} ${E(d.nom||'')}</option>`).join('');
   } else {
     bar.style.display = 'none';
   }

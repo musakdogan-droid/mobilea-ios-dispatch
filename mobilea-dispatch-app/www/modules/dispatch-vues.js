@@ -1224,7 +1224,7 @@ window.editCourseGoogle = function(id) {
   const color = getClientColor(c.client, c);
   const codeFact = c.codeFact || (c.ref||'').split('/').filter(x=>x&&x!=='NC').slice(0,3).join(' / ');
   const dt = c.datetime || '';
-  const chauffeursOptions = D.chauffeurs.map(ch=>{
+  const chauffeursOptions = chActifs().map(ch=>{
     const n = ch.prenom+(ch.nom?' '+ch.nom:'');
     return '<option value="'+n+'">';
   }).join('');
@@ -1380,7 +1380,7 @@ window.geSearchChauffeur = function(query) {
   const box = document.getElementById('ge-ch-results');
   if(!box) return;
   const q = (query||'').toLowerCase().trim();
-  const matches = D.chauffeurs.filter(ch => {
+  const matches = chActifs().filter(ch => {
     const n = (ch.prenom+' '+(ch.nom||'')).toLowerCase();
     return !q || n.includes(q);
   }).slice(0, 8);

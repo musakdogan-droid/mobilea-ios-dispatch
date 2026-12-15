@@ -311,6 +311,17 @@ async function cbUpdatePrixUI(prix, distKm, dureeMin, zoneName, zones, horsZone,
   cbCurrentPrix = prix;
 }
 
+// Numéro de la variante la plus courte (en mètres) dans une réponse d'itinéraire Google.
+function cbRoutePlusCourte(res) {
+  let meilleur = 0, min = Infinity;
+  ((res && res.routes) || []).forEach(function(r, i){
+    const m = (r.legs || []).reduce(function(t, l){ return t + ((l.distance && l.distance.value) || 0); }, 0);
+    if (m > 0 && m < min) { min = m; meilleur = i; }
+  });
+  return meilleur;
+}
+window.cbRoutePlusCourte = cbRoutePlusCourte;
+
 function cbDrawRoute(dep, arr) {
   if(typeof google === 'undefined') return;
   if(!cbMap) {
@@ -325,8 +336,13 @@ function cbDrawRoute(dep, arr) {
     cbDirectionsRenderer.setMap(cbMap);
   }
   const ds = new google.maps.DirectionsService();
-  ds.route({origin:dep, destination:arr, travelMode:google.maps.TravelMode.DRIVING}, function(res,status){
-    if(status==='OK') cbDirectionsRenderer.setDirections(res);
+  // Trajet le plus COURT (16/12/2026, demande de Mustafa) : par défaut Google trace le trajet le
+  // plus rapide du moment, qui peut faire un grand détour. On demande les variantes et on affiche
+  // celle qui a le moins de kilomètres.
+  ds.route({origin:dep, destination:arr, travelMode:google.maps.TravelMode.DRIVING, provideRouteAlternatives:true}, function(res,status){
+    if(status!=='OK') return;
+    cbDirectionsRenderer.setDirections(res);
+    try { cbDirectionsRenderer.setRouteIndex(cbRoutePlusCourte(res)); } catch(e) {}
   });
 }
 
@@ -433,7 +449,7 @@ window.cbStep2 = function() {
       pmCompte.className = 'cb-pm-btn';
       pmCompte.setAttribute('onclick', "cbSelectPaiement('compte')");
       pmCompte.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:12px 14px;background:var(--card2);border:2px solid var(--border);border-radius:10px;color:var(--white);cursor:pointer;text-align:left';
-      pmCompte.innerHTML = '<span style="display:flex;align-items:center;gap:10px"><span style="font-size:18px">🧾</span><span><span style="font-size:13px;font-weight:700;display:block">Sur le compte de la société</span><span style="font-size:11px;color:var(--muted)">Facturé à votre société</span></span></span><span class="cb-pm-check" style="font-size:16px;color:var(--gold);opacity:0">✓</span>';
+      pmCompte.innerHTML = '<span style="display:flex;align-items:center;gap:10px"><span style="font-size:18px;width:24px;text-align:center;color:#374151"><i class="fas fa-file-invoice" aria-hidden="true"></i></span><span><span style="font-size:14px;font-weight:700;display:block">Sur le compte de la société</span><span style="font-size:11px;color:var(--muted)">Facturé à votre société</span></span></span><span class="cb-pm-check" style="font-size:16px;color:var(--gold);opacity:0">✓</span>';
       pmOnboard.parentNode.insertBefore(pmCompte, pmOnboard);
     }
     if(pmCompte) pmCompte.style.display = '';

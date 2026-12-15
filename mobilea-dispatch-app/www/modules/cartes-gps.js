@@ -905,7 +905,7 @@ window.refreshClientMap = function() {
   // directement les positions des chauffeurs concernés depuis Firebase (lecture
   // ciblée, pas toute la liste exposée à l'écran).
   (async () => {
-    let sourceChauffeurs = D.chauffeurs;
+    let sourceChauffeurs = (D.chauffeurs || []).filter(function(c){ return c && !c.archived; });
     if(!sourceChauffeurs || sourceChauffeurs.length === 0) {
       try { sourceChauffeurs = await fbChauffeursPourClient(); } catch(e) { sourceChauffeurs = []; }
     }

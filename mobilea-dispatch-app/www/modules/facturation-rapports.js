@@ -1034,8 +1034,8 @@ function renderPlanning() {
   const pd=document.getElementById('plan-drivers');if(!pd)return;
   const ts=new Date().toISOString().split('T')[0];
   const tc=D.courses.filter(c=>c.datetime&&c.datetime.startsWith(ts));
-  if(!D.chauffeurs.length){pd.innerHTML='<div style="color:var(--muted);font-size:12px">Aucun chauffeur</div>';return;}
-  pd.innerHTML=D.chauffeurs.map(ch=>{
+  if(!chActifs().length){pd.innerHTML='<div style="color:var(--muted);font-size:12px">Aucun chauffeur</div>';return;}
+  pd.innerHTML=chActifs().map(ch=>{
     const name=ch.prenom+(ch.nom?' '+ch.nom:'');
     const mine=tc.filter(c=>c.chauffeur===name);
     return`<div style="display:grid;grid-template-columns:90px 1fr;gap:10px;align-items:center;margin-bottom:7px;padding:8px;background:var(--card2);border-radius:var(--r-xs);border:1px solid var(--border)">

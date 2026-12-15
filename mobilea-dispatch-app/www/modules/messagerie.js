@@ -76,7 +76,7 @@ function renderConvList() {
     // ADMIN/DISPATCH — tous les contacts + canaux support (clients & chauffeurs)
     contacts = [
       {id:'admin_support', name:'Support Clients', role:'Support', icon:'🏢', locked:false},
-      ...D.chauffeurs.map(c=>({id:'support_drv_'+c._id, name:c.prenom+(c.nom?' '+c.nom:''), role:'Chauffeur', icon:'🚗', locked:false})),
+      ...chActifs().map(c=>({id:'support_drv_'+c._id, name:c.prenom+(c.nom?' '+c.nom:''), role:'Chauffeur', icon:'🚗', locked:false})),
       ...D.dispatch_accounts.map(d=>({id:'dsp_'+d._id, name:d.nom||d.user, role:'Dispatch', icon:'📋', locked:false})),
     ];
     // Ajouter les clients qui ont envoyé des messages

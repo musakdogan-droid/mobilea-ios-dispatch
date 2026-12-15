@@ -46,7 +46,7 @@ function renderChauffeurs() {
       <div class="ic-foot" onclick="event.stopPropagation()">
         <button class="btn btn-p btn-xs" onclick="viewChauffeurCourses('${c._id}')"><i class="fas fa-route"></i> Ses courses</button>
         ${c.archived
-          ? `<button class="btn btn-g btn-xs" style="margin-left:auto" onclick="reactivateChauffeur('${c._id}')"><i class="fas fa-undo"></i> Réactiver</button>`
+          ? `<button class="btn btn-g btn-xs" style="margin-left:auto" onclick="reactivateChauffeur('${c._id}')"><i class="fas fa-undo"></i> Réactiver</button>${SESSION.role==='admin'?`<button class="btn btn-d btn-xs" onclick="supprimerChauffeurDef('${c._id}')" title="Supprimer définitivement" aria-label="Supprimer définitivement"><i class="fas fa-trash" aria-hidden="true"></i></button>`:''}`
           : `<button class="btn btn-g btn-xs" onclick="updChauffStatut('${c._id}','disponible')" aria-label="Valider"><i class="fas fa-check" aria-hidden="true"></i></button>
         <button class="btn btn-d btn-xs" onclick="updChauffStatut('${c._id}','indisponible')" aria-label="Fermer"><i class="fas fa-times" aria-hidden="true"></i></button>
         ${SESSION.role!=='dispatch'?`<button class="btn btn-s btn-xs" onclick="openChauffeurModal('${c._id}')" aria-label="Modifier"><i class="fas fa-edit" aria-hidden="true"></i></button>`:''}
@@ -168,6 +168,7 @@ window.filterVehChauffeur = function(q) {
 function getSocietesList() {
   const map = {};
   (D.chauffeurs||[]).forEach(ch => {
+    if(ch.archived) return;   // société archivée : plus proposée à la saisie
     const nom = (ch.soc_nom||'').trim();
     if(!nom) return;
     if(!map[nom]) map[nom] = { nom, siret:ch.soc_siret||'', tva:ch.soc_tva||'', adresse:ch.soc_adresse||'', tvaApp:ch.soc_tvaapp||'non', iban:ch.soc_iban||'' };
@@ -227,46 +228,70 @@ function renderSoustraitants() {
   const cont = document.getElementById('st-list');
   const cnt = document.getElementById('st-count');
   if(!cont) return;
+  const admin = SESSION.role === 'admin';
+  const voirArch = admin && window._stArch === true;
 
-  // Regrouper les chauffeurs sous-traitants par société
+  // Regrouper TOUS les chauffeurs sous-traitants par société. Une société est
+  // « archivée » quand tous ses chauffeurs le sont : elle n'apparaît alors plus
+  // que dans la vue « Sociétés archivées » (admin).
   const parSoc = {};
   (D.chauffeurs||[]).forEach(ch => {
-    if(ch.archived) return;
     const soc = (ch.soc_nom||'').trim();
     if(!soc) return; // on ne liste que les sous-traitants (avec société)
     if(!parSoc[soc]) parSoc[soc] = {
       nom: soc,
       siret: ch.soc_siret||'', tva: ch.soc_tva||'', adresse: ch.soc_adresse||'',
       iban: ch.soc_iban||'', tvaApp: ch.soc_tvaapp||'non',
-      chauffeurs: [], vehicules: []
+      tous: [], chauffeurs: [], vehicules: []
     };
-    parSoc[soc].chauffeurs.push(ch);
+    parSoc[soc].tous.push(ch);
+  });
+  Object.values(parSoc).forEach(s => {
+    s.archivee = s.tous.every(c => c.archived);
+    // Société active : seuls ses chauffeurs actifs sont montrés. Archivée : tous.
+    s.chauffeurs = s.archivee ? s.tous : s.tous.filter(c => !c.archived);
   });
 
-  // Rattacher les véhicules à leur société
+  // Rattacher les véhicules à leur société (archivés : seulement dans la vue archivée)
   (D.vehicules||[]).forEach(v => {
     const soc = (v.societe||'').trim();
-    if(soc && parSoc[soc]) parSoc[soc].vehicules.push(v);
+    if(soc && parSoc[soc] && (parSoc[soc].archivee || !v.archived)) parSoc[soc].vehicules.push(v);
   });
 
-  const societes = Object.values(parSoc).sort((a,b)=>a.nom.localeCompare(b.nom));
-  if(cnt) cnt.textContent = societes.length + ' société(s)';
+  const toutes = Object.values(parSoc).sort((a,b)=>a.nom.localeCompare(b.nom));
+  const nbArch = toutes.filter(s => s.archivee).length;
+  const societes = toutes.filter(s => voirArch ? s.archivee : !s.archivee);
+  if(cnt) cnt.textContent = societes.length + (voirArch ? ' archivée(s)' : ' société(s)');
+
+  const bascule = admin && (nbArch || voirArch)
+    ? `<div style="display:flex;justify-content:flex-end;margin-bottom:12px"><button class="btn btn-ghost btn-sm" style="min-height:44px" onclick="window._stArch=!window._stArch;renderSoustraitants()">${voirArch ? '<i class="fas fa-arrow-left" aria-hidden="true"></i> Sociétés actives' : '<i class="fas fa-box-archive" aria-hidden="true"></i> Sociétés archivées ('+nbArch+')'}</button></div>`
+    : '';
 
   if(!societes.length) {
-    cont.innerHTML = `<div style="text-align:center;padding:40px;color:var(--muted)">
+    cont.innerHTML = bascule + (voirArch
+      ? `<div style="text-align:center;padding:40px;color:var(--muted)"><p>Aucune société archivée.</p></div>`
+      : `<div style="text-align:center;padding:40px;color:var(--muted)">
       <i class="fas fa-handshake" style="font-size:32px;opacity:0.3"></i>
       <p style="margin-top:12px">Aucun sous-traitant enregistré.</p>
       <p style="font-size:12px">Marquez un chauffeur comme « sous-traitant » avec une société dans sa fiche.</p>
-    </div>`;
+    </div>`);
     return;
   }
 
-  cont.innerHTML = societes.map(s => {
+  const btnIco = 'min-width:44px;min-height:44px';
+  cont.innerHTML = bascule + societes.map(s => {
     const gerant = s.chauffeurs.find(c => c.gerant);
+    const socJs = JA(s.nom);
+    const actionsSoc = !admin ? '' : `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px">
+          ${s.archivee
+            ? `<button class="btn btn-g btn-sm" style="min-height:44px" onclick="reactiverSociete('${socJs}')"><i class="fas fa-undo" aria-hidden="true"></i> Réactiver la société</button>`
+            : `<button class="btn btn-ghost btn-sm" style="min-height:44px" onclick="archiverSociete('${socJs}')"><i class="fas fa-box-archive" aria-hidden="true"></i> Archiver la société</button>`}
+          <button class="btn btn-d btn-sm" style="min-height:44px" onclick="supprimerSociete('${socJs}')"><i class="fas fa-trash" aria-hidden="true"></i> Supprimer la société</button>
+        </div>`;
     return `<div style="border:1px solid var(--border2);border-radius:var(--r-sm);margin-bottom:14px;overflow:hidden">
       <div style="background:var(--gold-dim);padding:14px 16px;border-bottom:1px solid var(--border2)">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-          <div style="font-family:'Inter',sans-serif;font-size:15px;font-weight:800;color:var(--white)">🏢 ${E(s.nom)}</div>
+          <div style="font-family:'Inter',sans-serif;font-size:15px;font-weight:800;color:var(--white)">🏢 ${E(s.nom)}${s.archivee?' <span class="bdg" style="margin-left:6px">Archivée</span>':''}</div>
           <div style="display:flex;gap:6px">
             <span class="bdg bdg-gold">${s.chauffeurs.length} chauffeur(s)</span>
             <span class="bdg bdg-blue">${s.vehicules.length} véhicule(s)</span>
@@ -280,25 +305,30 @@ function renderSoustraitants() {
         </div>
         ${s.adresse?`<div style="font-size:11px;color:var(--muted);margin-top:4px">${E(s.adresse)}</div>`:''}
         ${s.iban?`<div style="font-size:11px;color:var(--muted);margin-top:2px">IBAN : ${E(s.iban)}</div>`:''}
-        ${docsResumeSocHtml(s.nom)}
+        ${s.archivee ? '' : docsResumeSocHtml(s.nom)}
+        ${actionsSoc}
       </div>
       <div style="padding:12px 16px">
         <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;margin-bottom:8px">Chauffeurs</div>
         ${s.chauffeurs.map(ch => {
           const nom = ch.prenom+(ch.nom?' '+ch.nom:'');
           const vanJour = (D.vehicules||[]).find(v => (v.immat||v._id) === ch.vehImmatJour);
-          return `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border2)">
+          return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border2)">
             <div style="min-width:0;flex:1">
-              <div style="font-size:13px;font-weight:600;color:var(--white)">${E(nom)}${ch.gerant?' <span style="font-size:9px;color:#2563eb">👔 gérant</span>':''}</div>
+              <div style="font-size:13px;font-weight:600;color:var(--white)">${E(nom)}${ch.gerant?' <span style="font-size:9px;color:#2563eb">👔 gérant</span>':''}${ch.archived?' <span style="font-size:10px;color:var(--muted)">· archivé</span>':''}</div>
               <div style="font-size:11px;color:var(--muted)">${E(ch.tel||'—')}${ch.email?' · '+E(ch.email):''}${vanJour?' · 🚐 '+E(vanJour.immat||''):''}</div>
             </div>
-            ${SESSION.role!=='dispatch'?`<button class="btn btn-ghost btn-xs" onclick="openChauffeurModal('${ch._id}')" aria-label="Modifier"><i class="fas fa-edit" aria-hidden="true"></i></button>`:''}
+            ${(SESSION.role!=='dispatch' && !ch.archived)?`<button class="btn btn-ghost btn-xs" style="${btnIco}" onclick="openChauffeurModal('${ch._id}')" aria-label="Modifier"><i class="fas fa-edit" aria-hidden="true"></i></button>`:''}
+            ${admin ? (ch.archived
+              ? `<button class="btn btn-g btn-xs" style="${btnIco}" onclick="reactivateChauffeur('${ch._id}')" aria-label="Réactiver ce chauffeur" title="Réactiver"><i class="fas fa-undo" aria-hidden="true"></i></button>`
+              : `<button class="btn btn-ghost btn-xs" style="${btnIco}" onclick="delChauffeur('${ch._id}')" aria-label="Archiver ce chauffeur" title="Archiver"><i class="fas fa-box-archive" aria-hidden="true"></i></button>`)
+              + `<button class="btn btn-d btn-xs" style="${btnIco}" onclick="supprimerChauffeurDef('${ch._id}')" aria-label="Supprimer ce chauffeur" title="Supprimer définitivement"><i class="fas fa-trash" aria-hidden="true"></i></button>` : ''}
           </div>`;
         }).join('')}
         ${s.vehicules.length?`<div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;margin:12px 0 8px">Véhicules</div>
           ${s.vehicules.map(v=>`<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border2)">
-            <div style="font-size:12px;color:var(--white)">${E(v.marque||'')} ${E(v.modele||'')} ${v.immat?'· '+E(v.immat):''}</div>
-            <button class="btn btn-ghost btn-xs" onclick="openVehiculeModal('${v._id}')" aria-label="Modifier"><i class="fas fa-edit" aria-hidden="true"></i></button>
+            <div style="font-size:12px;color:var(--white)">${E(v.marque||'')} ${E(v.modele||'')} ${v.immat?'· '+E(v.immat):''}${v.archived?' <span style="font-size:10px;color:var(--muted)">· archivé</span>':''}</div>
+            ${v.archived?'':`<button class="btn btn-ghost btn-xs" style="${btnIco}" onclick="openVehiculeModal('${v._id}')" aria-label="Modifier"><i class="fas fa-edit" aria-hidden="true"></i></button>`}
           </div>`).join('')}`:''}
       </div>
     </div>`;
