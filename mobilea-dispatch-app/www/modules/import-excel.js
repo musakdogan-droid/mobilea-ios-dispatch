@@ -43,6 +43,7 @@ window.importExcel = async function(input) {
   const file = input.files[0];
   if(!file){return;}
   input.value = '';
+  { const _refus = importFichierRefus(file); if(_refus){ showToast(_refus, true); return; } }
   // Choix du client : tous les transferts du fichier lui sont rattachés.
   const clientChoisi = await impChoisirClient(file.name);
   if(!clientChoisi) return;
@@ -63,7 +64,7 @@ window.importExcel = async function(input) {
       });
     }
     const buf = await file.arrayBuffer();
-    const wb = window.XLSX.read(buf, {type:'array'});
+    let wb; try { wb = importLireClasseur(buf); } catch(e) { showToast((e && /refusé/.test(e.message || '')) ? e.message : 'Fichier illisible', true); return; }
     const ws = wb.Sheets[wb.SheetNames[0]];
     // raw:true SANS cellDates : les dates arrivent comme NOMBRES série Excel,
     // qu'on convertit nous-mêmes en UTC pur (évite le décalage de fuseau que
@@ -75,6 +76,8 @@ window.importExcel = async function(input) {
     rows = text.split('\n').filter(l=>l.trim()).map(l=>l.split(sep).map(c=>c.replace(/^"|"$/g,'').trim()));
   }
 
+  if(rows.length > IMPORT_MAX_LIGNES + 1) showToast('Fichier limité aux ' + IMPORT_MAX_LIGNES + ' premières lignes', true);
+  rows = importLignes(rows);
   if(rows.length < 2){showToast('Fichier vide',true);return;}
 
   // Helpers date/heure robustes — gèrent les objets Date (SheetJS raw:true),

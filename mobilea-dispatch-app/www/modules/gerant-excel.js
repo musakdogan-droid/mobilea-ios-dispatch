@@ -245,15 +245,17 @@ window.gxLire = async function(input) {
   const box = document.getElementById('gx-apercu');
   if (box) box.innerHTML = '<div style="padding:12px;color:#6b7280;font-size:13px">Lecture du fichier…</div>';
   let rows = [];
+  { const _refus = importFichierRefus(file); if (_refus) { if (box) box.innerHTML = '<div style="color:#dc2626;font-size:13px">' + E(_refus) + '</div>'; return; } }
   try {
     if (/\.csv$/i.test(file.name)) rows = gxCsv(await file.text());
     else {
       if (!(await gxXlsx())) return;
-      const wb = window.XLSX.read(await file.arrayBuffer(), { type:'array' });
+      const wb = importLireClasseur(await file.arrayBuffer());
       const nomF = wb.SheetNames.find(function(n){ return gNorm(n) === 'transferts'; }) || wb.SheetNames[0];
       rows = window.XLSX.utils.sheet_to_json(wb.Sheets[nomF], { header:1, raw:true, defval:'' });
     }
   } catch(e) { if (box) box.innerHTML = '<div style="color:#dc2626;font-size:13px">Fichier illisible. Enregistrez-le en .xlsx ou .csv et réessayez.</div>'; return; }
+  rows = importLignes(rows);
 
   // Ligne de titres = 1re ligne contenant au moins Date + Départ
   let hi = -1, map = {};
