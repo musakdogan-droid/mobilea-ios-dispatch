@@ -118,8 +118,16 @@
       try {
         var _acNatif = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
         if (!window._appCheck && firebase.appCheck && !_acNatif && location.hostname === 'mobilea-6tg.pages.dev') {
-          window._appCheck = firebase.appCheck();
-          window._appCheck.activate(new firebase.appCheck.ReCaptchaEnterpriseProvider('6Ld0NkguAAAAAOlcPC0XE2yV-LLNwrz_BTMUht6o'), true);
+          // L'activation a besoin du corps de la page : on attend qu'il existe.
+          var _acGo = function() {
+            try {
+              if (window._appCheckActif) return;
+              window._appCheck = firebase.appCheck();
+              window._appCheck.activate(new firebase.appCheck.ReCaptchaEnterpriseProvider('6Ld0NkguAAAAAOlcPC0XE2yV-LLNwrz_BTMUht6o'), true);
+              window._appCheckActif = true;
+            } catch (e) { try { console.warn('[AppCheck] non activé :', e && e.message); } catch (e2) {} }
+          };
+          if (document.body) _acGo(); else document.addEventListener('DOMContentLoaded', _acGo);
         }
       } catch (e) { try { console.warn('[AppCheck] non activé :', e && e.message); } catch (e2) {} }
       window.fbAuth = firebase.auth();
