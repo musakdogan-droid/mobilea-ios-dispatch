@@ -177,16 +177,36 @@ function isValidPhone(tel) {
 // Fail-open : si le Worker est injoignable ou lent (>2s), on bascule sur
 // un compteur local mémoire pour ne JAMAIS bloquer un utilisateur légitime.
 const LOGIN_RATELIMIT_URL = 'https://mobilea-auth-ratelimit.mus-akdogan.workers.dev';
-const _loginAttempts = {};
 const _LOCAL_WINDOW_MS = 30 * 60 * 1000;
 const _LOCAL_MAX_FAILS = 3;
+// Compteur local GARDÉ dans le navigateur (survit au rechargement de la page).
+// Il s'ajoute au compteur du serveur : le plus sévère des deux s'applique.
+const _ESSAIS_CLE = 'mobilea_essais';
+function _essaisLire() {
+  let o = {}; try { o = JSON.parse(localStorage.getItem(_ESSAIS_CLE) || '{}') || {}; } catch (e) { o = {}; }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) o = {};
+  const now = Date.now(), p = Object.create(null);
+  Object.keys(o).slice(0, 60).forEach(function(k){ const t = (Array.isArray(o[k]) ? o[k] : []).filter(function(x){ return typeof x === 'number' && now - x < 3600000 && x <= now + 60000; }).slice(-12); if (t.length) p[k] = t; });
+  return p;
+}
+function _essaisEcrire(o) { try { localStorage.setItem(_ESSAIS_CLE, JSON.stringify(o)); } catch (e) {} }
+function _essaisCle(id) { return String(id || '').toLowerCase().slice(0, 140); }
+function _essaisListe(id, fenetreMs) { const now = Date.now(); return (_essaisLire()[_essaisCle(id)] || []).filter(function(t){ return now - t < (fenetreMs || _LOCAL_WINDOW_MS); }); }
+function _essaisAjouter(id) { const o = _essaisLire(), k = _essaisCle(id); (o[k] = o[k] || []).push(Date.now()); _essaisEcrire(o); }
+function _essaisEffacer(id) { const o = _essaisLire(); delete o[_essaisCle(id)]; _essaisEcrire(o); }
+// Limite générique côté appareil (envois de lien, créations de compte) :
+// renvoie 0 si autorisé, sinon le nombre de minutes à attendre.
+function limiteLocale(id, max, fenetreMs) {
+  const L = _essaisListe(id, fenetreMs); if (L.length < max) return 0;
+  return Math.max(1, Math.ceil((fenetreMs - (Date.now() - L[0])) / 60000));
+}
 
 function _emailFromId(id) {
   return String(id || '').replace(/^(admin|chauffeur|client)_/, '').toLowerCase().trim();
 }
 
 // Appel au Worker avec TIMEOUT 2 sec. Retourne null si lent/erreur/injoignable.
-async function _ratelimitCall(path, email) {
+async function _ratelimitCall(path, email, plus) {
   if (!email) return null;
   try {
     const ctrl = new AbortController();
@@ -194,7 +214,7 @@ async function _ratelimitCall(path, email) {
     const r = await fetch(LOGIN_RATELIMIT_URL + path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email }),
+      body: JSON.stringify(Object.assign({ email }, plus || {})),
       signal: ctrl.signal,
     }).catch(() => null);
     clearTimeout(t);
@@ -209,6 +229,14 @@ async function checkLoginRateLimit(identifier) {
   try {
     const email = _emailFromId(identifier);
     if (!email) return { blocked: false };
+    // 0) Compteur gardé sur cet appareil : s'applique même si le serveur dit oui.
+    {
+      const L = _essaisListe(identifier);
+      if (L.length >= _LOCAL_MAX_FAILS) {
+        const waitSec = Math.max(1, Math.ceil((_LOCAL_WINDOW_MS - (Date.now() - L[0])) / 1000)), minutes = Math.ceil(waitSec / 60);
+        return { blocked: true, waitSec, message: `Trop de tentatives de connexion. Réessayez dans ${minutes} minute${minutes > 1 ? 's' : ''}.` };
+      }
+    }
     // 1) Vérification serveur (Worker Cloudflare)
     const rep = await _ratelimitCall('/check', email);
     if (rep && rep.body) {
@@ -217,16 +245,8 @@ async function checkLoginRateLimit(identifier) {
       }
       if (rep.body.ok) return { blocked: false, remaining: rep.body.remaining };
     }
-    // 2) Fallback local (Worker injoignable)
-    const now = Date.now();
-    if (!_loginAttempts[identifier]) _loginAttempts[identifier] = [];
-    _loginAttempts[identifier] = _loginAttempts[identifier].filter(t => now - t < _LOCAL_WINDOW_MS);
-    if (_loginAttempts[identifier].length >= _LOCAL_MAX_FAILS) {
-      const waitSec = Math.ceil((_LOCAL_WINDOW_MS - (now - _loginAttempts[identifier][0])) / 1000);
-      const minutes = Math.ceil(waitSec / 60);
-      return { blocked: true, waitSec, message: `Trop de tentatives de connexion. Réessayez dans ${minutes} minute${minutes > 1 ? 's' : ''}.` };
-    }
-    return { blocked: false, remaining: _LOCAL_MAX_FAILS - _loginAttempts[identifier].length };
+    // 2) Serveur injoignable : seul le compteur de l'appareil (déjà contrôlé) joue.
+    return { blocked: false, remaining: _LOCAL_MAX_FAILS - _essaisListe(identifier).length };
   } catch (e) {
     console.warn('checkLoginRateLimit error, fail-open:', e);
     return { blocked: false };
@@ -238,8 +258,7 @@ async function checkLoginRateLimit(identifier) {
 async function recordLoginAttempt(identifier) {
   try {
     const email = _emailFromId(identifier);
-    if (!_loginAttempts[identifier]) _loginAttempts[identifier] = [];
-    _loginAttempts[identifier].push(Date.now());
+    _essaisAjouter(identifier);
     if (!email) return {};
     const rep = await _ratelimitCall('/fail', email);
     if (rep && rep.body) {
@@ -256,11 +275,62 @@ async function recordLoginAttempt(identifier) {
 function clearLoginAttempts(identifier) {
   try {
     const email = _emailFromId(identifier);
-    delete _loginAttempts[identifier];
+    _essaisEffacer(identifier);
     if (!email) return;
-    _ratelimitCall('/success', email).catch(() => {});
+    // Le serveur n'efface son compteur que sur preuve : le jeton de la personne
+    // qui vient de se connecter (sinon n'importe qui pourrait l'effacer).
+    (async function(){
+      let idToken = ''; try { const u = window.fbAuth && window.fbAuth.currentUser; if (u) idToken = await u.getIdToken(); } catch (e) {}
+      try { await _ratelimitCall('/success', email, idToken ? { idToken } : null); } catch (e) {}
+    })();
   } catch (e) {}
 }
+
+// ── IMPORTS DE FICHIERS ET CHAMPS LIBRES (durcis le 15/12/2026) ──
+const IMPORT_MAX_OCTETS = 5 * 1024 * 1024, IMPORT_MAX_LIGNES = 5000, IMPORT_MAX_COLONNES = 80, IMPORT_MAX_CELLULE = 500;
+// Refuse un fichier trop gros ou d'un autre type. Renvoie '' si accepté, sinon le message.
+function importFichierRefus(file) {
+  if (!file) return 'Aucun fichier';
+  if (!/\.(xlsx|xls|csv)$/i.test(String(file.name || ''))) return 'Type de fichier refusé : choisissez un fichier .xlsx, .xls ou .csv';
+  if (file.size > IMPORT_MAX_OCTETS) return 'Fichier trop volumineux (5 Mo maximum)';
+  if (!file.size) return 'Fichier vide';
+  return '';
+}
+// Une cellule importée : texte borné, sans caractères de commande, et qui ne peut
+// plus être lue comme une formule (=, @) par un tableur lors d'un export.
+function importCellule(v) {
+  if (typeof v !== 'string') return v;
+  let s = v.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '');
+  s = s.replace(/^[\s]*[=@]+/, '').replace(/^[\t\r]+/, '');
+  return s.length > IMPORT_MAX_CELLULE ? s.slice(0, IMPORT_MAX_CELLULE) : s;
+}
+function importLignes(rows) {
+  if (!Array.isArray(rows)) return [];
+  return rows.slice(0, IMPORT_MAX_LIGNES + 1).map(function(r){ return Array.isArray(r) ? r.slice(0, IMPORT_MAX_COLONNES).map(importCellule) : []; });
+}
+// Lecture d'un classeur Excel : pas de formules ni de macros, nombre de lignes
+// borné, et contrôle qu'un fichier piégé n'a rien ajouté aux objets du navigateur.
+function importLireClasseur(buf) {
+  const avant = Object.getOwnPropertyNames(Object.prototype).length, avantT = Object.getOwnPropertyNames(Array.prototype).length;
+  let wb;
+  try { wb = window.XLSX.read(buf, { type:'array', cellFormula:false, cellHTML:false, cellStyles:false, bookVBA:false, bookFiles:false, sheetRows: IMPORT_MAX_LIGNES + 1 }); }
+  finally {
+    if (Object.getOwnPropertyNames(Object.prototype).length !== avant || Object.getOwnPropertyNames(Array.prototype).length !== avantT) {
+      try { logSecurityEvent('import_fichier_piege', {}); } catch (e) {}
+      setTimeout(function(){ location.reload(); }, 1500);
+      throw new Error('Fichier refusé : contenu dangereux détecté');
+    }
+  }
+  return wb;
+}
+// Champs libres : longueur maximale par défaut quand le champ n'en a pas.
+document.addEventListener('focusin', function(e){
+  try {
+    const el = e.target; if (!el || el.hasAttribute('maxlength')) return;
+    if (el.tagName === 'TEXTAREA') el.setAttribute('maxlength', '5000');
+    else if (el.tagName === 'INPUT' && /^(text|search|tel|email|url|password|)$/i.test(el.getAttribute('type') || '')) el.setAttribute('maxlength', '500');
+  } catch (x) {}
+}, true);
 
 // ── LOG DES CONNEXIONS (succès + échecs) ──
 async function logSecurityEvent(type, details) {
@@ -274,25 +344,52 @@ async function logSecurityEvent(type, details) {
   } catch(e) {} // silencieux
 }
 
-// ── SESSION TIMEOUT ──
-// Déconnexion automatique après 8h d'inactivité
+// ── DURÉE DES SESSIONS (durcie le 15/12/2026) ──
+// Déconnexion automatique après une durée SANS ACTIVITÉ, selon le compte :
+//   admin, dispatch, agent sécurité : 2 h   ·   client : 8 h   ·   chauffeur, gérant : 24 h
+// L'heure de la dernière activité est GARDÉE dans l'appareil : la limite vaut
+// aussi quand on rouvre l'application (avant, fermer puis rouvrir remettait le
+// compteur à zéro). Le délai « chauffeur inactif » réglé par l'admin reste en plus.
+const SESSION_ACTIVITE_CLE = 'mobilea_activite';
+const SESSION_MAX_INACTIF_H = { admin: 2, dispatch: 2, securite: 2, client: 8, chauffeur: 24 };
+function sessionLimiteMs(role) { return (SESSION_MAX_INACTIF_H[role] || 8) * 3600000; }
+function sessionActiviteLire() { let v = 0; try { v = parseInt(localStorage.getItem(SESSION_ACTIVITE_CLE) || '0', 10) || 0; } catch (e) {} return v; }
+let _sessionActiviteEcrit = 0;
+function sessionActivite(force) {
+  const now = Date.now(); if (force !== true && now - _sessionActiviteEcrit < 30000) return;
+  _sessionActiviteEcrit = now; try { localStorage.setItem(SESSION_ACTIVITE_CLE, String(now)); } catch (e) {}
+}
+// Vrai si la session en cours a dépassé sa durée sans activité.
+function sessionExpiree() {
+  if (!SESSION || !SESSION.role) return false;
+  const vu = sessionActiviteLire(); if (!vu) { sessionActivite(true); return false; }   // session ouverte avant cette version
+  const ecart = Date.now() - vu;
+  return ecart > sessionLimiteMs(SESSION.role) || ecart < -600000;                      // horloge reculée de plus de 10 min : on ferme aussi
+}
+function sessionExpirer() {
+  if (!SESSION || !SESSION.role || window._sessionExpire) return; window._sessionExpire = true;
+  try { showToast('Session expirée — reconnexion nécessaire', true); } catch (e) {}
+  try { _doLogoutMaintenant(); } catch (e) { try { localStorage.removeItem(ADMIN_KEY); viderCacheOffline(); if (window.fbAuth) window.fbAuth.signOut(); } catch (e2) {} SESSION = null; }
+  setTimeout(() => location.reload(), 2500);
+}
 let _sessionTimer = null;
 function resetSessionTimeout() {
   if(_sessionTimer) clearTimeout(_sessionTimer);
-  _sessionTimer = setTimeout(() => {
-    if(SESSION) {
-      showToast('Session expirée — reconnexion nécessaire', true);
-      localStorage.removeItem(ADMIN_KEY);
-      viderCacheOffline();
-      if(window.fbAuth) window.fbAuth.signOut();
-      SESSION = null;
-      setTimeout(() => location.reload(), 2000);
-    }
-  }, 8 * 3600000); // 8 heures
+  if (SESSION && SESSION.role) sessionActivite();
+  const duree = Math.min(8 * 3600000, sessionLimiteMs(SESSION && SESSION.role));
+  _sessionTimer = setTimeout(() => { if (SESSION && SESSION.role) sessionExpirer(); }, duree);
 }
 // Réinitialiser le timer à chaque interaction
 document.addEventListener('click', resetSessionTimeout);
 document.addEventListener('keydown', resetSessionTimeout);
+['touchstart', 'mousemove', 'scroll', 'wheel'].forEach(function(ev){ document.addEventListener(ev, function(){ if (SESSION && SESSION.role && Date.now() - _sessionActiviteEcrit > 30000) resetSessionTimeout(); }, { passive: true, capture: true }); });
+// Contrôle régulier (un minuteur seul ne suffit pas : il s'arrête quand l'appareil dort).
+setInterval(function(){ try { if (sessionExpiree()) sessionExpirer(); } catch (e) {} }, 60000);
+document.addEventListener('visibilitychange', function(){ try { if (document.visibilityState === 'visible' && sessionExpiree()) sessionExpirer(); } catch (e) {} });
+// Déconnexion dans un onglet = déconnexion dans tous les onglets de ce navigateur.
+window.addEventListener('storage', function(e){
+  try { if (e && e.key === ADMIN_KEY && e.newValue === null && SESSION && SESSION.role && !window._sessionExpire) { window._sessionExpire = true; SESSION = { role:null, name:null, uid:null }; location.reload(); } } catch (x) {}
+});
 let SESSION = null;
 let D = { courses:[], chauffeurs:[], clients:[], tarifs:[], vehicules:[], logs:[], dispatch_accounts:[], client_accounts:[], messages:[], factures_chauffeurs:[] };
 
@@ -765,7 +862,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-15-a1';
+const APP_JEU = '2026-12-15-b1';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -2998,6 +3095,20 @@ function checkSession() {
     try {
       const d = JSON.parse(s);
       SESSION = d;
+      if (sessionExpiree()) {
+        // Session restée trop longtemps sans activité : on ne la rouvre pas.
+        const etaitChauffeur = d && d.role === 'chauffeur';
+        SESSION = null; window._sessionExpireeAuDemarrage = true;
+        try { localStorage.removeItem(ADMIN_KEY); localStorage.removeItem(SESSION_ACTIVITE_CLE); viderCacheOffline(); } catch(e2) {}
+        (async function(){
+          try { if (window._fbAuthReady) await Promise.race([window._fbAuthReady, new Promise(r=>setTimeout(r,6000))]); } catch(e3) {}
+          let n = 0; while (!window.fbAuth && n < 30) { await new Promise(r=>setTimeout(r,200)); n++; }
+          try { if (etaitChauffeur && window.fbAuth && window.fbAuth.currentUser) { appareilLiberer(); await new Promise(r=>setTimeout(r,1500)); } } catch(e4) {}
+          try { if (window.fbAuth && !SESSION) await window.fbAuth.signOut(); } catch(e5) {}
+        })();
+        setTimeout(function(){ try { showToast('Session expirée — reconnexion nécessaire', true); } catch(e6) {} }, 800);
+        return false;
+      }
       return true;
     } catch(e) {}
   }
@@ -3062,7 +3173,7 @@ window.doAdminLogin = async function() {
         }
       } catch(e) {}
       SESSION = { role:'admin', name:adminName, uid:realUid, email, orgId, superAdmin };
-      localStorage.setItem(ADMIN_KEY, JSON.stringify(SESSION));
+      localStorage.setItem(ADMIN_KEY, JSON.stringify(SESSION)); sessionActivite(true);
       logSecurityEvent('login_success',{role:'admin',email});
       clearLoginAttempts('admin_'+email); // efface le compteur rate-limit
       resetSessionTimeout();
@@ -3122,8 +3233,13 @@ window.doDispatchLogin = async function() {
     let tries = 0;
     while (!window.fbAuth && tries < 15) { await new Promise(r=>setTimeout(r,200)); tries++; }
     if (window.fbAuth) {
+      // Limitation des tentatives (même compteur que la connexion admin).
+      const rlD = await checkLoginRateLimit('admin_'+user);
+      if (rlD.blocked) { err.textContent = rlD.message || 'Trop de tentatives. Réessayez plus tard.'; return; }
       try {
-        await window.fbAuth.signInWithEmailAndPassword(user, pass);
+        try { await window.fbAuth.signInWithEmailAndPassword(user, pass); }
+        catch (eC) { if (eC && (eC.code === 'auth/invalid-credential' || eC.code === 'auth/wrong-password' || eC.code === 'auth/user-not-found')) { try { await recordLoginAttempt('admin_'+user); } catch (e2) {} } throw eC; }
+        clearLoginAttempts('admin_'+user);
         // Récupérer le rôle depuis la base (le compte dispatch contient le rôle)
         const accounts = await fbGet('dispatch_accounts');
         const acc = accounts.find(a => (a.email||'').toLowerCase() === user.toLowerCase());
@@ -3153,7 +3269,7 @@ window.doDispatchLogin = async function() {
         } catch(e) {}
         const role = acc && acc.role === 'admin' ? 'admin' : 'dispatch';
         SESSION = { role, name: acc?.nom || user.split('@')[0], uid: 'dispatch_'+(acc?._id||user), email:user, canAddDrivers: acc?.role === 'admin' || !!acc?.canAddDrivers, canAssignVans: acc?.role === 'admin' || !!acc?.canAssignVans };
-        localStorage.setItem(ADMIN_KEY, JSON.stringify(SESSION));
+        localStorage.setItem(ADMIN_KEY, JSON.stringify(SESSION)); sessionActivite(true);
         logSecurityEvent('login_success',{role:'dispatch',email:user});
         resetSessionTimeout();
         startApp();
@@ -3331,7 +3447,7 @@ async function _doChauffeurLoginInner(err) {
       menuMesChauffeurs: (found.menuMesChauffeurs !== false),
       menuMesVehicules: (found.menuMesVehicules !== false) };
     window.SESSION = SESSION; // pour le pont natif OneSignal (native-bridge.js)
-    localStorage.setItem(ADMIN_KEY, JSON.stringify(SESSION));
+    localStorage.setItem(ADMIN_KEY, JSON.stringify(SESSION)); sessionActivite(true);
     logSecurityEvent('login_success',{role:'chauffeur',email});
     resetSessionTimeout();
     if(pos) {
@@ -3561,6 +3677,10 @@ function _doLogoutMaintenant() {
   if(window._driverWatchInterval) { clearInterval(window._driverWatchInterval); window._driverWatchInterval=null; }
   // Arrêter le timeout session
   if(_sessionTimer) { clearTimeout(_sessionTimer); _sessionTimer=null; }
+  // Ne rien laisser derrière soi : marque d'activité, données de l'onglet, données en mémoire.
+  try { localStorage.removeItem(SESSION_ACTIVITE_CLE); } catch(e){}
+  try { sessionStorage.clear(); } catch(e){}
+  try { Object.keys(D).forEach(function(k){ if (Array.isArray(D[k])) D[k] = []; }); } catch(e){}
   // Revenir au login
   document.getElementById('app').style.display = 'none';
   document.getElementById('login').style.display = 'flex';
@@ -3771,7 +3891,7 @@ function startApp() {
   // email, qui est aussi l'identifiant utilisé pour l'abonnement OneSignal.
   if(SESSION && SESSION.role === 'client' && !SESSION.clientUser && SESSION.email) {
     SESSION.clientUser = String(SESSION.email).trim();
-    try { localStorage.setItem(ADMIN_KEY, JSON.stringify(SESSION)); } catch(e){}
+    try { localStorage.setItem(ADMIN_KEY, JSON.stringify(SESSION)); sessionActivite(true); } catch(e){}
   }
   document.getElementById('login').style.display = 'none';
   document.getElementById('app').style.display = 'block';
@@ -9137,7 +9257,7 @@ window.doClientLogin = async function() {
   // Client d'un gérant : session « partenaire » cloisonnée sur ses transferts.
   try {
     const _gs = await gcSession(firebaseUid, (firebaseUser.email || email));
-    if (_gs) { SESSION = _gs; localStorage.setItem(ADMIN_KEY, JSON.stringify(SESSION)); startApp(); return; }
+    if (_gs) { SESSION = _gs; localStorage.setItem(ADMIN_KEY, JSON.stringify(SESSION)); sessionActivite(true); startApp(); return; }
   } catch (e) { console.warn('[client gérant] session:', e); }
   if (gcEntree()) {
     await window.fbAuth.signOut();
@@ -9225,7 +9345,7 @@ window.doClientLogin = async function() {
     siteId: found.type === 'securite' ? (found.siteId || null) : null,
   };
 
-  localStorage.setItem(ADMIN_KEY, JSON.stringify(SESSION));
+  localStorage.setItem(ADMIN_KEY, JSON.stringify(SESSION)); sessionActivite(true);
   startApp();
 };
 
@@ -9299,6 +9419,8 @@ window.doClientSignup = async function() {
   let tries=0;
   while(!window.fbAuth&&tries<15){await new Promise(r=>setTimeout(r,200));tries++;}
   if(!window.fbAuth){err.textContent='Service indisponible';return;}
+  { const _att = limiteLocale('inscription', 3, 3600000); if(_att){ err.textContent = 'Trop de créations de compte depuis cet appareil. Réessayez dans ' + _att + ' minute' + (_att > 1 ? 's' : '') + '.'; return; } }
+  _essaisAjouter('inscription');
   try {
     let cred;
     try {
@@ -9372,7 +9494,7 @@ window.doClientSignup = async function() {
       source: 'auto_inscription',
       profileId: _newProfileId
     };
-    localStorage.setItem(ADMIN_KEY, JSON.stringify(SESSION));
+    localStorage.setItem(ADMIN_KEY, JSON.stringify(SESSION)); sessionActivite(true);
 
     // Cacher le login et démarrer l'app
     document.getElementById('login').style.display = 'none';
@@ -11469,7 +11591,9 @@ function resetDriverInactivity() {
     await addLog(`${SESSION.name} déconnecté automatiquement (${_driverTimeoutHours}h inactif)`);
     if(typeof gpsInterval !== 'undefined' && gpsInterval) { clearInterval(gpsInterval); gpsInterval=null; }
     if(window._driverWatchInterval) { clearInterval(window._driverWatchInterval); window._driverWatchInterval=null; }
+    try { appareilLiberer(); } catch(e){}          // un seul appareil : le compte redevient libre
     localStorage.removeItem(ADMIN_KEY);
+    try { localStorage.removeItem(SESSION_ACTIVITE_CLE); sessionStorage.clear(); } catch(e){}
     viderCacheOffline();
     if(window.fbAuth) { try { window.fbAuth.signOut(); } catch(e){} }
     SESSION = { role:null, name:null, uid:null };
@@ -11929,13 +12053,17 @@ async function mdpEnvoyerLien(email) {
   email = String(email || '').trim().toLowerCase();
   if (!email) throw new Error('email');
   window._mdpEnvois = window._mdpEnvois || {};
-  const dernier = window._mdpEnvois[email] || 0;
+  const _envois = _essaisListe('mdp_' + email);
+  const dernier = Math.max(window._mdpEnvois[email] || 0, _envois.length ? _envois[_envois.length - 1] : 0);
   if (Date.now() - dernier < MDP_COOLDOWN_MS) { const e = new Error('cooldown'); e.code = 'mobilea/cooldown'; throw e; }
+  // Au plus 3 liens par adresse et 6 par appareil sur 30 minutes.
+  if (limiteLocale('mdp_' + email, 3, _LOCAL_WINDOW_MS) || limiteLocale('mdp_tous', 6, _LOCAL_WINDOW_MS)) { const e = new Error('cooldown'); e.code = 'mobilea/cooldown'; throw e; }
   let tries = 0;
   while (!window.fbAuth && tries < 25) { await new Promise(function(r){ setTimeout(r, 200); }); tries++; }
   if (!window.fbAuth) throw new Error('indisponible');
   await mdpEnvoyerVia(window.fbAuth, email);
   window._mdpEnvois[email] = Date.now();
+  _essaisAjouter('mdp_' + email); _essaisAjouter('mdp_tous');
 }
 window.mdpEnvoyerLien = mdpEnvoyerLien;
 // E-mail Firebase en français et lien qui ouvre directement la page MOBILEA
