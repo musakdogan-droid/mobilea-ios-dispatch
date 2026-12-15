@@ -176,7 +176,7 @@ function isValidPhone(tel) {
 // contourner en vidant le navigateur ou en changeant d'appareil.
 // Fail-open : si le Worker est injoignable ou lent (>2s), on bascule sur
 // un compteur local mémoire pour ne JAMAIS bloquer un utilisateur légitime.
-const LOGIN_RATELIMIT_URL = 'https://mobilea-auth-ratelimit.mus-akdogan.workers.dev';
+const LOGIN_RATELIMIT_URL = 'https://connexion.mobilea-app.com';
 const _LOCAL_WINDOW_MS = 30 * 60 * 1000;
 const _LOCAL_MAX_FAILS = 3;
 // Compteur local GARDÉ dans le navigateur (survit au rechargement de la page).
@@ -899,7 +899,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-15-c3';
+const APP_JEU = '2026-12-15-c4';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -4508,10 +4508,10 @@ window.selDrv = function(id, name) {
 // ── NOTIFICATIONS PUSH ONESIGNAL ──
 // Proxy Cloudflare Worker pour OneSignal — la clé secrète REST n'est plus
 // dans le code du site (elle vit dans le Worker, invisible du public).
-const ONESIGNAL_PROXY = 'https://mobilea-push.mus-akdogan.workers.dev';
+const ONESIGNAL_PROXY = 'https://push.mobilea-app.com';
 // Worker sécurisé de gestion des comptes chauffeur (création + MAJ email/mot de passe).
 // N'accepte que les appels d'un admin authentifié (vérif du jeton Firebase côté worker).
-const CHAUFFEUR_AUTH_URL = 'https://mobilea-chauffeur-auth.mus-akdogan.workers.dev';
+const CHAUFFEUR_AUTH_URL = 'https://comptes.mobilea-app.com';
 
 async function sendPushNotification(title, message, url, targetChauffeurIds, targetTag, opts) {
   // Hors connexion : la notification part au retour du réseau.
@@ -12409,8 +12409,8 @@ async function delDispatch(id){showConfirm('Supprimer ce compte ?','',async()=>{
 // ── PARAMS ──
 // ── SYNCHRONISATION LOGIPAX ────────────────────────────────────
 // URL du Worker de synchronisation LogiPax (à mettre à jour après déploiement)
-const LOGIPAX_SYNC_URL = 'https://mobilea-logipax-import.mus-akdogan.workers.dev';
-const COURSE_LINK_URL = 'https://mobilea-course-link.mus-akdogan.workers.dev';
+const LOGIPAX_SYNC_URL = 'https://logipax.mobilea-app.com';
+const COURSE_LINK_URL = 'https://lien.mobilea-app.com';
 // Synchronisation LogiPax : TOUS les clients.
 // Laisser ce tableau VIDE = aucun filtre client, toutes les courses remontent.
 // Pour ne synchroniser que certains clients, remettre leurs noms ici
