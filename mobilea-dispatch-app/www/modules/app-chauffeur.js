@@ -714,15 +714,29 @@ function renderMesCourses() {
       { h: hhmm(c.heureTerminee),      l: 'Terminée',          ico: '✔️' },
     ].filter(e => e.h);
 
-    const filHtml = etapes.length
-      ? '<div style="background:#f8f9fa;border-radius:12px;padding:12px 14px;margin-bottom:10px">'
-        + '<div style="font-size:11px;font-weight:700;color:#5f6368;margin-bottom:8px;text-transform:uppercase;letter-spacing:0.5px">Déroulé</div>'
-        + etapes.map(e =>
-            '<div style="display:flex;align-items:center;gap:9px;margin-bottom:5px">'
-            + '<span style="font-size:13px;width:20px;text-align:center">'+e.ico+'</span>'
-            + '<span style="font-size:13px;font-weight:700;color:#111;width:52px">'+e.h+'</span>'
-            + '<span style="font-size:12px;color:#5f6368">'+e.l+'</span>'
-            + '</div>').join('')
+    // Déroulé sur UNE ligne (15/12/2026) : on n'affiche que la dernière étape
+    // franchie ; à chaque changement elle remplace la précédente. Un appui sur
+    // la ligne déplie les étapes d'avant (rien n'est perdu, tout reste horodaté).
+    const _etDern = etapes.length ? etapes[etapes.length - 1] : null;
+    const _etAvant = etapes.slice(0, -1).reverse();
+    const filHtml = _etDern
+      ? '<div style="margin-bottom:10px">'
+        + '<div role="button" tabindex="0" aria-label="Déroulé : afficher ou masquer les étapes précédentes" onclick="var h=this.nextElementSibling;if(h){h.hidden=!h.hidden}" style="background:#f1f2f6;border-radius:12px;padding:12px 14px;display:flex;align-items:center;gap:9px;cursor:'+(_etAvant.length?'pointer':'default')+'">'
+        + '<span style="font-size:14px;width:20px;text-align:center">'+_etDern.ico+'</span>'
+        + '<span style="font-size:14px;font-weight:800;color:#111">'+_etDern.h+'</span>'
+        + '<span style="font-size:13px;font-weight:600;color:#111;flex:1">'+_etDern.l+'</span>'
+        + (_etAvant.length ? '<span style="font-size:11px;font-weight:600;color:#5f6368">'+_etAvant.length+(_etAvant.length>1?' étapes avant':' étape avant')+' &#9662;</span>' : '')
+        + '</div>'
+        + (_etAvant.length
+            ? '<div hidden style="background:#f8f9fa;border-radius:12px;padding:8px 14px;margin-top:4px">'
+              + _etAvant.map(e =>
+                  '<div style="display:flex;align-items:center;gap:9px;margin:3px 0">'
+                  + '<span style="font-size:12px;width:20px;text-align:center">'+e.ico+'</span>'
+                  + '<span style="font-size:12px;font-weight:700;color:#111;width:46px">'+e.h+'</span>'
+                  + '<span style="font-size:12px;color:#5f6368">'+e.l+'</span>'
+                  + '</div>').join('')
+              + '</div>'
+            : '')
         + '</div>'
       : '';
 
