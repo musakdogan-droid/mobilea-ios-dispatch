@@ -6,7 +6,9 @@ const ADMIN_KEY = 'simplycab_session';
 // Menu « Transferts gérants » masqué (demande de Mustafa, 28/11/2026) : les
 // gérants travaillent dans leur espace privé. Page et données conservées ;
 // pour le réafficher, supprimer ces lignes.
-(function(){ try { var st = document.createElement('style'); st.textContent = '.ni[data-p="transfertsgerants"]{display:none!important}'; (document.head || document.documentElement).appendChild(st); } catch (e) {} })();
+// Menus « Planning » (admin, dispatch) et « Mon planning » (gérants) masqués de la
+// même façon (demande de Mustafa, 15/12/2026) : pages et données conservées.
+(function(){ try { var st = document.createElement('style'); st.textContent = '.ni[data-p="transfertsgerants"],.ni[data-p="planning"],.ni[data-p="gerant-planning"]{display:none!important}'; (document.head || document.documentElement).appendChild(st); } catch (e) {} })();
 // Mise en page téléphone (28/11/2026) : barre du haut qui ne déborde plus et
 // page Rapports lisible (indicateurs sur 2 colonnes, blocs empilés, chiffres
 // entiers). Uniquement de la présentation : aucun calcul n'est modifié.
@@ -899,7 +901,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-15-c7';
+const APP_JEU = '2026-12-15-c8';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -3046,7 +3048,7 @@ window.diagnostiquerPush = async function(){
 // Affiche un bandeau flottant + déclenche une notification push une fois.
 function renderAlertesZone() {
   if(!SESSION || (SESSION.role !== 'admin' && SESSION.role !== 'dispatch')) return;
-  const enZone = (D.chauffeurs||[]).filter(c => c.dansZoneAlerte === true && c.zoneAlerte);
+  const enZone = chActifs().filter(c => c.dansZoneAlerte === true && c.zoneAlerte);
   // Bandeau visuel retiré : on ne garde que la notification système.
   var _oldBar = document.getElementById('zone-alerte-bar');
   if(_oldBar) _oldBar.remove();
@@ -4452,7 +4454,7 @@ function tBdg(t) { return t==='mad'?'<span class="bdg bdg-orange">⏱ MAD</span>
 
 function updateBadges() {
   const w = D.courses.filter(c=>['nouvelle','en_attente'].includes(c.statut)).length;
-  const dispo = D.chauffeurs.filter(c=>c.statut==='disponible').length;
+  const dispo = chActifs().filter(c=>c.statut==='disponible').length;
   const e1=document.getElementById('nb-d'); const e2=document.getElementById('nb-c');
   if(e1)e1.textContent=w; if(e2)e2.textContent=dispo;
 }
@@ -4462,7 +4464,7 @@ function buildDriverSelects() {
   ['fc-ch','assign-drv','groupe-drv'].forEach(id=>{
     const el=document.getElementById(id);
     if(el&&el.tagName==='SELECT'){
-      el.innerHTML='<option value="">— Non assigné —</option>'+D.chauffeurs.map(d=>`<option value="${E(d.prenom+(d.nom?' '+d.nom:''))}">${E(d.prenom)} ${E(d.nom||'')}</option>`).join('');
+      el.innerHTML='<option value="">— Non assigné —</option>'+chActifs().map(d=>`<option value="${E(d.prenom+(d.nom?' '+d.nom:''))}">${E(d.prenom)} ${E(d.nom||'')}</option>`).join('');
     }
   });
 }
@@ -4477,8 +4479,8 @@ function buildDrvDrop(dropId, filter) {
   const drop = document.getElementById('drv-drop-'+dropId);
   if(!drop) return;
   const list = filter
-    ? D.chauffeurs.filter(d=>(d.prenom+' '+(d.nom||'')).toLowerCase().includes(filter.toLowerCase()))
-    : D.chauffeurs;
+    ? chActifs().filter(d=>(d.prenom+' '+(d.nom||'')).toLowerCase().includes(filter.toLowerCase()))
+    : chActifs();
   if(!list.length){
     drop.innerHTML=`<div class="drv-empty">Aucun chauffeur trouvé</div>`;
     return;
@@ -5602,7 +5604,7 @@ function fillVehiculeDuJour(nomChauffeur, selected) {
   const sel = document.getElementById('ch-vehjour');
   const wrap = document.getElementById('ch-vehjour-wrap');
   if(!sel || !wrap) return;
-  const siens = (D.vehicules||[]).filter(v => (v.chauffeur||'') === nomChauffeur);
+  const siens = vehActifs().filter(v => (v.chauffeur||'') === nomChauffeur);
   if(!siens.length) { wrap.style.display = 'none'; sel.innerHTML = '<option value="">— Aucun —</option>'; return; }
   wrap.style.display = 'block';
   const label = v => `${v.marque||''} ${v.modele||''}${v.immat?' · '+v.immat:''}`.trim();
@@ -5905,6 +5907,130 @@ async function reactivateChauffeur(id) {
     showToast('Chauffeur réactivé ✓');
   });
 }
+
+// ══════════════════════════════════════════════════════════════════════════
+//  ARCHIVÉ = INVISIBLE PARTOUT (demande de Mustafa, 15/12/2026)
+//  Un chauffeur ou un véhicule archivé reste dans la base (historique,
+//  comptabilité) mais n'est plus proposé nulle part : attribution, recherche,
+//  listes, messagerie, compteurs. Seuls l'onglet « Archivés » de la page
+//  Chauffeurs et « Sociétés archivées » de la page Sous-traitants les montrent.
+// ══════════════════════════════════════════════════════════════════════════
+function chActifs() { return (D.chauffeurs || []).filter(function(c){ return c && !c.archived; }); }
+function vehActifs() { return (D.vehicules || []).filter(function(v){ return v && !v.archived; }); }
+window.chActifs = chActifs; window.vehActifs = vehActifs;
+
+// Transferts encore à faire pour ce chauffeur (assigné, accepté ou en cours).
+function chTransfertsOuverts(c) {
+  const nom = ((c.prenom || '') + (c.nom ? ' ' + c.nom : '')).trim();
+  const ouverts = ['attribuee', 'acceptee', 'en_route', 'sur_place', 'onboard', 'depose'];
+  return (D.courses || []).filter(function(x){
+    return x && ouverts.indexOf(x.statut) >= 0 && ((x.chauffeurId && x.chauffeurId === c._id) || (nom && x.chauffeur === nom));
+  });
+}
+function chsDeSociete(soc) { return (D.chauffeurs || []).filter(function(c){ return c && (c.soc_nom || '').trim() === soc; }); }
+function vehsDeSociete(soc) { return (D.vehicules || []).filter(function(v){ return v && (v.societe || '').trim() === soc; }); }
+function _adminSeul() { if (!SESSION || SESSION.role !== 'admin') { showToast('Action réservée à l\'administrateur', true); return false; } return true; }
+function _refusSiTransferts(chs) {
+  const n = chs.reduce(function(t, c){ return t + chTransfertsOuverts(c).length; }, 0);
+  if (n) showToast('Impossible : ' + n + ' transfert(s) en cours ou à venir pour ' + (chs.length > 1 ? 'ces chauffeurs' : 'ce chauffeur') + '. Réattribuez-les d\'abord.', true);
+  return n > 0;
+}
+// Double confirmation pour tout ce qui est définitif.
+function _confirmerDeuxFois(titre, texte, cb) {
+  showConfirm(titre, texte, function(){
+    setTimeout(function(){ showConfirm('Dernière confirmation', 'Suppression définitive : elle ne pourra pas être annulée. Confirmer ?', cb); }, 150);
+  });
+}
+async function _apresChangementChauffeurs() {
+  window._idxChAt = 0;
+  await loadAll();
+  try { _rolesChReparesAt = 0; await rolesChauffeursReparer(); } catch(e) {}
+  try { if (typeof renderSoustraitants === 'function') renderSoustraitants(); } catch(e) {}
+}
+// Supprime UNE fiche chauffeur. L'historique (courses, factures, pointages) n'est
+// pas touché. Le rôle « chauffeur » du compte est retiré si plus aucune fiche ne
+// l'utilise (jamais un autre rôle). Renvoie true si la fiche est bien supprimée.
+async function _supprimerFicheChauffeur(c, idsSupprimes) {
+  if (navigator.onLine === false) return false;   // jamais de suppression définitive hors connexion
+  const ok = await fbDelete('chauffeurs', c._id);
+  if (!ok) return false;
+  try { const tok = await getAuthToken(); await fetch(`${FB_URL}/chauffeurs_pub/${c._id}.json${authParam(tok)}`, { method: 'DELETE' }); } catch(e) {}
+  try {
+    if (typeof c.uid === 'string' && /^[A-Za-z0-9]{20,40}$/.test(c.uid)) {
+      const reste = (D.chauffeurs || []).some(function(x){ return x && x.uid === c.uid && x._id !== c._id && idsSupprimes.indexOf(x._id) < 0; });
+      if (!reste) {
+        const tok = await getAuthToken();
+        const r = await fetch(`${FB_URL}/roles/${c.uid}.json${authParam(tok)}`);
+        const role = r.ok ? await r.json() : null;
+        if (role === 'chauffeur') await fetch(`${FB_URL}/roles/${c.uid}.json${authParam(tok)}`, { method: 'DELETE' });
+      }
+    }
+  } catch(e) {}
+  return true;
+}
+async function supprimerChauffeurDef(id) {
+  if (!_adminSeul()) return;
+  const c = (D.chauffeurs || []).find(function(x){ return x._id === id; });
+  if (!c) return;
+  if (_refusSiTransferts([c])) return;
+  const nom = ((c.prenom || '') + (c.nom ? ' ' + c.nom : '')).trim() || 'ce chauffeur';
+  _confirmerDeuxFois('Supprimer ' + nom + ' ?', 'Sa fiche et son accès à l\'application sont supprimés définitivement. Ses anciennes courses, factures et pointages sont conservés.', async function(){
+    if (navigator.onLine === false) { showToast('Connexion requise pour supprimer', true); return; }
+    const ok = await _supprimerFicheChauffeur(c, [c._id]);
+    if (!ok) { showToast('Suppression refusée — rien n\'a été supprimé', true); return; }
+    await addLog('Chauffeur supprimé définitivement : ' + nom);
+    await _apresChangementChauffeurs();
+    showToast('Chauffeur supprimé');
+  });
+}
+async function archiverSociete(soc) {
+  if (!_adminSeul()) return;
+  const chs = chsDeSociete(soc).filter(function(c){ return !c.archived; });
+  const vehs = vehsDeSociete(soc).filter(function(v){ return !v.archived; });
+  if (_refusSiTransferts(chs)) return;
+  showConfirm('Archiver la société ' + soc + ' ?', chs.length + ' chauffeur(s) seront déconnectés et archivés, ' + vehs.length + ' véhicule(s) masqués. Rien n\'est effacé : vous pourrez réactiver la société.', async function(){
+    const quand = new Date().toISOString();
+    for (const c of chs) await fbUpdate('chauffeurs', c._id, { archived: true, archivedAt: quand, statut: 'indisponible', gpsActive: false, forceLogout: true });
+    for (const v of vehs) await fbUpdate('vehicules', v._id, { archived: true, archivedAt: quand });
+    await addLog('Société archivée : ' + soc + ' (' + chs.length + ' chauffeur(s), ' + vehs.length + ' véhicule(s))');
+    await _apresChangementChauffeurs();
+    showToast('Société archivée — elle n\'apparaît plus nulle part');
+  });
+}
+async function reactiverSociete(soc) {
+  if (!_adminSeul()) return;
+  const chs = chsDeSociete(soc).filter(function(c){ return c.archived; });
+  const vehs = vehsDeSociete(soc).filter(function(v){ return v.archived; });
+  showConfirm('Réactiver la société ' + soc + ' ?', chs.length + ' chauffeur(s) et ' + vehs.length + ' véhicule(s) redeviennent actifs.', async function(){
+    const quand = new Date().toISOString();
+    for (const c of chs) await fbUpdate('chauffeurs', c._id, { archived: false, reactivatedAt: quand, forceLogout: false });
+    for (const v of vehs) await fbUpdate('vehicules', v._id, { archived: false });
+    await addLog('Société réactivée : ' + soc);
+    window._stArch = false;
+    await _apresChangementChauffeurs();
+    showToast('Société réactivée ✓');
+  });
+}
+async function supprimerSociete(soc) {
+  if (!_adminSeul()) return;
+  const chs = chsDeSociete(soc);
+  const vehs = vehsDeSociete(soc).filter(function(v){ return !v.archived; });
+  if (_refusSiTransferts(chs)) return;
+  _confirmerDeuxFois('Supprimer la société ' + soc + ' ?', 'Les ' + chs.length + ' fiche(s) chauffeur et leurs accès sont supprimés définitivement. L\'historique (courses, factures, pointages) est conservé. Les véhicules et documents sont gardés en archive, invisibles.', async function(){
+    if (navigator.onLine === false) { showToast('Connexion requise pour supprimer', true); return; }
+    const ids = chs.map(function(c){ return c._id; });
+    let faits = 0;
+    for (const c of chs) { if (await _supprimerFicheChauffeur(c, ids)) faits++; }
+    const quand = new Date().toISOString();
+    for (const v of vehs) await fbUpdate('vehicules', v._id, { archived: true, archivedAt: quand });
+    await addLog('Société supprimée : ' + soc + ' (' + faits + '/' + chs.length + ' fiche(s) chauffeur supprimée(s))');
+    await _apresChangementChauffeurs();
+    showToast(faits === chs.length ? 'Société supprimée' : ('Suppression incomplète : ' + faits + ' fiche(s) sur ' + chs.length), faits !== chs.length);
+  });
+}
+window.supprimerChauffeurDef = supprimerChauffeurDef; window.archiverSociete = archiverSociete;
+window.reactiverSociete = reactiverSociete; window.supprimerSociete = supprimerSociete;
+window.chTransfertsOuverts = chTransfertsOuverts;
 
 // ═══════════════════════════════════════════════════════════════════════════
 //  📄 DOCUMENTS SOUS-TRAITANTS + 🔔 ALARMES + 🤖 RELANCES AUTOMATIQUES
@@ -6735,6 +6861,7 @@ function vjSocNorm(s) { s = String(s || '').trim().toUpperCase(); return s === '
 async function vjListe(ch) {
   let L = (D.vehicules || []);
   if (!L.length) { try { L = (await fbGet('vehicules')) || []; } catch (e) { L = []; } }
+  L = L.filter(function(v){ return v && !v.archived; });   // véhicule archivé : proposé nulle part
   ch = ch || maFicheChauffeur() || {};
   const soc = vjSocNorm(ch.soc_nom || (SESSION && SESSION.gerant && SESSION.socNom) || '');
   const nom = ((ch.prenom || '') + (ch.nom ? ' ' + ch.nom : '')).trim();
@@ -7369,7 +7496,7 @@ async function renderPointage() {
   const selCh = document.getElementById('pt-chauffeur');
   if(selCh) {
     const actuel = selCh.value;
-    const actifs = (D.chauffeurs||[])
+    const actifs = chActifs()
       .filter(c => c.statut !== 'inactif' && c.statut !== 'archive')
       .sort((a,b) => nomChauffeur(a).localeCompare(nomChauffeur(b)));
     selCh.innerHTML = '<option value="">— Choisir —</option>'
@@ -7380,7 +7507,7 @@ async function renderPointage() {
   if(selVh) {
     const actuel = selVh.value;
     selVh.innerHTML = '<option value="">— Aucun —</option>'
-      + (D.vehicules||[]).map(v => {
+      + vehActifs().map(v => {
           const lbl = ((v.marque||'') + ' ' + (v.modele||'') + (v.immat?' ('+v.immat+')':'')).trim();
           return `<option value="${v._id}">${E(lbl||'Véhicule')}</option>`;
         }).join('');
@@ -7446,7 +7573,7 @@ async function renderPointage() {
   // Remplir le filtre société (une seule fois, à partir des chauffeurs)
   const selSoc = document.getElementById('pt-filtre-societe');
   if(selSoc && selSoc.options.length <= 1) {
-    const socs = [...new Set((D.chauffeurs||[]).map(c => (c.soc_nom||'').trim()).filter(Boolean))].sort();
+    const socs = [...new Set(chActifs().map(c => (c.soc_nom||'').trim()).filter(Boolean))].sort();
     selSoc.innerHTML = '<option value="">Toutes les sociétés</option>' +
       socs.map(s => `<option value="${E(s)}">${E(s)}</option>`).join('');
   }
@@ -7780,8 +7907,8 @@ function renderVehicules() {
       g.parentNode.insertBefore(b,g);
     }
   } catch(e){}
-  if(!D.vehicules.length){g.innerHTML=`<div class="t-empty" style="grid-column:1/-1"><i class="fas fa-car"></i><p>Aucun véhicule</p></div>`;return;}
-  g.innerHTML=D.vehicules.map(v=>{
+  if(!vehActifs().length){g.innerHTML=`<div class="t-empty" style="grid-column:1/-1"><i class="fas fa-car"></i><p>Aucun véhicule</p></div>`;return;}
+  g.innerHTML=vehActifs().map(v=>{
     const age = v.annee ? new Date().getFullYear() - parseInt(v.annee) : null;
     const isOld = age !== null && age > 6;
     return `
@@ -13235,7 +13362,9 @@ window.switchTab=switchTab;
 function openMo(n){document.getElementById('mo-'+n).classList.add('on');}
 function closeMo(n){document.getElementById('mo-'+n).classList.remove('on');try{pacCacher();}catch(e){}}
 window.openMo=openMo;window.closeMo=closeMo;
-document.querySelectorAll('.mo').forEach(m=>m.addEventListener('click',function(e){if(e.target===this)this.classList.remove('on');}));
+// Fenêtre « Nouvelle réservation » du client (16/12/2026, demande de Mustafa) : un appui à côté ne la
+// ferme plus (la saisie était perdue) ; elle ne se ferme qu'avec la croix ou à la fin de la réservation.
+document.querySelectorAll('.mo').forEach(m=>m.addEventListener('click',function(e){if(e.target===this&&this.id!=='mo-client-booking')this.classList.remove('on');}));
 
 function showToast(msg,type){
   const t=document.getElementById('toast'),tm=document.getElementById('toast-msg');

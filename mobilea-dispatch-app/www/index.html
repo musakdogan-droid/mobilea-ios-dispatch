@@ -117,7 +117,7 @@
       // Site web seulement : les applications iPhone/Android auront leur module natif.
       try {
         var _acNatif = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
-        if (!window._appCheck && firebase.appCheck && !_acNatif && location.hostname === 'mobilea-6tg.pages.dev') {
+        if (!window._appCheck && firebase.appCheck && !_acNatif && (location.hostname === 'mobilea-6tg.pages.dev' || location.hostname === 'app.mobilea-app.com')) {
           // L'activation a besoin du corps de la page : on attend qu'il existe.
           var _acGo = function() {
             try {
@@ -177,6 +177,30 @@
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:#f5f6f8;color:#111111;font-family:'Inter',sans-serif;min-height:100vh;overflow-x:hidden;font-size:14px}
 ::-webkit-scrollbar{width:5px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:#c0c4cc;border-radius:3px}
+/* Fenêtres (16/12/2026, demande de Mustafa) : barre de défilement plus large et noire, bien visible. */
+.mo-box,.mo-box *{scrollbar-width:auto;scrollbar-color:#111 #e5e7eb}
+.mo-box::-webkit-scrollbar,.mo-box *::-webkit-scrollbar{width:12px;height:12px}
+.mo-box::-webkit-scrollbar-track,.mo-box *::-webkit-scrollbar-track{background:#e5e7eb;border-radius:6px}
+.mo-box::-webkit-scrollbar-thumb,.mo-box *::-webkit-scrollbar-thumb{background:#111;border-radius:6px;border:2px solid #e5e7eb}
+/* Fenêtre de réservation client / partenaire (16/12/2026) : présentation plus sobre, mêmes champs. */
+#mo-client-booking .cb-head{position:sticky;top:0;z-index:5;background:#fff;display:flex;align-items:center;gap:12px;padding:12px 20px;border-bottom:1px solid #eceef2}
+#mo-client-booking .cb-head h2{font-family:'Inter',sans-serif;font-size:18px;font-weight:800;color:#111;margin:0;line-height:1.2}
+#mo-client-booking .cb-etape{font-size:12px;font-weight:600;color:#5f6368;margin-top:2px}
+#mo-client-booking .cb-rond{width:44px;height:44px;flex-shrink:0;border:none;border-radius:12px;background:#f1f2f6;color:#111;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center}
+#mo-client-booking .cb-rond:hover{background:#e5e7eb}
+#mo-client-booking .cb-pied{position:sticky;bottom:0;z-index:5;background:#fff;padding:12px 20px calc(12px + env(safe-area-inset-bottom));border-top:1px solid #eceef2}
+#mo-client-booking .cb-principal{width:100%;min-height:52px;background:var(--gold);color:var(--black);border:none;border-radius:14px;font-size:16px;font-weight:800;font-family:'Inter',sans-serif;cursor:pointer}
+#mo-client-booking .cb-sec{font-family:'Inter',sans-serif;font-size:14px;font-weight:800;color:#111;margin:16px 0 10px;padding-top:16px;border-top:1px solid #eceef2}
+#mo-client-booking #cb-step2 .fld>label:first-child{font-size:12px;font-weight:700;color:#374151;text-transform:none;letter-spacing:0}
+#mo-client-booking #cb-step2 input[type=text],#mo-client-booking #cb-step2 input[type=tel],#mo-client-booking #cb-step2 input[type=number],#mo-client-booking #cb-step2 input[type=datetime-local],#mo-client-booking #cb-step2 textarea{min-height:46px;font-size:15px!important;background:#fff!important;border:1px solid #cfd3db!important;border-radius:10px!important;padding:10px 12px!important;color:#111!important;box-sizing:border-box;font-family:'Inter',sans-serif}
+#mo-client-booking #cb-step2 input:focus,#mo-client-booking #cb-step2 textarea:focus{border-color:var(--gold)!important;box-shadow:0 0 0 3px rgba(184,134,11,0.18)}
+#mo-client-booking .cb-opt{display:flex;align-items:center;gap:8px;min-height:44px;margin:0;background:#f7f8fb;border:1px solid #e1e3ea;border-radius:10px;padding:0 12px;font-size:13px;font-weight:600;color:#111;cursor:pointer;text-transform:none;letter-spacing:0}
+#mo-client-booking .cb-opt{white-space:nowrap}
+#mo-client-booking #cb-step2 .fg2{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:10px}
+#mo-client-booking .cb-opt select{min-height:32px;background:#fff;border:1px solid #cfd3db;border-radius:8px;padding:0 6px;color:#111;font-size:14px;cursor:pointer}
+#mo-client-booking .cb-opt input[type=checkbox]{width:18px;height:18px;margin:0}
+#mo-client-booking .cb-pm-btn{min-height:56px;background:#fff!important}
+@media (max-width:600px){#mo-client-booking{padding:0;align-items:flex-end}#mo-client-booking .mo-box{width:100%!important;max-height:94vh!important;border-radius:18px 18px 0 0!important}}
 h1,h2,h3,h4{font-family:'Inter',sans-serif}
 /* Navigation au clavier : contour visible uniquement au clavier, pas au clic */
 :focus-visible{outline:2px solid var(--gold);outline-offset:2px}
@@ -323,7 +347,9 @@ tr:last-child td{border-bottom:none}
 .mo-box.wide{width:640px}
 .mo-h{padding:18px 22px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;flex-shrink:0}
 .mo-t{font-family:'Inter',sans-serif;font-size:16px;font-weight:700}
-.mo-x{width:30px;height:30px;border-radius:var(--r-xs);background:var(--card2);border:1px solid var(--border);color:var(--muted2);display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:12px}
+.mo-x{width:44px;height:44px;flex-shrink:0;border-radius:var(--r-xs);background:var(--card2);border:1px solid var(--border);color:var(--muted2);display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:15px}
+/* Téléphone / tablette (16/12/2026) : le flou d'arrière-plan est très coûteux sur iPhone quand une longue liste est derrière la fenêtre — on le remplace par un fond plus sombre. */
+@media (hover:none),(max-width:900px){.mo{backdrop-filter:none;-webkit-backdrop-filter:none;background:rgba(0,0,0,0.55)}}
 .mo-x:hover{color:var(--red);border-color:var(--red)}
 .mo-b{padding:20px 22px;overflow-y:auto;flex:1}
 .mo-f{padding:14px 22px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:8px;flex-shrink:0}
@@ -2439,34 +2465,34 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
 </div>
 
 <div class="mo" id="mo-client-booking">
-  <div class="mo-box" style="width:620px;max-height:92vh;overflow-y:auto;padding:0">
+  <div class="mo-box" style="width:620px;max-height:92vh;overflow-y:auto;padding:0;border-radius:18px">
 
     <!-- ÉTAPE 1 — ADRESSES + CARTE -->
     <div id="cb-step1" style="display:block">
-      <div style="padding:20px 24px 0">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px">
-          <h2 style="font-family:'Inter',sans-serif;font-size:17px;font-weight:800;color:var(--white);margin:0">🚗 Nouvelle réservation</h2>
-          <button onclick="closeMo('client-booking')" style="background:var(--card2);border:none;border-radius:50%;width:32px;height:32px;cursor:pointer;color:var(--muted);font-size:16px;display:flex;align-items:center;justify-content:center">×</button>
-        </div>
+      <div class="cb-head">
+        <div style="flex:1;min-width:0"><h2>Nouvelle réservation</h2><div class="cb-etape">Étape 1 sur 2 · Trajet et véhicule</div></div>
+        <button class="cb-rond" onclick="closeMo('client-booking')" aria-label="Fermer"><i class="fas fa-times" aria-hidden="true"></i></button>
+      </div>
+      <div style="padding:16px 20px 0">
 
         <!-- Adresses favorites (Domicile / Travail / lieux enregistrés) -->
         <div id="cb-fav" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"></div>
 
         <!-- Champs adresse style Uber -->
-        <div style="background:var(--card2);border-radius:12px;padding:4px;margin-bottom:14px">
-          <div style="display:flex;align-items:center;gap:12px;padding:12px;border-bottom:1px solid var(--border)">
+        <div style="background:#f7f8fb;border:1px solid #e1e3ea;border-radius:14px;margin-bottom:14px">
+          <div style="display:flex;align-items:center;gap:12px;padding:8px 14px">
             <div style="display:flex;flex-direction:column;align-items:center;gap:3px">
               <div style="width:10px;height:10px;border-radius:50%;background:#c8a96e;border:2px solid var(--bg)"></div>
-              <div style="width:2px;height:20px;background:var(--border2)"></div>
+              <div style="width:2px;height:28px;background:var(--border2)"></div>
               <div style="width:10px;height:10px;border-radius:2px;background:#2ecc8a"></div>
             </div>
             <div style="flex:1;display:flex;flex-direction:column;gap:0">
-              <input type="text" id="cb-dep" placeholder="📍 Adresse de départ" autocomplete="off" maxlength="200"
+              <input type="text" id="cb-dep" placeholder="Adresse de départ" aria-label="Adresse de départ" autocomplete="off" maxlength="200"
                 oninput="cbEstimatePrix()" onchange="cbEstimatePrix()"
-                style="background:transparent;border:none;outline:none;color:var(--white);font-size:14px;padding:4px 0;width:100%;font-family:'Inter',sans-serif">
-              <input type="text" id="cb-arr" placeholder="🏁 Adresse d'arrivée" autocomplete="off" maxlength="200"
+                style="background:transparent;border:none;outline:none;color:var(--white);font-size:16px;font-weight:600;min-height:40px;padding:0;width:100%;font-family:'Inter',sans-serif">
+              <input type="text" id="cb-arr" placeholder="Adresse d'arrivée" aria-label="Adresse d'arrivée" autocomplete="off" maxlength="200"
                 oninput="cbEstimatePrix()" onchange="cbEstimatePrix()"
-                style="background:transparent;border:none;outline:none;color:var(--white);font-size:14px;padding:4px 0;width:100%;font-family:'Inter',sans-serif">
+                style="background:transparent;border:none;outline:none;color:var(--white);font-size:16px;font-weight:600;min-height:40px;padding:0;width:100%;font-family:'Inter',sans-serif">
             </div>
           </div>
         </div>
@@ -2484,7 +2510,7 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
         <div id="cb-prix-estimate" style="display:none;background:linear-gradient(135deg,rgba(200,169,110,0.12),rgba(200,169,110,0.06));border:1px solid rgba(200,169,110,0.3);border-radius:12px;padding:14px;margin-bottom:14px">
           <div style="display:flex;justify-content:space-between;align-items:center">
             <div>
-              <div style="font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em">Estimation du prix</div>
+              <div style="font-size:12px;font-weight:700;color:#5f6368">Prix estimé</div>
               <div id="cb-prix-label" style="font-size:28px;font-weight:800;font-family:'Inter',sans-serif;color:var(--gold)">—</div>
               <div id="cb-prix-detail" style="font-size:11px;color:var(--muted);margin-top:2px"></div>
             </div>
@@ -2498,25 +2524,25 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
 
         <!-- Sélection véhicule style Uber -->
         <div style="margin-bottom:14px">
-          <div style="font-size:12px;color:var(--muted);margin-bottom:8px;text-transform:uppercase;letter-spacing:.06em">Choisir un véhicule</div>
+          <div style="font-size:13px;font-weight:800;color:#111;margin-bottom:8px">Véhicule</div>
           <div style="display:flex;gap:8px">
-            <div id="veh-berline" onclick="cbSelectVeh('berline')" style="flex:1;padding:12px 8px;background:var(--gold-dim);border:2px solid var(--gold);border-radius:12px;cursor:pointer;text-align:center;transition:all .15s">
-              <div style="font-size:22px">🚗</div>
-              <div style="font-size:12px;font-weight:700;color:var(--gold);margin-top:4px">Berline</div>
-              <div style="font-size:10px;color:var(--muted)">1-3 pax</div>
-              <div id="veh-berline-prix" style="font-size:13px;font-weight:700;color:var(--white);margin-top:4px">—</div>
+            <div id="veh-berline" onclick="cbSelectVeh('berline')" style="flex:1;padding:12px 8px;background:var(--gold-dim);border:2px solid var(--gold);border-radius:14px;cursor:pointer;text-align:center;transition:all .15s;min-width:0" role="button" tabindex="0">
+              <div style="font-size:20px;color:#374151;line-height:1"><i class="fas fa-car-side" aria-hidden="true"></i></div>
+              <div style="font-size:14px;font-weight:800;color:#111;margin-top:6px">Berline</div>
+              <div style="font-size:11px;color:#5f6368">1 à 3 passagers</div>
+              <div id="veh-berline-prix" style="font-size:15px;font-weight:800;color:var(--gold);margin-top:4px">—</div>
             </div>
-            <div id="veh-van" onclick="cbSelectVeh('van')" style="flex:1;padding:12px 8px;background:var(--card2);border:2px solid transparent;border-radius:12px;cursor:pointer;text-align:center;transition:all .15s">
-              <div style="font-size:22px">🚐</div>
-              <div style="font-size:12px;font-weight:700;color:var(--white2);margin-top:4px">Van</div>
-              <div style="font-size:10px;color:var(--muted)">1-7 pax</div>
-              <div id="veh-van-prix" style="font-size:13px;font-weight:700;color:var(--white);margin-top:4px">—</div>
+            <div id="veh-van" onclick="cbSelectVeh('van')" style="flex:1;padding:12px 8px;background:var(--card2);border:2px solid transparent;border-radius:14px;cursor:pointer;text-align:center;transition:all .15s;min-width:0" role="button" tabindex="0">
+              <div style="font-size:20px;color:#374151;line-height:1"><i class="fas fa-van-shuttle" aria-hidden="true"></i></div>
+              <div style="font-size:14px;font-weight:800;color:#111;margin-top:6px">Van</div>
+              <div style="font-size:11px;color:#5f6368">1 à 7 passagers</div>
+              <div id="veh-van-prix" style="font-size:15px;font-weight:800;color:var(--gold);margin-top:4px">—</div>
             </div>
-            <div id="veh-sprinter" onclick="cbSelectVeh('sprinter')" style="flex:1;padding:12px 8px;background:var(--card2);border:2px solid transparent;border-radius:12px;cursor:pointer;text-align:center;transition:all .15s">
-              <div style="font-size:22px">🚌</div>
-              <div style="font-size:12px;font-weight:700;color:var(--white2);margin-top:4px">Sprinter</div>
-              <div style="font-size:10px;color:var(--muted)">1-16 pax</div>
-              <div id="veh-sprinter-prix" style="font-size:13px;font-weight:700;color:var(--white);margin-top:4px">—</div>
+            <div id="veh-sprinter" onclick="cbSelectVeh('sprinter')" style="flex:1;padding:12px 8px;background:var(--card2);border:2px solid transparent;border-radius:14px;cursor:pointer;text-align:center;transition:all .15s;min-width:0" role="button" tabindex="0">
+              <div style="font-size:20px;color:#374151;line-height:1"><i class="fas fa-bus" aria-hidden="true"></i></div>
+              <div style="font-size:14px;font-weight:800;color:#111;margin-top:6px">Sprinter</div>
+              <div style="font-size:11px;color:#5f6368">1 à 16 passagers</div>
+              <div id="veh-sprinter-prix" style="font-size:15px;font-weight:800;color:var(--gold);margin-top:4px">—</div>
             </div>
           </div>
           <input type="hidden" id="cb-veh" value="berline">
@@ -2524,22 +2550,24 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
         </div>
       </div>
 
-      <div style="padding:0 24px 20px">
-        <button onclick="cbStep2()" style="width:100%;padding:14px;background:var(--gold);color:var(--black);border:none;border-radius:12px;font-size:15px;font-weight:700;font-family:'Inter',sans-serif;cursor:pointer">
-          Continuer →
+      <div class="cb-pied">
+        <button class="cb-principal" onclick="cbStep2()">
+          Continuer
         </button>
       </div>
     </div>
 
     <!-- ÉTAPE 2 — DÉTAILS + CONFIRMATION -->
-    <div id="cb-step2" style="display:none;padding:20px 24px">
-      <div style="display:flex;align-items:center;gap:12px;margin-bottom:18px">
-        <button onclick="document.getElementById('cb-step1').style.display='block';document.getElementById('cb-step2').style.display='none'" style="background:var(--card2);border:none;border-radius:50%;width:32px;height:32px;cursor:pointer;color:var(--white);font-size:14px">←</button>
-        <h2 style="font-family:'Inter',sans-serif;font-size:17px;font-weight:800;color:var(--white);margin:0">Détails de la course</h2>
+    <div id="cb-step2" style="display:none">
+      <div class="cb-head">
+        <button class="cb-rond" aria-label="Revenir au trajet" onclick="document.getElementById('cb-step1').style.display='block';document.getElementById('cb-step2').style.display='none'"><i class="fas fa-arrow-left" aria-hidden="true"></i></button>
+        <div style="flex:1;min-width:0"><h2>Détails de la course</h2><div class="cb-etape">Étape 2 sur 2 · Passagers et confirmation</div></div>
+        <button class="cb-rond" onclick="closeMo('client-booking')" aria-label="Fermer"><i class="fas fa-times" aria-hidden="true"></i></button>
       </div>
+      <div style="padding:16px 20px 4px">
 
       <!-- Récap trajet -->
-      <div id="cb-recap" style="background:var(--card2);border-radius:10px;padding:12px;margin-bottom:14px;font-size:13px">
+      <div id="cb-recap" style="background:#f7f8fb;border:1px solid #e1e3ea;border-radius:14px;padding:12px 14px;margin-bottom:6px;font-size:14px;font-weight:600">
         <div style="display:flex;gap:8px;align-items:flex-start">
           <div style="display:flex;flex-direction:column;align-items:center;gap:2px;padding-top:2px">
             <div style="width:8px;height:8px;border-radius:50%;background:#c8a96e"></div>
@@ -2550,12 +2578,13 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
             <div id="cb-recap-dep" style="color:var(--white);margin-bottom:8px">—</div>
             <div id="cb-recap-arr" style="color:var(--white2)">—</div>
           </div>
-          <div id="cb-recap-prix" style="font-size:18px;font-weight:700;color:var(--gold)">—</div>
+          <div id="cb-recap-prix" style="font-size:20px;font-weight:800;color:var(--gold);white-space:nowrap">—</div>
         </div>
       </div>
 
+      <div class="cb-sec" style="border-top:none;padding-top:0">Date et passagers</div>
       <div class="fg2" style="gap:10px">
-        <div class="fld"><label>Date & Heure *</label><input type="datetime-local" id="cb-dt" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:13px;outline:none"></div>
+        <div class="fld"><label>Date et heure *</label><input type="datetime-local" id="cb-dt" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:13px;outline:none"></div>
         <div class="fld"><label>Passagers</label><input type="number" id="cb-pax" value="1" min="1" max="60" oninput="checkVehCapacityClient()" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:13px;outline:none"></div>
       </div>
       <div class="fg2" style="gap:10px">
@@ -2563,49 +2592,51 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
         <div class="fld"><label>Bagages</label><input type="number" id="cb-bagages" value="0" min="0" max="60" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:13px;outline:none"></div>
       </div>
       <div class="fld"><label>Options</label>
-        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;align-items:center">
-          <div style="display:flex;align-items:center;gap:5px;background:var(--card2);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-size:12px">👶 Siège bébé
-            <select id="cb-opt-bebe-nb" style="background:var(--dark);border:1px solid var(--border2);border-radius:6px;padding:3px 6px;color:var(--white);font-size:12px;outline:none;cursor:pointer">
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px;align-items:center">
+          <div class="cb-opt">Siège bébé
+            <select id="cb-opt-bebe-nb" aria-label="Nombre de sièges bébé">
               <option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option>
             </select>
           </div>
-          <div style="display:flex;align-items:center;gap:5px;background:var(--card2);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-size:12px">🧒 Réhausseur
-            <select id="cb-opt-rehausseur-nb" style="background:var(--dark);border:1px solid var(--border2);border-radius:6px;padding:3px 6px;color:var(--white);font-size:12px;outline:none;cursor:pointer">
+          <div class="cb-opt">Réhausseur
+            <select id="cb-opt-rehausseur-nb" aria-label="Nombre de réhausseurs">
               <option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option>
             </select>
           </div>
-          <label style="display:flex;align-items:center;gap:5px;background:var(--card2);border:1px solid var(--border);border-radius:8px;padding:6px 10px;cursor:pointer;font-size:12px"><input type="checkbox" id="cb-opt-pmr"> ♿ PMR</label>
-          <label style="display:flex;align-items:center;gap:5px;background:var(--card2);border:1px solid var(--border);border-radius:8px;padding:6px 10px;cursor:pointer;font-size:12px"><input type="checkbox" id="cb-opt-animal"> 🐕 Animal</label>
+          <label class="cb-opt"><input type="checkbox" id="cb-opt-pmr"> Fauteuil roulant (PMR)</label>
+          <label class="cb-opt"><input type="checkbox" id="cb-opt-animal"> Animal</label>
         </div>
       </div>
-      <div class="fld"><label>👤 Passager(s) transporté(s)</label>
+      <div class="cb-sec">Passagers et arrêts</div>
+      <div class="fld"><label>Passager(s) transporté(s)</label>
         <textarea id="cb-passagers-info" rows="3" maxlength="1000" placeholder="Exemple : Marie Dupont, 06 12 34 56 78&#10;Jean Martin, 06 98 76 54 32"
           style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:12px;outline:none;resize:vertical;line-height:1.6"></textarea>
-        <div style="font-size:10px;color:var(--muted2);margin-top:4px">Indiquez le nom de la personne transportée et son numéro de téléphone (une ligne par passager).</div>
+        <div style="font-size:12px;color:#5f6368;margin-top:4px">Indiquez le nom de la personne transportée et son numéro de téléphone (une ligne par passager).</div>
       </div>
       <!-- #1 Réserver pour quelqu'un d'autre -->
-      <div class="fld" style="background:rgba(255,255,255,0.03);border:1px solid var(--border);border-radius:var(--r-xs);padding:10px 12px">
-        <label style="display:flex;align-items:center;gap:8px;margin:0;cursor:pointer;font-size:12px">
-          <input type="checkbox" id="cb-other-toggle" onchange="cbToggleOther(this.checked)" style="width:16px;height:16px;flex-shrink:0"> 👤 Je réserve pour quelqu'un d'autre
+      <div class="fld" style="background:#f7f8fb;border:1px solid #e1e3ea;border-radius:10px;padding:4px 12px">
+        <label style="display:flex;align-items:center;gap:10px;margin:0;cursor:pointer;font-size:13px;font-weight:600;color:#111;min-height:44px;text-transform:none;letter-spacing:0">
+          <input type="checkbox" id="cb-other-toggle" onchange="cbToggleOther(this.checked)" style="width:18px;height:18px;flex-shrink:0"> Je réserve pour quelqu'un d'autre
         </label>
-        <div id="cb-other-fields" style="display:none;margin-top:10px">
+        <div id="cb-other-fields" style="display:none;margin:6px 0 8px">
           <div class="fg2" style="gap:10px">
             <div class="fld" style="margin:0"><label>Nom du passager</label><input type="text" id="cb-other-nom" maxlength="80" placeholder="Nom complet" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:13px;outline:none"></div>
             <div class="fld" style="margin:0"><label>Téléphone passager</label><input type="tel" id="cb-other-tel" maxlength="30" placeholder="06 12 34 56 78" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:13px;outline:none"></div>
           </div>
-          <div style="font-size:10px;color:var(--muted2);margin-top:4px">Le chauffeur contactera cette personne, pas le titulaire du compte.</div>
+          <div style="font-size:12px;color:#5f6368;margin-top:4px">Le chauffeur contactera cette personne, pas le titulaire du compte.</div>
         </div>
       </div>
 
       <!-- #3 Arrêts intermédiaires -->
       <div class="fld">
-        <label>🛑 Arrêts intermédiaires (optionnel)</label>
+        <label>Arrêts intermédiaires (optionnel)</label>
         <div id="cb-etapes-list" style="display:flex;flex-direction:column;gap:6px"></div>
-        <button type="button" id="cb-etape-add" onclick="cbAddEtape()" style="margin-top:6px;background:var(--card2);border:1px dashed var(--border2);border-radius:8px;padding:9px;color:var(--white2);font-size:12px;cursor:pointer;width:100%">➕ Ajouter un arrêt</button>
+        <button type="button" id="cb-etape-add" onclick="cbAddEtape()" style="margin-top:6px;background:#fff;border:1px dashed #9aa1ad;border-radius:10px;min-height:44px;padding:0 12px;color:#111;font-size:13px;font-weight:700;cursor:pointer;width:100%"><i class="fas fa-plus" aria-hidden="true" style="margin-right:6px"></i>Ajouter un arrêt</button>
       </div>
 
       <!-- #5 Code promo -->
-      <div class="fld"><label>🎟️ Code promo (optionnel)</label>
+      <div class="cb-sec">Compléments</div>
+      <div class="fld"><label>Code promo (optionnel)</label>
         <input type="text" id="cb-promo" maxlength="40" placeholder="Entrez votre code" onchange="cbApplyPromo()" onblur="cbApplyPromo()" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:13px;outline:none;text-transform:uppercase">
         <div id="cb-promo-res" style="font-size:11px;margin-top:4px;min-height:14px"></div>
       </div>
@@ -2615,9 +2646,9 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
           style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:12px;outline:none;resize:none"></textarea>
       </div>
       <input type="hidden" id="cb-pax-notes" value="">
-      <div class="fld" style="display:flex;align-items:center;gap:8px;background:rgba(200,169,110,0.08);border:1px solid rgba(200,169,110,0.3);border-radius:var(--r-xs);padding:10px 12px">
-        <input type="checkbox" id="cb-immediate" style="width:16px;height:16px;flex-shrink:0">
-        <label for="cb-immediate" style="margin:0;font-size:12px;cursor:pointer">🚀 J'ai besoin d'un chauffeur immédiatement — proposer en priorité au chauffeur disponible le plus proche</label>
+      <div class="fld" style="display:flex;align-items:center;gap:10px;background:#fff8ed;border:1px solid #e6c36a;border-radius:10px;padding:10px 12px;min-height:44px">
+        <input type="checkbox" id="cb-immediate" style="width:18px;height:18px;flex-shrink:0">
+        <label for="cb-immediate" style="margin:0;font-size:13px;font-weight:600;color:#111;cursor:pointer;text-transform:none;letter-spacing:0;line-height:1.35">J'ai besoin d'un chauffeur immédiatement — proposer en priorité au chauffeur disponible le plus proche</label>
       </div>
       <input type="hidden" id="cb-paiement-ligne" value="">
       <input type="hidden" id="cb-prix-stripe" value="">
@@ -2626,32 +2657,35 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
 
       <!-- Choix du mode de paiement — particuliers uniquement -->
       <div id="cb-paiement-wrap" style="display:none;margin-bottom:14px">
-        <div style="font-size:12px;font-weight:700;color:var(--white2);margin-bottom:8px">💳 Mode de paiement</div>
+        <div class="cb-sec">Mode de paiement</div>
         <div style="display:flex;flex-direction:column;gap:8px">
           <button type="button" onclick="cbSelectPaiement('carte')" id="cb-pm-carte" class="cb-pm-btn" style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px;background:var(--card2);border:2px solid var(--border);border-radius:10px;color:var(--white);cursor:pointer;text-align:left">
-            <span style="display:flex;align-items:center;gap:10px"><span style="font-size:18px">💳</span><span><span style="font-size:13px;font-weight:700;display:block">Carte bancaire en ligne</span><span style="font-size:11px;color:var(--muted)">Paiement sécurisé Stripe · immédiat</span></span></span>
+            <span style="display:flex;align-items:center;gap:10px"><span style="font-size:18px;width:24px;text-align:center;color:#374151"><i class="fas fa-credit-card" aria-hidden="true"></i></span><span><span style="font-size:14px;font-weight:700;display:block">Carte bancaire en ligne</span><span style="font-size:12px;color:#5f6368">Paiement sécurisé Stripe · immédiat</span></span></span>
             <span class="cb-pm-check" style="font-size:16px;color:var(--gold);opacity:0">✓</span>
           </button>
           <button type="button" onclick="cbSelectPaiement('paypal')" id="cb-pm-paypal" class="cb-pm-btn" style="display:none;align-items:center;justify-content:space-between;padding:12px 14px;background:var(--card2);border:2px solid var(--border);border-radius:10px;color:var(--white);cursor:pointer;text-align:left">
-            <span style="display:flex;align-items:center;gap:10px"><span style="font-size:18px">🅿️</span><span><span style="font-size:13px;font-weight:700;display:block">PayPal</span><span style="font-size:11px;color:var(--muted)">Payer avec votre compte PayPal</span></span></span>
+            <span style="display:flex;align-items:center;gap:10px"><span style="font-size:18px;width:24px;text-align:center;color:#374151"><i class="fab fa-paypal" aria-hidden="true"></i></span><span><span style="font-size:14px;font-weight:700;display:block">PayPal</span><span style="font-size:12px;color:#5f6368">Payer avec votre compte PayPal</span></span></span>
             <span class="cb-pm-check" style="font-size:16px;color:var(--gold);opacity:0">✓</span>
           </button>
           <button type="button" onclick="cbSelectPaiement('onboard')" id="cb-pm-onboard" class="cb-pm-btn" style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px;background:var(--card2);border:2px solid var(--gold);border-radius:10px;color:var(--white);cursor:pointer;text-align:left">
-            <span style="display:flex;align-items:center;gap:10px"><span style="font-size:18px">🚗</span><span><span style="font-size:13px;font-weight:700;display:block">Paiement à bord</span><span style="font-size:11px;color:var(--muted)">Espèces ou carte auprès du chauffeur</span></span></span>
+            <span style="display:flex;align-items:center;gap:10px"><span style="font-size:18px;width:24px;text-align:center;color:#374151"><i class="fas fa-car-side" aria-hidden="true"></i></span><span><span style="font-size:14px;font-weight:700;display:block">Paiement à bord</span><span style="font-size:12px;color:#5f6368">Espèces ou carte auprès du chauffeur</span></span></span>
             <span class="cb-pm-check" style="font-size:16px;color:var(--gold);opacity:1">✓</span>
           </button>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
-          <div style="font-size:12px;color:var(--muted)">Montant à régler</div>
+          <div style="font-size:13px;font-weight:700;color:#374151">Montant à régler</div>
           <div id="cb-final-prix" style="font-size:22px;font-weight:800;color:var(--gold)">—</div>
         </div>
       </div>
 
-      <div id="cb-err-step2" style="color:#ef4444;font-size:12px;min-height:16px;margin-bottom:8px"></div>
-      <button id="cb-submit-btn" onclick="submitClientBooking()" style="width:100%;padding:14px;background:var(--gold);color:var(--black);border:none;border-radius:12px;font-size:15px;font-weight:700;font-family:'Inter',sans-serif;cursor:pointer">
-        <i class="fas fa-paper-plane" style="margin-right:6px"></i> <span id="cb-submit-label">Envoyer la demande</span>
+      </div>
+      <div class="cb-pied">
+      <div id="cb-err-step2" role="alert" style="color:#b91c1c;font-size:13px;font-weight:600"></div>
+      <button id="cb-submit-btn" class="cb-principal" onclick="submitClientBooking()">
+        <i class="fas fa-paper-plane" aria-hidden="true" style="margin-right:6px"></i> <span id="cb-submit-label">Envoyer la demande</span>
       </button>
-      <div style="text-align:center;font-size:11px;color:var(--muted);margin-top:8px">Prix fixe garanti · Pas de surcharge</div>
+      <div style="text-align:center;font-size:12px;color:#5f6368;margin-top:8px">Prix fixe garanti · Pas de surcharge</div>
+      </div>
     </div>
 
   </div>
