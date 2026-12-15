@@ -286,6 +286,43 @@ function clearLoginAttempts(identifier) {
   } catch (e) {}
 }
 
+// ── INTÉGRITÉ DES BIBLIOTHÈQUES EXTERNES (15/12/2026) ──
+// Empreinte attendue de chaque fichier chargé depuis un site tiers. Si le fichier
+// reçu ne correspond pas (site tiers piraté, fichier modifié en route), le
+// navigateur refuse de l'exécuter. Changer de version = changer l'empreinte ici.
+const SRI_EXTERNES = {
+  'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js': 'sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw',
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js': 'sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI',
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js': 'sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e',
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js': 'sha384-SnzOobpRMLXZ52iJvZm/C0fYw0OQemTXzTjIsdsfMcrCtCEe9qgzxTd3RSklO5x2',
+  'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js': 'sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH',
+  'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css': 'sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H',
+  'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css': 'sha384-t1nt8BQoYMLFN5p42tRAtuAAFQaCQODekUVeKKZrEnEyp4H2R0RHFz0KWpmj7i8g'
+};
+// Tout <script src> ou <link href> créé par le code vers une de ces adresses
+// reçoit automatiquement son empreinte (un seul endroit pour tous les chargements).
+(function(){
+  try {
+    const poser = function(proto, prop) {
+      const d = Object.getOwnPropertyDescriptor(proto, prop); if (!d || !d.set || !d.configurable) return;
+      Object.defineProperty(proto, prop, { configurable: true, enumerable: d.enumerable, get: d.get, set: function(v) {
+        try { const h = Object.prototype.hasOwnProperty.call(SRI_EXTERNES, String(v)) ? SRI_EXTERNES[String(v)] : ''; if (h) { this.integrity = h; this.crossOrigin = 'anonymous'; } } catch (e) {}
+        d.set.call(this, v);
+      } });
+    };
+    poser(HTMLScriptElement.prototype, 'src'); poser(HTMLLinkElement.prototype, 'href');
+  } catch (e) {}
+})();
+// Contrôle d'un fichier téléchargé puis exécuté par le code (bibliothèques PDF).
+async function sriVerifier(url, blob) {
+  const h = Object.prototype.hasOwnProperty.call(SRI_EXTERNES, url) ? SRI_EXTERNES[url] : ''; if (!h) return true;
+  try {
+    const d = new Uint8Array(await crypto.subtle.digest('SHA-384', await blob.arrayBuffer()));
+    let s = ''; for (let i = 0; i < d.length; i++) s += String.fromCharCode(d[i]);
+    return ('sha384-' + btoa(s)) === h;
+  } catch (e) { return false; }
+}
+
 // ── IMPORTS DE FICHIERS ET CHAMPS LIBRES (durcis le 15/12/2026) ──
 const IMPORT_MAX_OCTETS = 5 * 1024 * 1024, IMPORT_MAX_LIGNES = 5000, IMPORT_MAX_COLONNES = 80, IMPORT_MAX_CELLULE = 500;
 // Refuse un fichier trop gros ou d'un autre type. Renvoie '' si accepté, sinon le message.
@@ -862,7 +899,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-15-b1';
+const APP_JEU = '2026-12-15-c1';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -6247,7 +6284,9 @@ async function ctrlFetch(url) {
 }
 async function ctrlScript(url, nomGlobal) {
   if (window[nomGlobal]) return window[nomGlobal];
-  const txt = await (await ctrlFetch(url)).text();
+  const fichier = await ctrlFetch(url);
+  if (!(await sriVerifier(url, fichier))) { try { const c = await caches.open(CTRL_CACHE); await c.delete(url); } catch (e) {} try { logSecurityEvent('bibliotheque_modifiee', { url: String(url).slice(0, 200) }); } catch (e) {} throw new Error('Bibliothèque ' + nomGlobal + ' refusée (fichier modifié)'); }
+  const txt = await fichier.text();
   const s = document.createElement('script'); s.textContent = txt; document.head.appendChild(s);
   if (!window[nomGlobal]) throw new Error('Bibliothèque ' + nomGlobal + ' indisponible');
   return window[nomGlobal];
@@ -6256,6 +6295,7 @@ async function ctrlPdfjs() {
   const lib = await ctrlScript(CTRL_LIBS.pdfjs, 'pdfjsLib');
   if (!window._ctrlWorkerUrl) {
     const w = await ctrlFetch(CTRL_LIBS.pdfjsWorker);
+    if (!(await sriVerifier(CTRL_LIBS.pdfjsWorker, w))) { try { const c = await caches.open(CTRL_CACHE); await c.delete(CTRL_LIBS.pdfjsWorker); } catch (e) {} throw new Error('Bibliothèque PDF refusée (fichier modifié)'); }
     window._ctrlWorkerUrl = URL.createObjectURL(new Blob([await w.text()], { type: 'application/javascript' }));
     lib.GlobalWorkerOptions.workerSrc = window._ctrlWorkerUrl;
   }
@@ -6429,7 +6469,7 @@ window.ctrlAfficher = async function(i) {
     }
     if (type === 'pdf') {
       const lib = await ctrlPdfjs();
-      const pdf = await lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
+      const pdf = await lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), isEvalSupported: false }).promise;
       zone.innerHTML = '';
       const larg = Math.max(280, zone.clientWidth || 320);
       for (let p = 1; p <= Math.min(pdf.numPages, 12); p++) {
@@ -6569,7 +6609,7 @@ window.ctrlPdfComplet = async function() {
     const zone = document.getElementById('ctrl-pdf-pages'); if (!zone) return;
     try {
       const lib = await ctrlPdfjs();
-      const pdf = await lib.getDocument({ data: r.octets.slice(0) }).promise;
+      const pdf = await lib.getDocument({ data: r.octets.slice(0), isEvalSupported: false }).promise;
       const larg = Math.min(900, Math.max(280, (zone.clientWidth || 340) - 20));
       for (let p = 1; p <= pdf.numPages; p++) {
         if (!document.getElementById('ctrl-pdf-pages')) return;
