@@ -901,7 +901,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-16-c11';
+const APP_JEU = '2026-12-16-c12';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -2376,14 +2376,14 @@ async function rolesChauffeursReparer() {
     }
     // Chauffeur archivé (15/12/2026) : tant qu'il garde le rôle « chauffeur », son
     // compte peut encore interroger la base directement. On retire ce rôle quand
-    // TOUTES les fiches de ce compte sont archivées. Seul le rôle « chauffeur »
+    // TOUTES les fiches de ce compte sont archivées ou bloquées. Seul le rôle « chauffeur »
     // est retiré, jamais un autre. À la réactivation, le rôle est redonné
     // ci-dessus (compte actif sans rôle).
     const etat = {};
     (D.chauffeurs || []).forEach(function(c){
       if (!c || typeof c.uid !== 'string' || !/^[A-Za-z0-9]{20,40}$/.test(c.uid)) return;
       if (etat[c.uid] === undefined) etat[c.uid] = true;
-      if (!c.archived) etat[c.uid] = false;
+      if (!c.archived && !c.blocked) etat[c.uid] = false;   // bloqué = traité comme archivé (16/12/2026)
     });
     for (const u of Object.keys(etat)) {
       if (etat[u] !== true || roles[u] !== 'chauffeur') continue;
@@ -5837,6 +5837,8 @@ window.saveChauffeur = async function() {
     });
     await addLog(detail ? `Chauffeur modifié : ${prenom} — ${detail}` : `Chauffeur modifié : ${prenom} (aucun changement)`);
     await loadAll();
+    // Blocage ou déblocage : le rôle du compte est retiré ou rendu tout de suite.
+    try { if(avant && !!avant.blocked !== !!data.blocked) { _rolesChReparesAt = 0; await rolesChauffeursReparer(); } } catch(e) {}
     showToast('Chauffeur mis à jour ✓');
   } else {
     data.statut = 'disponible'; data.createdAt = new Date().toISOString();
@@ -13379,7 +13381,7 @@ function closeMo(n){document.getElementById('mo-'+n).classList.remove('on');try{
 window.openMo=openMo;window.closeMo=closeMo;
 // Fenêtre « Nouvelle réservation » du client (16/12/2026, demande de Mustafa) : un appui à côté ne la
 // ferme plus (la saisie était perdue) ; elle ne se ferme qu'avec la croix ou à la fin de la réservation.
-document.querySelectorAll('.mo').forEach(m=>m.addEventListener('click',function(e){if(e.target===this&&this.id!=='mo-client-booking')this.classList.remove('on');}));
+document.querySelectorAll('.mo').forEach(m=>m.addEventListener('click',function(e){if(e.target===this&&this.id!=='mo-client-booking'&&this.id!=='mo-course')this.classList.remove('on');}));
 
 function showToast(msg,type){
   const t=document.getElementById('toast'),tm=document.getElementById('toast-msg');
