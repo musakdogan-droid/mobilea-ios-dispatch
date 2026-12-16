@@ -46,7 +46,7 @@ function histoSuiviEtapes(c) {
     let par = '';
     if (s[0] === 'ouverteLe') par = c.ouvertePar || '';
     else if (['heureAcceptee', 'heureEnRoute', 'heureSurPlace', 'heureOnboard', 'heureDepose', 'heureTerminee'].indexOf(s[0]) >= 0) par = c.accepteePar || c.chauffeur || '';
-    else if (s[0] === 'createdAt') par = c.createdBy || c.creePar || (c.source === 'logipax' ? 'LogiPax' : '');
+    else if (s[0] === 'createdAt') par = c.auteurNom || c.createdBy || c.creePar || (c.source === 'logipax' ? 'LogiPax' : '');
     out.push({ t: t, at: new Date(t).toISOString(), ico: s[1], text: s[2], by: par, suivi: true });
   });
   return out;
@@ -72,11 +72,39 @@ function histoFilHtml(fil) {
       + '</div>';
   }).join('') + '</div>';
 }
+// Qui a saisi la réservation (16/12/2026). Depuis cette date le nom est enregistré
+// sur le transfert ; pour les anciens, on le retrouve quand c'est possible
+// (action de création de l'historique, espace client, LogiPax, gérant, chauffeur).
+const AUTEUR_ROLES = { admin: 'Admin', dispatch: 'Dispatch', gerant: 'Gérant', chauffeur: 'Chauffeur', client: 'Client', partenaire: 'Partenaire', securite: 'Agent sécurité' };
+function auteurTransfert(c, logs) {
+  if (!c) return null;
+  if (c.auteurNom) return { nom: String(c.auteurNom), role: AUTEUR_ROLES[c.auteurRole] || '', quand: c.auteurLe || c.createdAt || '' };
+  const cre = (logs || []).filter(function(l){ return l && l.by && /^➕/.test(l.text || '') && histoLogCourses(l).indexOf(c._id) >= 0; })
+    .sort(function(a, b){ return histoTemps(a.at) - histoTemps(b.at); })[0];
+  if (cre) return { nom: String(cre.by), role: '', quand: cre.at || '' };
+  if (c.createdByClient) return { nom: String(c.createdByClient), role: 'Client (espace client)', quand: c.createdAt || '' };
+  if (c.source === 'logipax') return { nom: 'LogiPax', role: 'import automatique', quand: c.createdAt || '' };
+  if (c.creePar === 'gerant') return { nom: 'Gérant', role: '', quand: c.createdAt || '' };
+  if (c.creePar === 'chauffeur') return { nom: String(c.chauffeur || 'Chauffeur'), role: 'Chauffeur', quand: c.createdAt || '' };
+  return null;
+}
+window.auteurTransfert = auteurTransfert;
+function auteurTransfertHtml(c) {
+  // Visible seulement par l'admin et le dispatch.
+  try { if (['admin', 'dispatch'].indexOf(SESSION.role) < 0) return ''; } catch (e) { return ''; }
+  let a = null;
+  try { a = auteurTransfert(c, D.logs || []); } catch (e) {}
+  const base = '<div id="cd-auteur" style="font-size:13px;color:#1a1a1a;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid #ececec">✍️ Réservation saisie par : ';
+  if (!a) return base + '<span style="color:#8a8a8a">non enregistré pour ce transfert</span></div>';
+  return base + '<strong>' + E(a.nom) + '</strong>' + (a.role ? ' <span style="color:#6b7280">· ' + E(a.role) + '</span>' : '')
+    + (histoTemps(a.quand) ? ' <span style="color:#6b7280">· ' + fdt(a.quand) + '</span>' : '') + '</div>';
+}
 // Bloc « Historique & suivi » de la fiche d'un transfert (staff).
 function histoTransfertHtml(c) {
   try {
     const fil = histoFilTransfert(c._id, c, D.logs || []);
     return '<div style="margin-top:18px;padding:14px 16px;background:#fafafa;border-radius:14px;border:1px solid #ececec">'
+      + auteurTransfertHtml(c)
       + '<div style="font-size:11px;font-weight:700;color:#8a8a8a;letter-spacing:0.5px;text-transform:uppercase;margin-bottom:8px">🕘 Historique &amp; suivi du transfert</div>'
       + '<div style="color:#1a1a1a">' + histoFilHtml(fil) + '</div>'
       + '<div style="font-size:11px;color:#8a8a8a;margin-top:8px"><span style="color:#2563eb">●</span> action · <span style="color:#16a34a">●</span> suivi</div>'
@@ -198,7 +226,7 @@ function renderHistorique() {
 // ─── bloc d'origine : lignes 25381 à 25488 de app.js (version du 14/12/2026, 14 modules) ───
 // ── GESTION DES CLÉS API PARTENAIRES ────────────────────────────────────────
 // URL de ton Worker API (à mettre à jour après déploiement sur Cloudflare)
-const MOBILEA_API_URL = 'https://mobilea-api.mus-akdogan.workers.dev';
+const MOBILEA_API_URL = 'https://api.mobilea-app.com';
 
 window.generateApiKey = async function() {
   if(SESSION.role!=='admin'){showToast('Accès non autorisé',true);return;}

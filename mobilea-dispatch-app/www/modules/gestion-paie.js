@@ -759,7 +759,7 @@ window.rgEditEmailFrais = function() {
 // Envoi de la dépense par e-mail (worker Cloudflare : vérifie le compte du
 // chauffeur, lit l'adresse enregistrée dans Paramètres, joint la photo).
 // Hors connexion : envoyé automatiquement au retour du réseau.
-const RG_MAIL_URL = 'https://mobilea-rapport-quotidien.mus-akdogan.workers.dev/frais';
+const RG_MAIL_URL = 'https://rapport.mobilea-app.com/frais';
 async function rgFraisMail(base, id, essai) {
   essai = essai || 0;
   const differer = function(){ if (essai >= 30) return; try { queueAction({ id: fbIdLocal(), type: 'appel', path: '_appel', key: 'mailfrais', data: [base, id, essai + 1] }); } catch (e) {} };
