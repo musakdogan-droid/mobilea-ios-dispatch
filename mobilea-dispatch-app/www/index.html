@@ -1,6 +1,11 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
+<script>
+// Ancienne adresse du site : renvoi vers la nouvelle (16/12/2026). Le chemin, les paramètres et l'ancre sont conservés.
+// Ne concerne ni les applications iPhone/Android ni les adresses d'aperçu.
+if (location.hostname === 'mobilea-6tg.pages.dev') { location.replace('https://app.mobilea-app.com' + location.pathname + location.search + location.hash); }
+</script>
 <!-- Tueur automatique de vieux Service Workers (évite "ça mouline" après update) -->
 <script>
 (function(){
