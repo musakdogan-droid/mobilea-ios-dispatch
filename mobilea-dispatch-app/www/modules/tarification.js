@@ -297,7 +297,8 @@ async function cbUpdatePrixUI(prix, distKm, dureeMin, zoneName, zones, horsZone,
   // trajet (et, pour l'Éco d'un partenaire, si l'admin a activé la gamme pour sa société). Si la gamme choisie
   // n'est plus proposée, on revient à la Berline et on recalcule.
   const dispo = {};
-  CB_GAMMES_OPTION.forEach(v => { dispo[v] = cbGammeAutorisee(v) && prixVeh[v] > 0; });
+  const _gcl = !!(SESSION && SESSION.isGClient);    // client d'un gérant : pas de prix, les gammes sont toujours proposées
+  CB_GAMMES_OPTION.forEach(v => { dispo[v] = cbGammeAutorisee(v) && (_gcl || prixVeh[v] > 0); });
   cbGammesAfficher(dispo);
   if(CB_GAMMES_OPTION.includes(cbCurrentVeh) && !dispo[cbCurrentVeh]) {
     cbCurrentVeh = 'berline';
@@ -374,10 +375,12 @@ function cbDrawRoute(dep, arr) {
 const CB_GAMMES = ['eco','berline','van','sprinter','classes','limousine'];
 const CB_GAMMES_OPTION = ['eco','classes','limousine'];
 // La gamme Éco est proposée : à tout client particulier ; à un partenaire seulement si l'admin l'a activée
-// pour sa société (grille tarifaire → « Gamme ÉCO proposée à ce partenaire ») ; pas aux clients des gérants.
+// pour sa société (grille tarifaire → « Gamme ÉCO proposée à ce partenaire ») ; au client d'un gérant toujours
+// (c17, 16/12/2026 : les gammes valent aussi pour les gérants et leurs clients — sans prix affiché).
 function cbEcoAutorisee() {
   try {
-    if(!SESSION || SESSION.role !== 'client' || SESSION.isGClient || SESSION.isSecurite) return false;
+    if(!SESSION || SESSION.role !== 'client' || SESSION.isSecurite) return false;
+    if(SESSION.isGClient) return true;
     const _hasSoc = !!(SESSION.societe && String(SESSION.societe).trim());
     const isPartner = window._clientType === 'partner' || SESSION.type === 'partner' || _hasSoc;
     if(!isPartner) return true;
@@ -386,10 +389,11 @@ function cbEcoAutorisee() {
   } catch(e) { return false; }
 }
 window.cbEcoAutorisee = cbEcoAutorisee;
-// Classe S et Limousine : proposées aux clients particuliers et aux partenaires dès qu'un prix existe.
+// Classe S et Limousine : proposées aux clients particuliers et aux partenaires dès qu'un prix existe ; aux
+// clients des gérants toujours (c17).
 function cbGammeAutorisee(v) {
   if(v === 'eco') return cbEcoAutorisee();
-  try { return !!(SESSION && SESSION.role === 'client' && !SESSION.isGClient && !SESSION.isSecurite); } catch(e) { return false; }
+  try { return !!(SESSION && SESSION.role === 'client' && !SESSION.isSecurite); } catch(e) { return false; }
 }
 window.cbGammeAutorisee = cbGammeAutorisee;
 function cbNomGamme(v) { return ({ eco:'La gamme Éco', classes:'La Classe S', limousine:'La limousine' })[v] || ('Une ' + v); }
@@ -406,7 +410,7 @@ function cbGammesAfficher(dispo) {
 // Note sous les cartes : « Sprinter : à réserver au moins 48 h à l'avance. »
 function cbDelaiNote() {
   const n = document.getElementById('cb-delai-note'); if(!n) return;
-  const h = (SESSION && SESSION.isGClient) ? 0 : resaDelaiH(cbCurrentVeh);
+  const h = resaDelaiH(cbCurrentVeh);
   if(!h) { n.style.display = 'none'; return; }
   const t = document.getElementById('cb-delai-note-txt');
   if(t) t.textContent = (RESA_GAMMES_NOM[cbCurrentVeh] || cbCurrentVeh) + ' : à réserver au moins ' + resaDelaiTexte(h) + ' à l\'avance.';
@@ -480,7 +484,7 @@ window.cbStep2 = function() {
   document.getElementById('cb-dt').setAttribute('min', nowStr);
   // Gamme à délai (Sprinter, Classe S, Limousine) : première date possible = maintenant + le délai réglé par
   // l'admin. +10 min de marge, le temps de finir la saisie.
-  const _sprinter48 = !(SESSION && SESSION.isGClient) && resaDelaiH(cbCurrentVeh) > 0;
+  const _sprinter48 = resaDelaiH(cbCurrentVeh) > 0;
   if(_sprinter48) {
     try {
       const m = resaDateMin(cbCurrentVeh); m.setMinutes(m.getMinutes() + 10 - m.getTimezoneOffset());

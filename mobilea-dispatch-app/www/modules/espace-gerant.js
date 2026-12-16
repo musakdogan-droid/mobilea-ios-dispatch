@@ -916,6 +916,10 @@ window.gerantCreerTransfert = async function(mode){
   if(!dep || !arr){ showToast('Départ et arrivée obligatoires', true); return; }
   if(!dt){ showToast('Date et heure obligatoires', true); return; }
   if(!client) client = (dep.split(',')[0]||'Course');
+  // Délai minimum de réservation par gamme (Sprinter, Classe S, Limousine — réglé par l'admin) : vaut aussi pour
+  // l'espace gérant depuis le 16/12/2026 (c17). Un transfert passé, saisi après coup, n'est pas concerné.
+  try { await resaDelaisCharger(); } catch(e){}
+  try { if(resaRefuse(veh, dt, null, true)) { showToast(resaMessage(veh, false), true); return; } } catch(e){}
 
   // Donneur d'ordre = la société du gérant qui crée le transfert. C'est à LUI
   // que le chauffeur qui réalise la course devra facturer (et non à MOBILEA),

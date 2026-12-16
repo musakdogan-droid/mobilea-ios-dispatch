@@ -1006,6 +1006,185 @@ window.clRecBook = function(i){
 
 // ─── bloc d'origine : lignes 18527 à 18603 de app.js (version du 14/12/2026, 14 modules) ───
 // ── MODIFIER UNE RÉSERVATION CLIENT ──────────────────────────────────────
+// 16/12/2026 (c17, demande de Mustafa) : quand le client change le VÉHICULE ou le TRAJET, le PRIX EST RECALCULÉ
+// avec les mêmes tarifs qu'une nouvelle réservation (zones fixes, sinon tarif au km), montré avant
+// l'enregistrement, puis enregistré. Avant, le véhicule changeait et le prix restait celui de l'ancien véhicule.
+//  - Seuls la date, les passagers, le vol ou les notes changent : le prix n'est pas touché.
+//  - Réservation déjà payée en ligne : le véhicule et le trajet ne se changent plus ici si le prix bouge (le
+//    montant payé ne correspondrait plus) ; le client contacte MOBILEA. Le reste se modifie toujours.
+//  - Code promo : la remise suit le nouveau prix.
+//  - La part du chauffeur ne peut pas être écrite par un client (règle de la base) : elle ne bouge pas. Le
+//    dispatch est prévenu et la fiche du transfert montre l'ancien et le nouveau prix (« Modifiée par le client »).
+//  - Adresse changée : les coordonnées GPS de la course sont refaites (sinon la navigation du chauffeur partait
+//    vers l'ancienne adresse).
+const EB = { seq: 0, minuteur: null, vu: null };
+const EB_NOMS = { eco:'Éco', berline:'Berline', van:'Van', sprinter:'Sprinter', classes:'Classe S', limousine:'Limousine', bus:'Bus', pmr:'Van PMR' };
+function ebEur(p) {
+  p = parseFloat(p) || 0;
+  return p > 0 ? new Intl.NumberFormat('fr-FR', { style:'currency', currency:'EUR', minimumFractionDigits:0, maximumFractionDigits:2 }).format(p) : '—';
+}
+function ebNorm(s) { return String(s || '').trim().toLowerCase().replace(/\s+/g, ' '); }
+function ebCle(dep, arr, veh) { return ebNorm(dep) + '|' + ebNorm(arr) + '|' + veh; }
+function ebPayee(c) {
+  if (!c) return false;
+  try { if (typeof stripeCoursePayee === 'function' && stripeCoursePayee(c)) return true; } catch (e) {}
+  return c.statut === 'payee' || c.paye === true || c.payee === true || ['paye', 'payé', 'en_ligne'].indexOf(c.paiement_statut) >= 0;
+}
+// Distance par la route (km) : Google si disponible, sinon estimation (vol d'oiseau × 1,3) — comme la fenêtre de réservation.
+function ebDistanceKm(dep, arr) {
+  return new Promise(function (ok) {
+    let fini = false;
+    const rendre = function (km) { if (!fini) { fini = true; ok(km > 0 ? km : 0); } };
+    const secours = async function () {
+      try {
+        const cs = await Promise.all([geocodeAddress(dep), geocodeAddress(arr)]);
+        const c1 = cs[0], c2 = cs[1];
+        if (!c1 || !c2) { rendre(0); return; }
+        const R = 6371, rad = function (x) { return x * Math.PI / 180; };
+        const dLat = rad(c2.lat - c1.lat), dLng = rad(c2.lng - c1.lng);
+        const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(c1.lat)) * Math.cos(rad(c2.lat)) * Math.sin(dLng / 2) ** 2;
+        rendre(Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) * 1.3));
+      } catch (e) { rendre(0); }
+    };
+    try {
+      const pret = (typeof google !== 'undefined') && google.maps && typeof google.maps.DistanceMatrixService === 'function';
+      if (!pret) { secours(); return; }
+      setTimeout(function () { if (!fini) secours(); }, 6000);        // Google muet : on n'attend pas indéfiniment
+      new google.maps.DistanceMatrixService().getDistanceMatrix({
+        origins: [dep], destinations: [arr], travelMode: google.maps.TravelMode.DRIVING,
+        unitSystem: google.maps.UnitSystem.METRIC, language: 'fr'
+      }, function (res, status) {
+        try {
+          const el = (status === 'OK' && res && res.rows && res.rows[0]) ? res.rows[0].elements[0] : null;
+          if (el && el.status === 'OK') { rendre(el.distance.value / 1000); return; }
+        } catch (e) {}
+        secours();
+      });
+    } catch (e) { secours(); }
+  });
+}
+// Prix de la réservation telle qu'elle est saisie dans la fenêtre. Renvoie
+// { change, ok, raison, avant, brut, remise, prix, zone, km } — change:false = ni le véhicule ni le trajet n'ont changé ;
+// raison (si ok:false) : 'gamme' = véhicule non proposé à ce compte, 'tarif' = pas de prix pour ce véhicule sur ce
+// trajet, 'distance' = trajet hors zone dont la distance n'a pas pu être calculée (adresse introuvable).
+async function ebCalculer(c, dep, arr, veh) {
+  const avant = parseFloat(c.prix) || 0;
+  if (ebNorm(dep) === ebNorm(c.depart) && ebNorm(arr) === ebNorm(c.arrivee) && veh === (c.vehicule || 'berline')) {
+    return { change: false, ok: true, avant: avant, prix: avant, brut: avant, remise: 0, zone: '', km: 0 };
+  }
+  const rien = { change: true, ok: false, raison: 'gamme', avant: avant, prix: 0, brut: 0, remise: 0, zone: '', km: 0 };
+  // Seulement les gammes de la fenêtre de réservation, et seulement celles proposées à ce compte.
+  if (CB_GAMMES.indexOf(veh) < 0) return rien;
+  if (CB_GAMMES_OPTION.indexOf(veh) >= 0 && !cbGammeAutorisee(veh)) return rien;
+  const tz = await Promise.all([getZones(), getHorsZone()]);
+  const zones = tz[0], hz = tz[1];
+  let brut = 0, zone = '', km = 0, raison = 'tarif';
+  // 1) Tarif de la société (compte rattaché à une société), comme à la réservation.
+  const soc = (SESSION && SESSION.societe && String(SESSION.societe).trim()) ? SESSION.societe : '';
+  if (soc && typeof computeClientPriceForBooking === 'function') {
+    try { brut = parseFloat(await computeClientPriceForBooking(soc, veh, dep, arr)) || 0; } catch (e) { brut = 0; }
+    if (brut) zone = 'Tarif société';
+  }
+  // 2) Zone fixe, sinon tarif au km.
+  if (!brut) {
+    const m = matchZone(zones, dep, arr);
+    if (m) { brut = parseFloat(m.zone[veh]) || 0; zone = m.zone.nom || ''; }
+    else {
+      km = await ebDistanceKm(dep, arr);
+      if (!(km > 0)) raison = 'distance';
+      if (km > 0) {
+        // Majoration nuit / week-end : même règle que « Nouvelle réservation » (heure de la demande).
+        const n = new Date(), nuit = n.getHours() < 7 || n.getHours() >= 21 || n.getDay() === 0 || n.getDay() === 6;
+        brut = parseFloat(calcPrixVeh(veh, zones, hz, dep, arr, km, nuit).prix) || 0;
+      }
+    }
+  }
+  // 3) Code promo de la réservation : la remise suit le nouveau prix (code toujours valable), sinon la remise
+  //    déjà accordée est conservée telle quelle.
+  let remise = 0;
+  if (brut > 0 && (parseFloat(c.remisePromo) || 0) > 0) {
+    remise = parseFloat(c.remisePromo) || 0;
+    try {
+      const p = c.codePromo ? await promoVerifier(c.codePromo) : null;
+      if (p && p.actif !== false && (parseFloat(p.valeur) || 0) > 0) remise = (p.type === 'pct') ? brut * (parseFloat(p.valeur) / 100) : parseFloat(p.valeur);
+    } catch (e) {}
+    remise = Math.round(Math.max(0, Math.min(remise, brut)));
+  }
+  return { change: true, ok: brut > 0, raison: (brut > 0 ? '' : raison), avant: avant, brut: brut, remise: remise, prix: Math.max(0, brut - remise), zone: zone, km: km };
+}
+function ebRefus(r) {
+  if (r && r.raison === 'distance') return gphT('Le prix n\'a pas pu être calculé pour ce trajet. Vérifiez l\'adresse ou contactez MOBILEA.', 'The price could not be calculated for this trip. Check the address or contact MOBILEA.');
+  return gphT('Ce véhicule n\'est pas proposé pour ce trajet. Choisissez un autre véhicule ou contactez MOBILEA.', 'This vehicle is not available for this trip. Choose another vehicle or contact MOBILEA.');
+}
+// Encadré « Prix de la réservation » de la fenêtre. Renvoie l'état affiché.
+function ebMontrer(c, r, dep, arr, veh) {
+  const box = document.getElementById('edit-prix-box'), val = document.getElementById('edit-prix-val'), inf = document.getElementById('edit-prix-info');
+  if (!box || !val || !inf) return '';
+  const ton = function (etat) {
+    box.dataset.etat = etat; box.style.display = 'block';
+    box.style.borderColor = etat === 'nouveau' ? 'var(--gold)' : ((etat === 'indispo' || etat === 'payee') ? '#ef4444' : 'var(--border2)');
+    inf.style.color = (etat === 'indispo' || etat === 'payee') ? '#ef4444' : 'var(--muted)';
+    return etat;
+  };
+  if (!r) { val.textContent = '…'; inf.textContent = gphT('Calcul du prix…', 'Calculating the price…'); return ton('calcul'); }
+  if (!r.change) {
+    EB.vu = null;
+    if (!(r.avant > 0)) { box.style.display = 'none'; box.dataset.etat = 'sans'; return 'sans'; }
+    val.textContent = ebEur(r.avant); inf.textContent = '';
+    return ton('inchange');
+  }
+  if (!r.ok) {
+    EB.vu = null; val.textContent = '—';
+    inf.textContent = ebRefus(r);
+    return ton('indispo');
+  }
+  if (ebPayee(c) && Math.abs(r.prix - r.avant) > 0.005) {
+    EB.vu = null; val.textContent = ebEur(r.avant);
+    inf.textContent = gphT('Réservation déjà payée en ligne : pour changer le véhicule ou le trajet, contactez MOBILEA.', 'This booking is already paid online: to change the vehicle or the trip, please contact MOBILEA.');
+    return ton('payee');
+  }
+  EB.vu = { cle: ebCle(dep, arr, veh), prix: r.prix };
+  val.textContent = ebEur(r.prix);
+  let t = '';
+  if (Math.abs(r.prix - r.avant) > 0.005) t = (r.avant > 0) ? (gphT('Nouveau prix — au lieu de ', 'New price — instead of ') + ebEur(r.avant)) : gphT('Nouveau prix', 'New price');
+  else t = gphT('Prix inchangé', 'Price unchanged');
+  if (r.remise > 0) t += gphT(' · remise code promo de ', ' · promo discount of ') + ebEur(r.remise) + gphT(' déduite', ' included');
+  inf.textContent = t;
+  return ton('nouveau');
+}
+// Recalcul affiché pendant la saisie (véhicule changé : tout de suite ; adresse tapée : après une courte pause).
+async function ebApercuFaire() {
+  const id = (document.getElementById('edit-course-id') || {}).value;
+  const c = (D.courses || []).find(function (x) { return x._id === id; });
+  if (!c) return;
+  const dep = (document.getElementById('edit-dep').value || '').trim(), arr = (document.getElementById('edit-arr').value || '').trim();
+  const veh = document.getElementById('edit-veh').value;
+  const seq = ++EB.seq;
+  if (!dep || !arr) return;
+  const inchange = ebNorm(dep) === ebNorm(c.depart) && ebNorm(arr) === ebNorm(c.arrivee) && veh === (c.vehicule || 'berline');
+  if (!inchange) ebMontrer(c, null);
+  let r = null;
+  try { r = await ebCalculer(c, dep, arr, veh); } catch (e) { r = null; }
+  if (seq !== EB.seq) return;                 // une saisie plus récente a pris le relais
+  if (!r) { const box = document.getElementById('edit-prix-box'); if (box) { box.style.display = 'none'; box.dataset.etat = 'sans'; } EB.vu = null; return; }
+  ebMontrer(c, r, dep, arr, veh);
+  try { const er = document.getElementById('edit-err'); if (er && er.dataset.prix === '1') { er.textContent = ''; er.dataset.prix = ''; } } catch (e) {}
+}
+window.ebApercu = function (toutDeSuite) {
+  clearTimeout(EB.minuteur);
+  EB.minuteur = setTimeout(function () { ebApercuFaire(); }, toutDeSuite ? 0 : 800);
+};
+// Coordonnées d'une adresse de la fenêtre : celles de l'adresse choisie dans la liste Google, sinon géocodage.
+async function ebCoord(idChamp, adresse) {
+  try {
+    const el = document.getElementById(idChamp);
+    const la = el ? parseFloat(el.dataset.lat) : NaN, lo = el ? parseFloat(el.dataset.lng) : NaN;
+    if (!isNaN(la) && !isNaN(lo)) return { lat: la, lng: lo };
+  } catch (e) {}
+  try { const g = await geocodeAddress(adresse); if (g && !isNaN(parseFloat(g.lat)) && !isNaN(parseFloat(g.lng))) return { lat: parseFloat(g.lat), lng: parseFloat(g.lng) }; } catch (e) {}
+  return null;
+}
+
 window.openEditBooking = function(courseId) {
   // Garde : un compte partenaire est en lecture seule (pas de modification)
   if(SESSION.type === 'partner' || window._clientType === 'partner') {
@@ -1019,11 +1198,15 @@ window.openEditBooking = function(courseId) {
   document.getElementById('edit-course-id').value = courseId;
   document.getElementById('edit-dep').value = c.depart || '';
   document.getElementById('edit-arr').value = c.arrivee || '';
+  try { ['edit-dep','edit-arr'].forEach(function(id){ const el = document.getElementById(id); el.dataset.lat = ''; el.dataset.lng = ''; }); } catch(e){}
   document.getElementById('edit-pax').value = c.pax || 1;
-  // Le véhicule de la course doit exister dans la liste, sinon il serait effacé à l'enregistrement (Éco, Van PMR, Bus…).
+  // Le véhicule de la course doit exister dans la liste, sinon il serait effacé à l'enregistrement (Van PMR, Bus…).
+  // La gamme Éco n'est listée que si elle est proposée à ce compte.
   try {
     const _sv = document.getElementById('edit-veh');
     _sv.querySelectorAll('option[data-tmp]').forEach(o => o.remove());
+    const _oe = _sv.querySelector('option[value="eco"]');
+    if(_oe) { const _ok = c.vehicule === 'eco' || cbGammeAutorisee('eco'); _oe.hidden = !_ok; _oe.disabled = !_ok; }
     if(c.vehicule && ![..._sv.options].some(o => o.value === c.vehicule)) {
       const o = document.createElement('option'); o.value = c.vehicule; o.dataset.tmp = '1';
       o.textContent = (typeof vI === 'function') ? vI(c.vehicule) : c.vehicule; _sv.appendChild(o);
@@ -1039,6 +1222,22 @@ window.openEditBooking = function(courseId) {
     dt.setMinutes(dt.getMinutes() - dt.getTimezoneOffset());
     document.getElementById('edit-dt').value = dt.toISOString().slice(0,16);
   }
+  // Prix : celui de la réservation au départ ; recalculé dès que le véhicule ou une adresse change.
+  EB.seq++; EB.vu = null; clearTimeout(EB.minuteur);
+  try {
+    ebMontrer(c, { change: false, avant: parseFloat(c.prix) || 0 });
+    const _v = document.getElementById('edit-veh');
+    if(!_v.dataset.ebPret) {
+      _v.dataset.ebPret = '1';
+      _v.addEventListener('change', function(){ ebApercu(true); });
+      ['edit-dep','edit-arr'].forEach(function(id){
+        const el = document.getElementById(id);
+        el.addEventListener('input', function(){ ebApercu(false); });
+        el.addEventListener('change', function(){ ebApercu(true); });
+      });
+    }
+  } catch(e){}
+  try { resaDelaisCharger(); } catch(e){}
   openMo('edit-booking');
   // Activer Places autocomplete sur les nouveaux champs
   setTimeout(function() {
@@ -1061,7 +1260,7 @@ window.submitEditBooking = async function() {
   const vol = document.getElementById('edit-vol').value.trim();
   const notes = document.getElementById('edit-notes').value.trim();
   const errEl = document.getElementById('edit-err');
-  errEl.textContent = '';
+  errEl.textContent = ''; errEl.dataset.prix = '';
 
   if(!dep || !arr || !dt) { errEl.textContent = 'Départ, arrivée et date sont obligatoires'; return; }
 
@@ -1070,25 +1269,69 @@ window.submitEditBooking = async function() {
     errEl.textContent = 'Cette course ne peut plus être modifiée'; return;
   }
   // Délai de réservation (Sprinter, Classe S, Limousine) : changement de gamme ou date ramenée dans le délai.
-  if(!SESSION.isGClient) {
-    try { await resaDelaisCharger(); } catch(e){}
-    if(resaRefuse(veh, new Date(dt).toISOString(), c, false)) { errEl.textContent = resaMessage(veh, true); return; }
-  }
+  try { await resaDelaisCharger(); } catch(e){}
+  if(resaRefuse(veh, new Date(dt).toISOString(), c, false)) { errEl.textContent = resaMessage(veh, true); return; }
 
+  // Prix : recalculé si le véhicule ou le trajet a changé. On refait toujours le calcul ici (l'aperçu affiché
+  // peut dater), et on n'enregistre un nouveau prix que si le client l'a vu à l'écran.
+  clearTimeout(EB.minuteur); EB.seq++;
+  let r = null;
+  try { r = await ebCalculer(c, dep, arr, veh); } catch(e) { r = null; }
+  if(!r) { errEl.textContent = gphT('Le prix n\'a pas pu être recalculé. Vérifiez votre connexion puis réessayez.', 'The price could not be recalculated. Check your connection and try again.'); return; }
+  const depChange = ebNorm(dep) !== ebNorm(c.depart), arrChange = ebNorm(arr) !== ebNorm(c.arrivee);
+  const maj = {
+    depart: sanitize(dep, 200),
+    arrivee: sanitize(arr, 200),
+    datetime: new Date(dt).toISOString(),
+    pax,
+    vehicule: veh,
+    vol: sanitize(vol, 20),
+    notes: sanitize(notes, 300),
+    modifiedByClient: SESSION.name,
+    modifiedAt: new Date().toISOString(),
+  };
+  let prixChange = false;
+  if(r.change) {
+    const vu = EB.vu;
+    const etat = ebMontrer(c, r, dep, arr, veh);
+    if(etat === 'indispo') { errEl.textContent = ebRefus(r); return; }
+    if(etat === 'payee') { errEl.textContent = gphT('Réservation déjà payée en ligne : contactez MOBILEA pour changer le véhicule ou le trajet.', 'Booking already paid online: please contact MOBILEA to change the vehicle or the trip.'); return; }
+    prixChange = Math.abs(r.prix - r.avant) > 0.005;
+    // Le client doit avoir vu le nouveau prix avant qu'il soit enregistré.
+    if(prixChange && !(vu && vu.cle === ebCle(dep, arr, veh) && Math.abs(vu.prix - r.prix) < 0.005)) {
+      errEl.dataset.prix = '1';
+      errEl.textContent = gphT('Le prix de votre réservation devient ' + ebEur(r.prix) + '. Appuyez de nouveau sur « Enregistrer » pour confirmer.',
+                               'Your booking price becomes ' + ebEur(r.prix) + '. Tap “Save” again to confirm.');
+      return;
+    }
+    if(prixChange) {
+      maj.prix = r.prix || null;
+      maj.prixBrut = (r.remise > 0) ? r.brut : null;
+      maj.remisePromo = r.remise || null;
+    }
+    maj.modifClient = { le: maj.modifiedAt, veh: [c.vehicule || 'berline', veh], prix: [r.avant || 0, prixChange ? (r.prix || 0) : (r.avant || 0)], trajet: (depChange || arrChange) };
+  }
+  // Adresse changée : coordonnées refaites (elles servent à la navigation du chauffeur et à l'attribution au plus proche).
+  if(depChange) { const g = await ebCoord('edit-dep', dep); maj.pickupLat = g ? g.lat : null; maj.pickupLng = g ? g.lng : null; }
+  if(arrChange) { const g = await ebCoord('edit-arr', arr); maj.dropLat = g ? g.lat : null; maj.dropLng = g ? g.lng : null; }
+
+  // Valeurs d'avant, relevées maintenant : après l'enregistrement, la fiche en mémoire peut déjà porter les nouvelles.
+  const vehAvant = c.vehicule || 'berline';
+  const _tAvant = new Date(c.datetime || '').getTime(), _tApres = new Date(maj.datetime).getTime();
+  const dateChange = isNaN(_tAvant) || Math.abs(_tAvant - _tApres) >= 60000;      // à la minute près (la fenêtre n'a pas les secondes)
   try {
-    await fbUpdate('courses', courseId, {
-      depart: sanitize(dep, 200),
-      arrivee: sanitize(arr, 200),
-      datetime: new Date(dt).toISOString(),
-      pax,
-      vehicule: veh,
-      vol: sanitize(vol, 20),
-      notes: sanitize(notes, 300),
-      modifiedByClient: SESSION.name,
-      modifiedAt: new Date().toISOString(),
-    });
+    await fbUpdate('courses', courseId, maj);
     closeMo('edit-booking');
-    showToast('✓ Réservation modifiée');
+    showToast(prixChange ? (gphT('✓ Réservation modifiée — nouveau prix : ', '✓ Booking updated — new price: ') + ebEur(r.prix)) : '✓ Réservation modifiée');
+    // Prévenir le dispatch quand le véhicule, le trajet, la date ou le prix a changé (avant : aucune alerte).
+    try {
+      if(r.change || dateChange) {
+        let m = E(SESSION.societe || SESSION.name) + ' — ' + maj.depart + ' → ' + maj.arrivee + ' — ' + fdt(maj.datetime);
+        if(veh !== vehAvant) m += ' · ' + (EB_NOMS[vehAvant] || vehAvant) + ' → ' + (EB_NOMS[veh] || veh);
+        if(prixChange) m += ' · ' + ebEur(r.avant) + ' → ' + ebEur(r.prix) + ' (prix chauffeur à vérifier)';
+        Promise.resolve(notifierStaff('✏️ Réservation modifiée par le client', m, 'https://app.mobilea-app.com/#dispatch')).catch(function(){});
+      }
+    } catch(e){}
     await loadAll();
     renderClientPortal();
   } catch(e) {
@@ -1367,7 +1610,9 @@ window.openClientBooking = function() {  // Reset étape 1
   const est = document.getElementById('cb-prix-estimate');
   if(est) est.style.display = 'none';
   ['veh-eco-prix','veh-berline-prix','veh-van-prix','veh-sprinter-prix','veh-classes-prix','veh-limousine-prix'].forEach(id=>{const el=document.getElementById(id);if(el)el.textContent='—';});
-  try { cbGammesAfficher({}); } catch(e){}    // Éco, Classe S, Limousine reviennent dès qu'un prix existe pour le trajet saisi
+  // Éco, Classe S, Limousine reviennent dès qu'un prix existe pour le trajet saisi ; le client d'un gérant les voit
+  // tout de suite (pas de prix pour lui).
+  try { cbGammesAfficher((SESSION && SESSION.isGClient) ? { eco:true, classes:true, limousine:true } : {}); } catch(e){}
   try { resaDelaisCharger(); } catch(e){}     // délais de réservation réglés par l'admin
   cbCurrentPrix = 0; cbCurrentDist = 0; cbCurrentVeh = 'berline';
   cbSelectVeh('berline');

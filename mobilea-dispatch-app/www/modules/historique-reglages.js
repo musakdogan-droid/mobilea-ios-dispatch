@@ -99,12 +99,31 @@ function auteurTransfertHtml(c) {
   return base + '<strong>' + E(a.nom) + '</strong>' + (a.role ? ' <span style="color:#6b7280">· ' + E(a.role) + '</span>' : '')
     + (histoTemps(a.quand) ? ' <span style="color:#6b7280">· ' + fdt(a.quand) + '</span>' : '') + '</div>';
 }
+// Ligne « Modifiée par le client » (c17, 16/12/2026) : quand un client change le véhicule ou le trajet de sa
+// réservation, le prix client est recalculé mais la part du chauffeur ne bouge pas (un client ne peut pas
+// l'écrire). L'admin et le dispatch voient ici l'ancien et le nouveau prix, pour vérifier le prix chauffeur.
+const MODIF_VEH_NOMS = { eco:'Éco', berline:'Berline', van:'Van', sprinter:'Sprinter', classes:'Classe S', limousine:'Limousine', bus:'Bus', pmr:'Van PMR' };
+function modifClientHtml(c) {
+  try { if (['admin', 'dispatch'].indexOf(SESSION.role) < 0) return ''; } catch (e) { return ''; }
+  if (!c || !c.modifiedByClient) return '';
+  const m = (c.modifClient && typeof c.modifClient === 'object') ? c.modifClient : {};
+  const eur = function (p) { p = parseFloat(p) || 0; return p > 0 ? (String(Math.round(p * 100) / 100).replace('.', ',') + ' €') : '—'; };
+  const nom = function (v) { return MODIF_VEH_NOMS[v] || String(v || ''); };
+  let d = '';
+  if (Array.isArray(m.veh) && m.veh[0] !== m.veh[1]) d += ' · véhicule : ' + E(nom(m.veh[0])) + ' → <strong>' + E(nom(m.veh[1])) + '</strong>';
+  else if (m.trajet) d += ' · trajet modifié';
+  if (Array.isArray(m.prix) && m.prix[0] !== m.prix[1]) d += ' · prix : ' + eur(m.prix[0]) + ' → <strong>' + eur(m.prix[1]) + '</strong> <span style="color:#b45309">— prix chauffeur à vérifier</span>';
+  return '<div id="cd-modif-client" style="font-size:13px;color:#1a1a1a;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid #ececec">✏️ Modifiée par le client : <strong>'
+    + E(String(c.modifiedByClient)) + '</strong>' + (histoTemps(c.modifiedAt) ? ' <span style="color:#6b7280">· ' + fdt(c.modifiedAt) + '</span>' : '') + d + '</div>';
+}
+window.modifClientHtml = modifClientHtml;
 // Bloc « Historique & suivi » de la fiche d'un transfert (staff).
 function histoTransfertHtml(c) {
   try {
     const fil = histoFilTransfert(c._id, c, D.logs || []);
     return '<div style="margin-top:18px;padding:14px 16px;background:#fafafa;border-radius:14px;border:1px solid #ececec">'
       + auteurTransfertHtml(c)
+      + modifClientHtml(c)
       + '<div style="font-size:11px;font-weight:700;color:#8a8a8a;letter-spacing:0.5px;text-transform:uppercase;margin-bottom:8px">🕘 Historique &amp; suivi du transfert</div>'
       + '<div style="color:#1a1a1a">' + histoFilHtml(fil) + '</div>'
       + '<div style="font-size:11px;color:#8a8a8a;margin-top:8px"><span style="color:#2563eb">●</span> action · <span style="color:#16a34a">●</span> suivi</div>'

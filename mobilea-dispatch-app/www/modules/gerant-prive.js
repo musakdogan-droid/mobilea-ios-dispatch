@@ -886,6 +886,8 @@ window.gaDupliquer = async function(id) {
   const c = gaTrouver(id); if (!c) return;
   if (!gerantAccesTransferts()) { showToast('Accès non autorisé', true); return; }
   const uid = gUid(); if (!uid) { showToast('Session non reconnue — reconnectez-vous', true); return; }
+  // Délai minimum de réservation (c17) : une copie est une nouvelle réservation — refusée si sa date tombe dans le délai à venir.
+  try { await resaDelaisCharger(); if (resaTropTot(c.vehicule, c.datetime, true)) { showToast(resaMessage(c.vehicule) + ' Copie impossible à cette date.', true); return; } } catch(e) {}
   const n = {};
   ['type','client','tel','vol','datetime','depart','arrivee','lieu','duree','vehicule','pax','bags','prixChauffeur','payMode','mode_paiement','commissionMode','passagers','terminaux','notes','soc_nom','donneurOrdre','pickupLat','pickupLng','dropLat','dropLng','trajetKm','trajetMin','trajetApprox'].forEach(function(k){ if (c[k] !== undefined && c[k] !== null) n[k] = c[k]; });
   const prive = gOpt('agenda'), bord = estPaiementABord(c);
@@ -893,7 +895,7 @@ window.gaDupliquer = async function(id) {
   const prixCl = parseFloat(p.prix != null ? p.prix : c.prix) || 0, prixCh = parseFloat(c.prixChauffeur) || 0;
   if (prive) n.gPrive = true;
   if (bord || !prive) { n.prix = prixCl; n.marge = prixCl - prixCh; }
-  Object.assign(n, { statut:'nouvelle', chauffeur:'', ref:(typeof genRefVal === 'function' ? genRefVal() : ''), createdBy:SESSION.name, creePar:'gerant', createdByUid:uid, createdAt:new Date().toISOString(), dupliqueDe:id });
+  Object.assign(n, { statut:'nouvelle', chauffeur:'', ref:(typeof genRefVal === 'function' ? genRefVal() : ''), createdBy:SESSION.name, creePar:'gerant', createdByUid:uid, createdAt:new Date().toISOString(), dupliqueDe:id, dupliqueDate:(c.datetime || null) });
   showToast('Duplication…');
   let nid = null;
   try { nid = await fbPush('courses', n); } catch(e) {}
@@ -931,6 +933,11 @@ window.gaModifierOK = async function(id) {
     const date = gVal('gam-date'), heure = gVal('gam-heure'), dep = gVal('gam-dep'), arr = gVal('gam-arr');
     if (!date || !heure) { showToast('Date et heure obligatoires', true); return; }
     if (!dep || !arr) { showToast('Départ et arrivée obligatoires', true); return; }
+    // Délai minimum de réservation par gamme (c17) : refusé si on change de gamme ou si on ramène le transfert
+    // dans le délai ; un transfert déjà dans le délai ou passé reste modifiable.
+    try { await resaDelaisCharger(); } catch(e) {}
+    const _vehG = gVal('gam-veh') || 'berline';
+    try { if (resaRefuse(_vehG, date + 'T' + heure, c, true)) { showToast(resaMessage(_vehG, false), true); return; } } catch(e) {}
     const nomPass = gVal('gam-pass') || (dep.split(',')[0] || 'Course');
     const tel = gVal('gam-tel'), vol = gVal('gam-vol');
     Object.assign(pub, {
