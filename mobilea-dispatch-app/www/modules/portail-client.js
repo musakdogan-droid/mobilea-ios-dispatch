@@ -135,10 +135,12 @@ window.confirmClientCancel = async function(courseId) {
     if(drvId) await sendPushNotification(
       '❌ Course annulée par le client',
       `${c.client||''} | ${c.datetime?.slice(11,16)||''} | ${c.depart||c.lieu||''} → ${c.arrivee||c.duree||''}`,
-      'https://musakdogan-droid.github.io/Simplycab-',
+      'https://app.mobilea-app.com/',
       [drvId], null, { courseId: c._id }
     );
-    if(drvInfo?.tel) await sendTwilioSMS(drvInfo.tel, `❌ MOBILEA — La course de ${c.client||''} prévue à ${c.datetime?.slice(11,16)||''} a été annulée par le client. Vous n'avez plus besoin de vous y rendre.`, true);
+    // Numéro du chauffeur : à défaut, la fiche publique du chauffeur de CETTE course.
+    if(!drvInfo?.tel && c.chauffeurId) { try { const _fp = await fbFicheChauffeurPosition(c.chauffeurId); if(_fp && _fp.tel) drvInfo = _fp; } catch(e){} }
+    if(drvInfo?.tel) await sendTwilioSMS(drvInfo.tel, `❌ MOBILEA — La course de ${c.client||''} prévue à ${c.datetime?.slice(11,16)||''} a été annulée par le client. Vous n'avez plus besoin de vous y rendre.`, true, c._id);
   }
   await loadAll();
   // Si des frais s'appliquent, on informe le client et on propose de les régler.

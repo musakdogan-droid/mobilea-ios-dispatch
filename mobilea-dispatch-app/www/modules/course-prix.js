@@ -742,7 +742,7 @@ async function _saveCourseForce(data, clientName, paxCount) {
     await sendPushNotification(
       `🚗 Course assignée — ${data.chauffeur}`,
       `${data.ref||''} | ${clientName} | ${dtAlerte(data.datetime)} | ${data.depart||data.lieu} → ${data.arrivee||data.duree||''}`,
-      'https://musakdogan-droid.github.io/Simplycab-',
+      'https://app.mobilea-app.com/',
       drvId ? [drvId] : null
     );
     const drvInfo = getChauffeurByName(data.chauffeur);

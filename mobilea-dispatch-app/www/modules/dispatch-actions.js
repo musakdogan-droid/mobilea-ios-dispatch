@@ -397,7 +397,7 @@ window.saveCourseGoogle = async function(id) {
       await sendPushNotification(
         aChange ? `🚗 Course assignée — ${chauffeur}` : `✏️ Course modifiée — ${chauffeur}`,
         `${client||''} | ${fdt(datetime)} | ${depart||''} → ${arrivee||''}`,
-        'https://musakdogan-droid.github.io/Simplycab-',
+        'https://app.mobilea-app.com/',
         drvIdMod ? [drvIdMod] : null
       );
     }
@@ -599,7 +599,7 @@ async function _doAssignForce(id, drv, c) {
   await sendPushNotification(
     `🚗 Nouvelle course — ${drv}`,
     `${c?.ref||''} | ${c?.client||''} | ${fdt(c?.datetime)} | ${c?.depart||c?.lieu||''} → ${c?.arrivee||c?.duree||''}`,
-    'https://musakdogan-droid.github.io/Simplycab-',
+    'https://app.mobilea-app.com/',
     drvId ? [drvId] : null
   );
   const drvInfo = getChauffeurByName(drv);
@@ -851,7 +851,7 @@ window.doAutoDispatch = async function(courseId, chauffeurName, overlay) {
   await sendPushNotification(
     '🚗 Course assignée — '+chauffeurName,
     `${c?.client||''} | ${fdt(c?.datetime)} | ${c?.depart||c?.lieu||''}`,
-    'https://musakdogan-droid.github.io/Simplycab-',
+    'https://app.mobilea-app.com/',
     drvIdAD ? [drvIdAD] : null
   );
   await loadAll();

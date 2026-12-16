@@ -50,9 +50,11 @@ function getSMSTemplate(clientName, chauffeurName, chauffeurTel, destination) {
 
 const TWILIO_PROXY = 'https://sms.mobilea-app.com';
 
-async function sendTwilioSMS(to, body, isAuto) {
+// courseId (facultatif) : transfert concerné. Le service SMS s'en sert pour vérifier qu'un client
+// particulier écrit bien au chauffeur de SA course (16/12/2026).
+async function sendTwilioSMS(to, body, isAuto, courseId) {
   // Hors connexion : le SMS part au retour du réseau.
-  if(navigator.onLine === false) { try { queueAction({ id: fbIdLocal(), type: 'appel', path: '_appel', key: 'sms', data: [to, body, isAuto] }); } catch(e){} return; }
+  if(navigator.onLine === false) { try { queueAction({ id: fbIdLocal(), type: 'appel', path: '_appel', key: 'sms', data: [to, body, isAuto, courseId || null] }); } catch(e){} return; }
   // Si l'envoi automatique de SMS est désactivé (période calme), on bloque les
   // SMS AUTOMATIQUES (alertes chauffeurs). Les SMS manuels (envoyés exprès par
   // le dispatch, ex: prévenir un passager) passent toujours.
@@ -84,7 +86,7 @@ async function sendTwilioSMS(to, body, isAuto) {
     const r = await fetch(TWILIO_PROXY, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({to, body, idToken: _idToken})
+      body: JSON.stringify((typeof courseId === 'string' && courseId) ? {to, body, idToken: _idToken, courseId: courseId} : {to, body, idToken: _idToken})
     });
     const data = await r.json();
     return data.sid ? true : (data.message||data.error||'Erreur');

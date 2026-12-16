@@ -168,7 +168,7 @@ window.dispatchToNearest = async function(courseId, departLat, departLng) {
   await sendPushNotification(
     '🚗 Course urgente — '+name,
     `${course.client||''} | ${course.depart||''} → ${course.arrivee||''}${dist?' | '+dist+' km de vous':''}`,
-    'https://musakdogan-droid.github.io/Simplycab-',
+    'https://app.mobilea-app.com/',
     [nearest._id]
   );
   if(nearest.tel) await notifyDriverBySMS(nearest.tel, {...course, chauffeur:name}, 'Attribution automatique — le plus proche', nearest._id);
@@ -260,7 +260,7 @@ async function notifyOfferToDriver(courseId, chauffeurId, sendSms) {
   await sendPushNotification(
     titrePush,
     `${course.client||''} | ${course.depart||course.lieu||''} → ${course.arrivee||course.duree||''} — Répondez sous 60s`,
-    'https://musakdogan-droid.github.io/Simplycab-',
+    'https://app.mobilea-app.com/',
     [chauffeurId]
   );
   // SMS Twilio : uniquement pour les offres créées par admin/dispatch.

@@ -57,7 +57,7 @@ window.assignAgendaGroupe = async function() {
   await sendPushNotification(
     `🚗 ${ids.length} nouvelle(s) course(s) — ${drv}`,
     `${ids.length} course(s) vous ont été assignées`,
-    'https://musakdogan-droid.github.io/Simplycab-',
+    'https://app.mobilea-app.com/',
     drvId ? [drvId] : null
   );
   clearAgendaSelection();
@@ -369,7 +369,7 @@ async function assignGroupe() {
   await sendPushNotification(
     `🚗 ${ids.length} nouvelle(s) course(s) — ${drv}`,
     `${ids.length} course(s) vous ont été assignées`,
-    'https://musakdogan-droid.github.io/Simplycab-',
+    'https://app.mobilea-app.com/',
     drvId ? [drvId] : null
   );
   clearSelection();
