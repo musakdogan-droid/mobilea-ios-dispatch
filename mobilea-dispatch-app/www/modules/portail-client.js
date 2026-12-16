@@ -315,7 +315,7 @@ function renderClientPortal() {
           ${paymentPending && !paymentFailed ? `<button onclick="retryStripePayment('${c._id}')" style="flex:1;padding:7px 10px;background:rgba(34,197,94,0.12);border:1px solid rgba(34,197,94,0.4);border-radius:6px;color:#22c55e;font-size:12px;font-weight:600;cursor:pointer">${t('pay_now')}</button>` : ''}
           ${(!paymentFailed && !paymentPending && !stripeCoursePayee(c) && parseFloat(c.prix)>0 && !['annulee','noshow'].includes(c.statut)) ? `<button onclick="clPayerCourse('${c._id}')" style="flex:1;padding:7px 10px;background:rgba(34,197,94,0.12);border:1px solid rgba(34,197,94,0.4);border-radius:6px;color:#16a34a;font-size:12px;font-weight:600;cursor:pointer">💳 Payer par carte</button>` : ''}
           ${canCancel ? `<button onclick="openCancelCourseModal('${c._id}')" style="flex:1;padding:7px 10px;background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.3);border-radius:6px;color:#ef4444;font-size:12px;font-weight:600;cursor:pointer">✕ Annuler la course</button>` : ''}
-          <button onclick="clPartagerCourse('${c._id}')" style="flex:1;padding:7px 10px;background:rgba(37,99,235,0.1);border:1px solid rgba(37,99,235,0.35);border-radius:6px;color:#2563eb;font-size:12px;font-weight:600;cursor:pointer">📤 Partager</button>
+          <button onclick="clPartagerCourse('${c._id}')" style="flex:1;padding:7px 10px;background:rgba(37,99,235,0.1);border:1px solid rgba(37,99,235,0.35);border-radius:6px;color:#2563eb;font-size:12px;font-weight:600;cursor:pointer" title="Envoyer le lien de suivi au passager">📲 Suivi passager</button>
         </div>`;
         const drvInfo = getDriverContactInfo(c);
         const driverCard = (drvInfo && drvInfo.masque) ? `<div style="display:flex;align-items:center;gap:10px;margin-top:10px;padding:10px 12px;background:rgba(255,255,255,0.03);border-radius:var(--r-xs);border:1px dashed ${color}55;font-size:12px;color:var(--muted2);line-height:1.45">
@@ -426,16 +426,39 @@ window.clSaveFavori = function(){
 
 // ─── bloc d'origine : lignes 17891 à 17904 de app.js (version du 14/12/2026, 14 modules) ───
 // ── CLIENT : partager sa course (infos + position actuelle du chauffeur) ───
+// Jeton du lien de suivi passager (même forme que pour MOBILEA et les gérants).
+function clJetonSuivi() {
+  var a = new Uint8Array(18); crypto.getRandomValues(a);
+  return Array.from(a).map(function(x){ return 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'[x % 57]; }).join('');
+}
+window.clJetonSuivi = clJetonSuivi;
+var CL_SUIVI_PAGE = 'https://app.mobilea-app.com/suivi.html';
+
+// Suivi (16/12/2026, demande de Mustafa) : le client ou le partenaire envoie à son passager un lien de suivi
+// en direct (chauffeur, véhicule, position sur la carte, heure d'arrivée estimée), sans compte ni application.
+// Le lien ne montre ni prix ni autre transfert. S'il ne peut pas être créé (transfert déjà pris en charge par
+// le dispatch et réservé avant cette version), on garde l'ancien partage en texte.
 window.clPartagerCourse = async function(id){
   var c = (D.courses||[]).find(function(x){return x._id===id;}); if(!c){ showToast('Course introuvable', true); return; }
   var dep=c.depart||c.lieu||'', arr=c.arrivee||'', dt=c.datetime?fdt(c.datetime):'';
-  var txt = 'Ma course MOBILEA'+(dt?' du '+dt:'')+'\n'+dep+' → '+arr;
-  if(c.chauffeur) txt += '\n🚕 Chauffeur : '+c.chauffeur;
-  var drv = (D.chauffeurs||[]).find(function(x){return (x.prenom+(x.nom?' '+x.nom:''))===c.chauffeur;});
-  if(drv && drv.gps && drv.gps.lat){ txt += '\n📍 Position du chauffeur : https://www.google.com/maps?q='+drv.gps.lat+','+drv.gps.lng; }
-  else if(c.pickupLat && c.pickupLng){ txt += '\n📍 Prise en charge : https://www.google.com/maps?q='+c.pickupLat+','+c.pickupLng; }
-  try { if(navigator.share){ await navigator.share({ title:'Ma course MOBILEA', text: txt }); return; } } catch(e){ return; }
-  try { await navigator.clipboard.writeText(txt); showToast('📋 Infos copiées — collez-les pour partager'); }
+  var jeton = (typeof c.suiviToken === 'string' && c.suiviToken.length >= 16) ? c.suiviToken : '';
+  if (!jeton && c.statut === 'nouvelle') {
+    var j = clJetonSuivi(), ok = false;
+    try { ok = (await fbUpdate('courses', id, { suiviToken: j })) === true; } catch(e) { ok = false; }
+    if (ok) { jeton = j; c.suiviToken = j; }
+  }
+  var txt;
+  if (jeton) {
+    txt = 'Votre transfert'+(dt?' du '+dt:'')+' : '+dep+' → '+arr+'\nSuivez votre chauffeur en direct (position et heure d\'arrivée estimée) : '+CL_SUIVI_PAGE+'#'+jeton;
+  } else {
+    txt = 'Ma course MOBILEA'+(dt?' du '+dt:'')+'\n'+dep+' → '+arr;
+    if(c.chauffeur) txt += '\n🚕 Chauffeur : '+c.chauffeur;
+    var drv = (D.chauffeurs||[]).find(function(x){return (x.prenom+(x.nom?' '+x.nom:''))===c.chauffeur;});
+    if(drv && drv.gps && drv.gps.lat){ txt += '\n📍 Position du chauffeur : https://www.google.com/maps?q='+drv.gps.lat+','+drv.gps.lng; }
+    else if(c.pickupLat && c.pickupLng){ txt += '\n📍 Prise en charge : https://www.google.com/maps?q='+c.pickupLat+','+c.pickupLng; }
+  }
+  try { if(navigator.share){ await navigator.share({ title:'Suivi de votre transfert', text: txt }); return; } } catch(e){ return; }
+  try { await navigator.clipboard.writeText(txt); showToast(jeton ? '📋 Lien de suivi copié — collez-le dans un SMS ou un e-mail' : '📋 Infos copiées — collez-les pour partager'); }
   catch(e){ showToast('Partage indisponible sur cet appareil', true); }
 };
 

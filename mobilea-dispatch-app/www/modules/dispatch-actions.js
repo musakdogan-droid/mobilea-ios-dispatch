@@ -199,7 +199,7 @@ async function gePaxTransferer(srcId, cibleId, idx, action) {
     const prevenir = async function(course, titre){
       if (!course.chauffeur) return;
       const did = getChauffeurIdByName(course.chauffeur); if (!did) return;
-      await sendPushNotification(titre + ' — ' + course.chauffeur, (course.client || '') + ' | ' + fdt(course.datetime || '') + ' | ' + noms, 'https://mobilea-6tg.pages.dev/?course=' + course._id, [did]);
+      await sendPushNotification(titre + ' — ' + course.chauffeur, (course.client || '') + ' | ' + fdt(course.datetime || '') + ' | ' + noms, 'https://app.mobilea-app.com/?course=' + course._id, [did]);
     };
     if (ajoutes) await prevenir(cible, '👥 Passager ajouté');
     if (action === 'deplacer' && src.chauffeur !== cible.chauffeur) await prevenir(src, '🔀 Passager retiré');
@@ -404,7 +404,7 @@ window.saveCourseGoogle = async function(id) {
   } catch(e) { console.warn('notif modification:', e); }
   // Notifier aussi le staff (dispatch/admin) de la modification.
   try {
-    await notifierStaff('✏️ Course modifiée', `${client||''} — ${depart||''} → ${arrivee||''}${datetime?' — '+fdt(datetime):''}`, 'https://mobilea-6tg.pages.dev/#dispatch');
+    await notifierStaff('✏️ Course modifiée', `${client||''} — ${depart||''} → ${arrivee||''}${datetime?' — '+fdt(datetime):''}`, 'https://app.mobilea-app.com/#dispatch');
   } catch(e){}
   const _ov = document.getElementById('course-edit-ov');
   if(_ov) _ov.remove();
@@ -495,7 +495,7 @@ window.genererLienExterne = async function(id) {
   // qui ne marche pas hors de l'app. On force toujours le domaine public
   // mobilea-6tg.pages.dev pour que le lien soit ouvrable par un chauffeur
   // externe depuis n'importe quel navigateur / SMS / WhatsApp.
-  const PUBLIC_BASE = 'https://mobilea-6tg.pages.dev/';
+  const PUBLIC_BASE = 'https://app.mobilea-app.com/';
   const isCapacitor = (location.protocol === 'capacitor:')
     || (location.origin && location.origin.indexOf('capacitor://') === 0)
     || !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());

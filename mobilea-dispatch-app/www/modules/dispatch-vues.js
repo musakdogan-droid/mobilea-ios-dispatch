@@ -951,6 +951,16 @@ window.agendaRechercheEffacer = function() {
 
 // ─── bloc d'origine : lignes 5602 à 5844 de app.js (version du 14/12/2026, 14 modules) ───
 // ── FICHE DÉTAIL — DESIGN PROPRE EN SECTIONS (comme la vue édition) ──
+// Annulation depuis le bas de la réservation : une confirmation, puis le même
+// changement de statut que partout ailleurs (journal et synchronisation compris).
+window.annulerCourseDetail = function(id) {
+  if (SESSION.role !== 'admin' && SESSION.role !== 'dispatch') return;
+  showConfirm('Annuler ce transfert ?', 'Il passe au statut « annulé ». Le chauffeur attribué en est informé.', async function(){
+    const o = document.getElementById('course-detail-ov'); if (o) o.remove();
+    await updStatut(id, 'annulee');
+  });
+};
+
 window.viewCourseDetail = function(id) {
   const c = D.courses.find(x=>x._id===id);
   if(!c) return;
@@ -1092,6 +1102,36 @@ window.viewCourseDetail = function(id) {
       </div>`;
   }
 
+  // ── Actions en bas de la réservation (16/12/2026, demande de Mustafa) : les mêmes
+  // boutons que dans l'espace des gérants, pour l'admin et le dispatch MOBILEA.
+  // Chaque bouton appelle une fonction qui existait déjà (menu « ⋯ », crayon, liste).
+  let bActions = '';
+  if (SESSION.role === 'admin' || SESSION.role === 'dispatch') {
+    const _fermer = "document.getElementById('course-detail-ov').remove();";
+    const _btn = function(txt, js, coul){ return '<button type="button" onclick="' + js + '" style="min-height:52px;background:' + coul + ';color:#fff;border:none;border-radius:12px;padding:10px 8px;font-family:Inter,sans-serif;font-size:15px;font-weight:700;cursor:pointer">' + txt + '</button>'; };
+    const _finis = ['terminee','annulee','no_show','noshow','refusee','payee'].indexOf(c.statut) >= 0;
+    const _enCours = ['en_route','sur_place','onboard','depose'].indexOf(c.statut) >= 0;
+    const _id = c._id;
+    let b = '';
+    if (!_finis && !_enCours) {
+      b += _btn('👤 Attribuer', _fermer + "openAssign('" + _id + "')", '#7c3aed')
+        + _btn('🙋 Proposer à tous', "ouvrirCourseATous('" + _id + "')", '#b45309')
+        + _btn('⭐ Prioritaires', "proposerAuxPrioritaires('" + _id + "')", '#92400e')
+        + _btn('✏️ Modifier', "editCourseGoogle('" + _id + "')", '#1d4ed8')
+        + _btn('📄 Dupliquer', "duplicateCourse('" + _id + "')", '#0e7490')
+        + _btn('🔗 Lien externe', _fermer + "genererLienExterne('" + _id + "')", '#475569')
+        + _btn('📲 Suivi passager', _fermer + "mobSuivi('" + _id + "')", '#0f766e')
+        + _btn('🗑 Annuler', "annulerCourseDetail('" + _id + "')", '#b91c1c');
+    } else if (!_finis) {
+      b += _btn('✏️ Modifier', "editCourseGoogle('" + _id + "')", '#1d4ed8')
+        + _btn('📄 Dupliquer', "duplicateCourse('" + _id + "')", '#0e7490')
+        + _btn('📲 Suivi passager', _fermer + "mobSuivi('" + _id + "')", '#0f766e');
+    } else {
+      b += _btn('📄 Dupliquer', "duplicateCourse('" + _id + "')", '#0e7490');
+    }
+    bActions = '<div id="cd-actions" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:18px">' + b + '</div>';
+  }
+
   const ov = document.createElement('div');
   ov.id = 'course-detail-ov';
   ov.style.cssText = 'position:fixed;inset:0;background:#fff;z-index:600;display:flex;flex-direction:column;overflow:hidden';
@@ -1179,6 +1219,9 @@ window.viewCourseDetail = function(id) {
 
       <!-- Historique & suivi du transfert (staff) -->
       ${estStaff ? histoTransfertHtml(c) : ''}
+
+      <!-- Actions (admin / dispatch) -->
+      ${bActions}
 
       <!-- Voir tous les transferts du client -->
       <div onclick="document.getElementById('course-detail-ov').remove();viewClientCourses('${JA(c.client||'')}')"

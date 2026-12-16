@@ -1401,7 +1401,7 @@ window.gclListe = function() {
 //   • /gclient_prix/{cle}/{idTransfert} = { prix }  (le prix client, jamais
 //     dans le transfert public que les chauffeurs lisent)
 // ═══════════════════════════════════════════════════════════════════════════
-const GC_PAGE = 'https://mobilea-6tg.pages.dev/espace-client.html';
+const GC_PAGE = 'https://app.mobilea-app.com/espace-client.html';
 function gcCle(clientId) { const u = gUid(); return (u && clientId) ? u + '_' + clientId : ''; }
 function gcLien() { const soc = (SESSION && SESSION.socNom || '').trim(); return GC_PAGE + (soc ? '?s=' + encodeURIComponent(soc) : ''); }
 function gcAcces(clientId) { return (GP.acces || []).filter(function(a){ return a.clientId === clientId; }); }
@@ -1600,7 +1600,7 @@ function gcSurveiller() {
 window.gcSurveiller = gcSurveiller;
 
 // ═══ LIEN DE SUIVI PASSAGER (sans compte) ═══════════════════════════════════
-const GS_PAGE = 'https://mobilea-6tg.pages.dev/suivi.html';
+const GS_PAGE = 'https://app.mobilea-app.com/suivi.html';
 function gsJeton() {
   const a = new Uint8Array(18); crypto.getRandomValues(a);
   return Array.from(a).map(function(x){ return 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'[x % 57]; }).join('');

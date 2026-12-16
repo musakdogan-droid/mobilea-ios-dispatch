@@ -732,7 +732,7 @@ async function _saveCourseForce(data, clientName, paxCount) {
     await notifierStaff(
       '🆕 Nouvelle course',
       `${clientName} — ${data.depart||data.lieu||'?'} → ${data.arrivee||data.duree||'?'}${dtLog?' — '+dtLog:''}${data.chauffeur?' — '+data.chauffeur:''}`,
-      'https://mobilea-6tg.pages.dev/#dispatch'
+      'https://app.mobilea-app.com/#dispatch'
     );
   } catch(e){}
   // Synchroniser vers LogiPax à la création (Deloitte / Magical Shuttle)
