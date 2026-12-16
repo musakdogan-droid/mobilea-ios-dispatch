@@ -901,7 +901,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-16-c13';
+const APP_JEU = '2026-12-16-c16';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -3730,6 +3730,7 @@ function _doLogoutMaintenant() {
   localStorage.removeItem(ADMIN_KEY);
   viderCacheOffline();
   SESSION = { role:null, name:null, uid:null };
+  try { clGPSync(); } catch(e){}
   // Arrêter l'écoute temps réel des courses
   try { stopCoursesListener(); } catch(e){}
   try { stopPointagesListener(); } catch(e){}
@@ -4077,6 +4078,8 @@ function startApp() {
   const roleEl = document.getElementById('sb-role');
   roleEl.textContent = SESSION.role === 'admin' ? 'Administrateur' : SESSION.role === 'dispatch' ? 'Dispatch' : 'Chauffeur';
   roleEl.className = 'sb-role role-' + SESSION.role;
+  // Application client « grand public » : activée pour un client particulier, retirée pour tout autre compte.
+  try { clGPSync(); } catch(e){}
   // RESET nav : réafficher tous les menus + supprimer les boutons dynamiques (chauffeur/client)
   document.querySelectorAll('.ni').forEach(n => n.style.display = '');
   document.querySelectorAll('.nsec').forEach(n => n.style.display = '');
@@ -4442,7 +4445,7 @@ function fdt(dt) {
   const tz = isRawLocal ? 'UTC' : 'Europe/Paris';
   return d.toLocaleDateString('fr-FR',{day:'2-digit',month:'2-digit',timeZone:tz}) + ' ' + d.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit',timeZone:tz});
 }
-function vI(v) { return {berline:'🚗 Berline',van:'🚐 Van',sprinter:'🚌 Sprinter',bus:'🚍 Bus',pmr:'♿ Van PMR',limousine:'🥂 Limousine',classes:'🖤 Classe S'}[v]||'🚗 Berline'; }
+function vI(v) { return {berline:'🚗 Berline',eco:'🚙 Éco',van:'🚐 Van',sprinter:'🚌 Sprinter',bus:'🚍 Bus',pmr:'♿ Van PMR',limousine:'🥂 Limousine',classes:'🖤 Classe S'}[v]||'🚗 Berline'; }
 function sBdg(s) {
   const m = {
     nouvelle:['bdg-purple','🆕 Nouvelle'],en_attente:['bdg-orange','⏳ En attente'],a_confirmer:['bdg-orange','⏳ Demande IA à valider'],
@@ -4503,7 +4506,7 @@ function buildDrvDrop(dropId, filter) {
       const name=d.prenom+(d.nom?' '+d.nom:'');
       const av=name.slice(0,2).toUpperCase();
       const dot=d.statut==='disponible'?'var(--green)':'var(--red)';
-      const veh={berline:'🚗',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[d.vehicule]||'';
+      const veh={berline:'🚗',eco:'🚙',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[d.vehicule]||'';
       return `<div class="drv-opt" onmousedown="selDrv('${dropId}','${name}')"><div class="av">${av}</div><span class="drv-dot" style="background:${dot}"></span><span class="drv-name">${E(name)}</span>${veh?`<span class="drv-veh">${veh}</span>`:''}</div>`;
     })
   ].join('');
@@ -5202,6 +5205,9 @@ window.viewClientCourses = function(clientName) {
 window.duplicateCourse = async function(id) {
   const c = D.courses.find(x=>x._id===id);
   if(!c) return;
+  // Délai de réservation (Sprinter, Classe S, Limousine) : une copie est une nouvelle réservation — refusée si
+  // sa date tombe dans le délai à venir.
+  try { await resaDelaisCharger(); if (resaTropTot(c.vehicule, c.datetime, true)) { showToast(resaMessage(c.vehicule) + ' Copie impossible à cette date.', true); return; } } catch(e){}
   const copy = {...c};
   delete copy._id;
   // Une copie est un NOUVEAU transfert : on retire tout ce qui appartient à
@@ -5279,7 +5285,85 @@ async function delCourse(id) {
 
 // ── PASSAGERS ──
 let paxCounter = 0;
-const PAX_CAP = {berline:3,van:8,sprinter:19,bus:35,pmr:4,limousine:8,classes:3};
+const PAX_CAP = {berline:3,eco:3,van:8,sprinter:19,bus:35,pmr:4,limousine:8,classes:3};
+
+// ── DÉLAI MINIMUM DE RÉSERVATION PAR GAMME (16/12/2026, décisions de Mustafa) ──
+// Sprinter, Classe S et Limousine se réservent un certain nombre d'heures à l'avance. Le nombre d'heures est
+// réglé par l'admin (Tarifs → « Délai minimum de réservation ») ; 0 = aucun délai. Par défaut : Sprinter 48 h,
+// Classe S 12 h, Limousine 0. La règle vaut pour tout le monde : client, partenaire, dispatch, admin.
+// Elle vaut pour toute NOUVELLE réservation (y compris une copie) et pour une modification qui change la gamme
+// ou qui ramène le transfert à l'intérieur du délai.
+// Ne bloque pas : un transfert déjà enregistré (on peut toujours l'attribuer, le compléter, décaler son heure
+// s'il est déjà dans le délai), la saisie après coup d'un transfert passé par le dispatch, les imports
+// (Excel, LogiPax) ni l'espace privé des gérants.
+const RESA_DELAIS_DEFAUT = { sprinter: 48, classes: 12, limousine: 0 };
+const RESA_DELAIS = Object.assign({}, RESA_DELAIS_DEFAUT);
+const RESA_DELAIS_CHAMPS = { sprinter: 'delaiSprinter', classes: 'delaiClasses', limousine: 'delaiLimousine' };
+const RESA_GAMMES_NOM = { sprinter: 'Sprinter', classes: 'Classe S', limousine: 'Limousine' };
+let _resaDelaisLe = 0;
+// Reprend les délais enregistrés avec les tarifs hors zone (fiche « config_tarif », lisible par tous les comptes).
+function resaDelaisAppliquer(cfg) {
+  if (!cfg || typeof cfg !== 'object') return;
+  Object.keys(RESA_DELAIS_CHAMPS).forEach(function (v) {
+    const brut = cfg[RESA_DELAIS_CHAMPS[v]];
+    if (brut === undefined || brut === null || brut === '') return;
+    const n = parseFloat(brut);
+    if (!isNaN(n) && n >= 0) RESA_DELAIS[v] = Math.min(n, 720);
+  });
+}
+async function resaDelaisCharger(force) {
+  if (!force && Date.now() - _resaDelaisLe < 120000) return RESA_DELAIS;
+  try { const hz = await fbGet('config_tarif'); if (hz && hz[0]) resaDelaisAppliquer(hz[0]); _resaDelaisLe = Date.now(); } catch (e) {}
+  return RESA_DELAIS;
+}
+function resaDelaiH(veh) { return parseFloat(RESA_DELAIS[veh]) || 0; }
+function resaDelaiTexte(h) { return String(Math.round(h * 100) / 100).replace('.', ',') + ' h'; }
+function resaTropTot(veh, datetime, passeAutorise) {
+  const h = resaDelaiH(veh);
+  if (!h || !datetime) return false;
+  const t = new Date(datetime).getTime();
+  if (isNaN(t)) return false;
+  if (passeAutorise && t < Date.now() - 60000) return false;     // transfert passé, saisi après coup
+  return t < Date.now() + h * 3600000;
+}
+// avant = la course telle qu'elle est enregistrée (modification), ou null (nouvelle réservation).
+function resaRefuse(veh, datetime, avant, passeAutorise) {
+  if (!resaTropTot(veh, datetime, passeAutorise)) return false;
+  if (!avant) return true;                                       // nouvelle réservation
+  if (avant.vehicule !== veh) return true;                       // le transfert change de gamme
+  const a = new Date(avant.datetime || '').getTime(), n = new Date(datetime).getTime();
+  if (!isNaN(a) && a === n) return false;                        // date inchangée : rien à refuser
+  return !resaTropTot(veh, avant.datetime, false);               // on ramène dans le délai un transfert qui n'y était pas
+}
+function resaDateMin(veh) { return new Date(Date.now() + resaDelaiH(veh) * 3600000); }
+function resaMessage(veh, pourClient) {
+  let quand = '';
+  const en = !!pourClient && (typeof CLIENT_LANG === 'string') && CLIENT_LANG !== 'fr';
+  const nom = RESA_GAMMES_NOM[veh] || veh, h = resaDelaiH(veh);
+  try { quand = resaDateMin(veh).toLocaleString(en ? 'en-GB' : 'fr-FR', { weekday:'long', day:'numeric', month:'long', hour:'2-digit', minute:'2-digit' }); } catch(e){}
+  if (en) return nom + ': please book at least ' + h + ' hours in advance' + (quand ? ' (from ' + quand + ')' : '') + '.';
+  return nom + ' : réservation au moins ' + resaDelaiTexte(h) + ' à l\'avance' + (quand ? ' (à partir du ' + quand + ')' : '') + '.';
+}
+window.resaDelaisAppliquer = resaDelaisAppliquer; window.resaDelaisCharger = resaDelaisCharger; window.resaDelaiH = resaDelaiH;
+window.resaTropTot = resaTropTot; window.resaRefuse = resaRefuse; window.resaMessage = resaMessage; window.resaDateMin = resaDateMin;
+// Admin : enregistrer les délais (Tarifs → « Délai minimum de réservation »).
+window.saveDelaisResa = async function() {
+  if(SESSION.role!=='admin'){ showToast('Réservé à l\'administrateur', true); return; }
+  const lireChamp = (id, def) => { const v = String(document.getElementById(id)?.value || '').trim(); if(v === '') return def; const n = parseFloat(v.replace(',', '.')); return (isNaN(n) || n < 0) ? def : Math.min(n, 720); };
+  const data = {
+    delaiSprinter: lireChamp('dl-sprinter', RESA_DELAIS_DEFAUT.sprinter),
+    delaiClasses: lireChamp('dl-classes', RESA_DELAIS_DEFAUT.classes),
+    delaiLimousine: lireChamp('dl-limousine', RESA_DELAIS_DEFAUT.limousine),
+    updatedAt: new Date().toISOString(),
+  };
+  const existing = await fbGet('config_tarif');
+  if(existing && existing[0]) { await fbUpdate('config_tarif', existing[0]._id, data); }
+  else { await fbPush('config_tarif', Object.assign({}, DEFAULT_HORS_ZONE, data)); }
+  resaDelaisAppliquer(data); _resaDelaisLe = Date.now();
+  ['sprinter','classes','limousine'].forEach(v => { const el = document.getElementById('dl-'+v); if(el) el.value = RESA_DELAIS[v]; });
+  showToast(`Délais enregistrés ✓ — Sprinter ${resaDelaiTexte(RESA_DELAIS.sprinter)} · Classe S ${resaDelaiTexte(RESA_DELAIS.classes)} · Limousine ${resaDelaiTexte(RESA_DELAIS.limousine)}`);
+  try { await addLog(`Délais de réservation : Sprinter ${RESA_DELAIS.sprinter} h, Classe S ${RESA_DELAIS.classes} h, Limousine ${RESA_DELAIS.limousine} h`); } catch(e){}
+};
 
 window.updatePaxMax = function() {
   const veh = document.getElementById('fc-veh').value;
@@ -5306,11 +5390,11 @@ function autoSelectVehicle(count) {
   // prestation haut de gamme choisie explicitement par le dispatch, jamais
   // deduite du nombre de passagers (sinon toute course a 8 pax basculerait
   // en limousine et serait facturee au mauvais tarif).
-  const order = {berline:0, van:1, sprinter:2, bus:3};
+  const order = {berline:0, eco:0, van:1, sprinter:2, bus:3};
   if(order[current] === undefined) return; // limousine/pmr : choix manuel respecte
   if(order[needed] > order[current]) {
     sel.value = needed;
-    const labels = {berline:'Berline', van:'Van', sprinter:'Sprinter', bus:'Bus', pmr:'Van PMR', limousine:'Limousine'};
+    const labels = {berline:'Berline',eco:'Éco', van:'Van', sprinter:'Sprinter', bus:'Bus', pmr:'Van PMR', limousine:'Limousine'};
     showToast(`🚗 Passé en ${labels[needed]} (${count} passagers)`);
   }
 }
@@ -7944,7 +8028,7 @@ function renderVehicules() {
           <div style="margin-top:3px;color:var(--muted2)">🌱 Ce mois : ${Math.round(r.km).toLocaleString('fr-FR')} km à bord · <b style="color:#16a34a">${co2Fmt(r.kg)}</b> CO₂e${r.n?` · ${r.n} transfert${r.n>1?'s':''}${r.n>r.ok?` (${r.n-r.ok} sans données)`:''}`:''}</div>
         </div>`; })()}
       <div class="ic-foot">
-        <span class="bdg bdg-muted">${{van:'🚐 Van',sprinter:'🚌 Sprinter',bus:'🚍 Bus',limousine:'🥂 Limousine'}[v.type]||'🚗 Berline'}</span>
+        <span class="bdg bdg-muted">${{eco:'🚙 Éco',van:'🚐 Van',sprinter:'🚌 Sprinter',bus:'🚍 Bus',limousine:'🥂 Limousine'}[v.type]||'🚗 Berline'}</span>
         <button class="btn btn-ghost btn-xs" onclick="histoVehicule('${v._id}')" title="Qui a utilisé ce véhicule" aria-label="Qui a utilisé ce véhicule"><i class="fas fa-history" aria-hidden="true"></i></button>
         <button class="btn btn-ghost btn-xs" onclick="co2BilanOuvrir('${v._id}')" title="Bilan carbone sur 12 mois" aria-label="Bilan carbone">🌱</button>
         <button class="btn btn-s btn-xs" onclick="openVehiculeModal('${v._id}')" aria-label="Modifier"><i class="fas fa-edit" aria-hidden="true"></i></button>
@@ -8322,11 +8406,13 @@ const GRID_DESTS = [
   {key:'CO', label:'🅿️ CDG (Roissy) ↔ Orly'}
 ];
 const GRID_VEHS = [
+  {key:'eco', label:'🚙 Éco'},
   {key:'berline', label:'🚗 Berline'},
   {key:'van', label:'🚐 Van'},
   {key:'sprinter', label:'🚌 Sprinter'},
   {key:'bus', label:'🚍 Bus'},
-  {key:'classes', label:'🖤 Classe S'}
+  {key:'classes', label:'🖤 Classe S'},
+  {key:'limousine', label:'🥂 Limousine'}
 ];
 
 let clientGrids = {}; // { 'NomClient': { 'R_berline': {client,chauffeur,suppClient,suppChauffeur}, ... }, ... }
@@ -8486,6 +8572,7 @@ function renderClientGrid(clientName) {
   const body = document.getElementById('client-grid-body');
   if(!body) return;
   const grid = clientGrids[clientName] || {};
+  try { const _ce = document.getElementById('cg-eco'); if(_ce) { _ce.checked = grid._eco === true; _ce.disabled = SESSION.role !== 'admin'; } } catch(e){}
   let html = '';
   // Zones prédéfinies (Disney, Paris↔CDG, etc.)
   GRID_DESTS.forEach(dest => {
@@ -8737,6 +8824,26 @@ function readGridCell(k) {
   };
 }
 
+// Gamme ÉCO en option pour un partenaire (16/12/2026) : seul l'admin l'active ou la désactive. Enregistré tout de
+// suite dans la grille du partenaire (« _eco »), que le partenaire lit déjà pour ses prix.
+window.cgEcoBasculer = async function(actif) {
+  const box = document.getElementById('cg-eco');
+  if(SESSION.role!=='admin'){ showToast('Réservé à l\'administrateur', true); if(box) box.checked = !actif; return; }
+  if(!currentGridClient){ if(box) box.checked = false; showToast('Choisissez un client', true); return; }
+  const safeKey = currentGridClient.replace(/[.#$/\[\]]/g, '_');
+  try {
+    const r = await fetch(`${FB_URL}/client_grids/${safeKey}/_eco.json${authParam(await getAuthToken())}`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(actif ? true : null)});
+    if(!r.ok) throw new Error('refus ' + r.status);
+    const g = clientGrids[currentGridClient] || (clientGrids[currentGridClient] = {});
+    if(actif) g._eco = true; else delete g._eco;
+    showToast(actif ? `Gamme ÉCO activée pour ${currentGridClient} ✓` : `Gamme ÉCO désactivée pour ${currentGridClient}`);
+    try { await addLog(`Gamme ÉCO ${actif ? 'activée' : 'désactivée'} : ${currentGridClient}`); } catch(e){}
+  } catch(e) {
+    if(box) box.checked = !actif;
+    showToast('La gamme ÉCO n\'a pas pu être modifiée', true);
+  }
+};
+
 window.saveClientGrid = async function() {
   if(SESSION.role!=='admin'){showToast('Accès non autorisé',true);return;}
   if(!currentGridClient) { showToast('Choisissez un client', true); return; }
@@ -8758,6 +8865,8 @@ window.saveClientGrid = async function() {
   if (attente && typeof attente === 'object' && Object.keys(attente).length > 0) {
     grid._attente = attente;
   }
+  // ★ Conserver l'option « Gamme ÉCO proposée à ce partenaire »
+  if (clientGrids[currentGridClient]?._eco === true) grid._eco = true;
   const safeKey = currentGridClient.replace(/[.#$/\[\]]/g, '_');
   try {
     await fetch(`${FB_URL}/client_grids/${safeKey}.json${authParam(await getAuthToken())}`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(grid)});
@@ -8825,7 +8934,7 @@ function renderTarifs() {
               ${t.van_nuit?`<div style="font-size:10px;color:var(--blue);margin-top:2px">🌙 ${t.van_nuit}€ nuit</div>`:''}
               ${t.prixChauffeur_van?`<div style="font-size:10px;color:var(--green);margin-top:3px;border-top:1px solid var(--border);padding-top:3px">Ch: ${t.prixChauffeur_van}€</div>`:''}
             </div>`:''}
-            ${t.eco?`<div style="background:var(--dark);border-radius:var(--r-xs);padding:5px 10px;text-align:center;border:1px solid var(--border)"><div style="font-size:15px;font-weight:700;color:var(--green)">${t.eco}€</div><div style="font-size:9px;color:var(--muted)">💚 Eco</div></div>`:''}
+            ${t.eco?`<div style="background:var(--dark);border-radius:var(--r-xs);padding:5px 10px;text-align:center;border:1px solid var(--border)"><div style="font-size:15px;font-weight:700;color:var(--green)">${E(t.eco)}€</div><div style="font-size:9px;color:var(--muted)">🚙 Éco</div>${t.prixChauffeur_eco?`<div style="font-size:10px;color:var(--green);margin-top:3px;border-top:1px solid var(--border);padding-top:3px">Ch: ${E(t.prixChauffeur_eco)}€</div>`:''}</div>`:''}
           </div>
           ${t.commission?`<div style="font-size:10px;color:var(--gold);margin-top:5px">💼 Commission : ${t.commission}%</div>`:''}
           ${t.terminal_supp?`<div style="font-size:10px;color:var(--orange);margin-top:3px">➕ Terminal supplémentaire : +${t.terminal_supp}€</div>`:''}
@@ -8846,8 +8955,8 @@ window.openTarifModal = function(id) {
   sel.innerHTML = '<option value="">— Choisir un client —</option>' +
     sorted.map(n => `<option value="${E(n)}">${E(n)}</option>`).join('');
 
-  const fields = ['tf-dep','tf-arr','tf-berline','tf-van','tf-sprinter','tf-bus','tf-pmr','tf-limousine',
-    'tf-ch-berline','tf-ch-van','tf-ch-sprinter','tf-ch-bus','tf-ch-pmr','tf-ch-limousine','tf-nuit','tf-min','tf-dept-dep','tf-dept-arr'];
+  const fields = ['tf-dep','tf-arr','tf-eco','tf-berline','tf-van','tf-sprinter','tf-bus','tf-pmr','tf-limousine','tf-classes','tf-ch-classes',
+    'tf-ch-eco','tf-ch-berline','tf-ch-van','tf-ch-sprinter','tf-ch-bus','tf-ch-pmr','tf-ch-limousine','tf-nuit','tf-min','tf-dept-dep','tf-dept-arr'];
   document.getElementById('tf-edit-id').value = id || '';
 
   if(id) {
@@ -8859,9 +8968,11 @@ window.openTarifModal = function(id) {
     document.getElementById('tf-arr').value = t.arrivee || (t.route||'').split('→')[1]?.trim() || '';
     document.getElementById('tf-cat').value = t.categorie || 'autre';
     document.getElementById('tf-berline').value = t.berline || '';
+    { const _e = document.getElementById('tf-eco'); if(_e) _e.value = t.eco || ''; const _ec = document.getElementById('tf-ch-eco'); if(_ec) _ec.value = t.prixChauffeur_eco || ''; }
     document.getElementById('tf-van').value = t.van || '';
     document.getElementById('tf-sprinter').value = t.sprinter || '';
     document.getElementById('tf-limousine').value = t.limousine || '';
+    { const _c = document.getElementById('tf-classes'); if(_c) _c.value = t.classes || ''; const _cc = document.getElementById('tf-ch-classes'); if(_cc) _cc.value = t.prixChauffeur_classes || ''; }
     document.getElementById('tf-bus').value = t.bus || '';
     document.getElementById('tf-pmr').value = t.pmr || '';
     document.getElementById('tf-ch-berline').value = t.prixChauffeur_berline || '';
@@ -8896,10 +9007,14 @@ window.saveTarif = async function() {
   const data = {
     client:sanitize(client,100), depart:sanitize(dep,200), arrivee:sanitize(arr,200), route:sanitize(route,200),
     categorie: document.getElementById('tf-cat').value,
+    eco: document.getElementById('tf-eco')?.value || '',
+    prixChauffeur_eco: document.getElementById('tf-ch-eco')?.value || '',
     berline: document.getElementById('tf-berline').value,
     van: document.getElementById('tf-van').value,
     sprinter: document.getElementById('tf-sprinter').value,
     limousine: document.getElementById('tf-limousine').value,
+    classes: document.getElementById('tf-classes')?.value || '',
+    prixChauffeur_classes: document.getElementById('tf-ch-classes')?.value || '',
     bus: document.getElementById('tf-bus').value,
     pmr: document.getElementById('tf-pmr').value,
     prixChauffeur_berline: document.getElementById('tf-ch-berline').value,
@@ -10385,11 +10500,15 @@ window.renderZonesList = async function() {
       </div>
       <div style="display:flex;gap:10px;align-items:center;flex-shrink:0">
         <div style="text-align:right;font-size:12px">
+          ${parseFloat(z.eco)>0?`<span style="color:var(--green);font-weight:700">🚙 ${E(z.eco)}€</span>
+          <span style="color:var(--muted);margin:0 4px">·</span>`:''}
           <span style="color:var(--gold);font-weight:700">🚗 ${z.berline||'—'}€</span>
           <span style="color:var(--muted);margin:0 4px">·</span>
           <span style="color:var(--white2)">🚐 ${z.van||'—'}€</span>
           <span style="color:var(--muted);margin:0 4px">·</span>
-          <span style="color:var(--muted)">🚌 ${z.sprinter||'—'}€</span>
+          <span style="color:var(--muted)">🚌 ${z.sprinter||'—'}€</span>${parseFloat(z.classes)>0?`
+          <span style="color:var(--muted);margin:0 4px">·</span><span style="color:var(--white2)">🖤 ${E(z.classes)}€</span>`:''}${parseFloat(z.limousine)>0?`
+          <span style="color:var(--muted);margin:0 4px">·</span><span style="color:var(--white2)">🥂 ${E(z.limousine)}€</span>`:''}
         </div>
         <button onclick='openZoneModal(${JSON.stringify(z)})' class="btn btn-ghost btn-sm" aria-label="Modifier"><i class="fas fa-edit" aria-hidden="true"></i></button>
         <button onclick="deleteZone('${z._id}')" class="btn btn-ghost btn-sm" style="color:var(--red)" aria-label="Supprimer"><i class="fas fa-trash" aria-hidden="true"></i></button>
@@ -10407,6 +10526,7 @@ window.deleteZone = async function(id) {
 
 window.saveHorsZone = async function() {
   const data = {
+    eco: parseFloat(document.getElementById('hz-eco')?.value)||0,   // 0 = gamme Éco non proposée hors zone
     berline: parseFloat(document.getElementById('hz-berline').value)||1.8,
     van: parseFloat(document.getElementById('hz-van').value)||2.2,
     sprinter: parseFloat(document.getElementById('hz-sprinter').value)||2.8,
@@ -10421,17 +10541,19 @@ window.saveHorsZone = async function() {
   if(existing && existing[0]) { await fbUpdate('config_tarif', existing[0]._id, data); }
   else { await fbPush('config_tarif', data); }
   showToast('Tarifs hors zone enregistrés ✓');
-  document.getElementById('hz-tarif-display').textContent = `Berline ${data.berline}€/km · Van ${data.van}€/km · Sprinter ${data.sprinter}€/km`;
+  document.getElementById('hz-tarif-display').textContent = `${data.eco?'Éco '+data.eco+'€/km · ':''}Berline ${data.berline}€/km · Van ${data.van}€/km · Sprinter ${data.sprinter}€/km`;
 };
 
 window.loadHorsZoneForm = async function() {
   const hz = await getHorsZone();
-  ['berline','van','sprinter','limousine','classes','pec','majoration','min'].forEach(k=>{
+  ['eco','berline','van','sprinter','limousine','classes','pec','majoration','min'].forEach(k=>{
     const el = document.getElementById('hz-'+k);
     if(el && hz[k]) el.value = hz[k];
   });
   const disp = document.getElementById('hz-tarif-display');
-  if(disp) disp.textContent = `Berline ${hz.berline||1.8}€/km · Van ${hz.van||2.2}€/km · Sprinter ${hz.sprinter||2.8}€/km`;
+  if(disp) disp.textContent = `${parseFloat(hz.eco)>0?'Éco '+hz.eco+'€/km · ':''}Berline ${hz.berline||1.8}€/km · Van ${hz.van||2.2}€/km · Sprinter ${hz.sprinter||2.8}€/km`;
+  // Délais minimum de réservation (Sprinter, Classe S, Limousine)
+  try { resaDelaisAppliquer(hz); ['sprinter','classes','limousine'].forEach(v => { const el = document.getElementById('dl-'+v); if(el) el.value = RESA_DELAIS[v]; }); } catch(e){}
 };
 
 // Charger les zones quand on arrive sur la page tarifs
@@ -10470,12 +10592,21 @@ window.submitClientBooking=async function(){
   // Un client ne peut pas réserver dans le passé (admin/dispatch ne sont pas concernés par cette limite)
   const now = new Date(); now.setMinutes(now.getMinutes()-now.getTimezoneOffset());
   if(dt < now.toISOString().slice(0,16)) { showToast('La date de la course ne peut pas être dans le passé', true); return; }
+  // Délai minimum de réservation par gamme (Sprinter, Classe S, Limousine : réglé par l'admin). Les clients des
+  // gérants (espace privé) ne sont pas concernés.
+  const _vehRes = document.getElementById('cb-veh')?.value || cbCurrentVeh;
+  if(!SESSION.isGClient) {
+    try { await resaDelaisCharger(); } catch(e){}
+    if(resaTropTot(_vehRes, dt, false)) { showToast(resaMessage(_vehRes, true), true); return; }
+  }
+  // Gammes Éco, Classe S, Limousine : seulement si elles sont proposées à ce compte et qu'un prix existe pour ce trajet.
+  if(CB_GAMMES_OPTION.includes(_vehRes) && (!cbGammeAutorisee(_vehRes) || !(cbCurrentPrix > 0))) { showToast('Cette gamme n\'est pas disponible pour ce trajet.', true); return; }
   // Vérifier la capacité du véhicule : un client ne peut pas dépasser (seuls
   // admin/dispatch peuvent forcer). Berline = 4 max.
   const paxCount = parseInt(document.getElementById('cb-pax')?.value) || 1;
   const vehCap = VEH_CAPACITY[cbCurrentVeh] || 99;
   if(paxCount > vehCap) {
-    showToast(`Une ${cbCurrentVeh} accueille ${vehCap} passagers maximum. Choisissez un véhicule plus grand pour ${paxCount} passagers.`, true);
+    showToast(`${cbNomGamme(cbCurrentVeh)} accueille ${vehCap} passagers maximum. Choisissez un véhicule plus grand pour ${paxCount} passagers.`, true);
     checkVehCapacityClient();
     return;
   }
@@ -10885,7 +11016,7 @@ window.openCarteTrajets = async function(driverId, dateStr) {
   const ch = (D.chauffeurs || []).find(x => x._id === driverId);
   if (!ch) { showToast('Chauffeur introuvable', true); return; }
   const chName = ch.prenom + (ch.nom ? ' ' + ch.nom : '');
-  const vehLabel = ch.vehicule ? ({berline:'Berline',van:'Van',sprinter:'Sprinter',bus:'Bus',pmr:'PMR',limousine:'Limousine',classes:'Classe S'}[ch.vehicule] || ch.vehicule) : '';
+  const vehLabel = ch.vehicule ? ({berline:'Berline',eco:'Éco',van:'Van',sprinter:'Sprinter',bus:'Bus',pmr:'PMR',limousine:'Limousine',classes:'Classe S'}[ch.vehicule] || ch.vehicule) : '';
   const immat = ch.immat || ch.immatriculation || '';
 
   // Date par défaut : aujourd'hui (YYYYMMDD)
@@ -12160,7 +12291,7 @@ function alerteTexte(c, recup, eta) {
   const imm = String(c.vehImmat || moiCh.vehImmatJour || c.immat || '').trim().toUpperCase();
   const vehs = (D.vehicules && D.vehicules.length) ? D.vehicules : (window._alerteVeh || []);
   const v = imm ? vehs.find(function(x){ return String(x.immat || '').trim().toUpperCase() === imm; }) : null;
-  const vehNom = v ? [v.marque, v.modele].filter(Boolean).join(' ') : ({ berline: 'Berline', van: 'Van', sprinter: 'Sprinter', bus: 'Bus', pmr: 'Van PMR', limousine: 'Limousine', classes: 'Classe S' }[c.vehicule] || '');
+  const vehNom = v ? [v.marque, v.modele].filter(Boolean).join(' ') : ({ berline: 'Berline',eco:'Éco', van: 'Van', sprinter: 'Sprinter', bus: 'Bus', pmr: 'Van PMR', limousine: 'Limousine', classes: 'Classe S' }[c.vehicule] || '');
   const nom = c.chauffeur || SESSION.name || 'Le chauffeur';
   const lieu = String(recup ? (c.depart || c.lieu || '') : (c.arrivee || '')).slice(0, 70);
   const pax = (Array.isArray(c.passagers) ? c.passagers : []).filter(function(p){ return p && p.present !== false; }).map(function(p){ return ((p.prenom || '') + ' ' + (p.nom || '')).trim(); }).filter(Boolean).slice(0, 4).join(', ');
@@ -12984,7 +13115,7 @@ function extCourseCard() {
   const prix = (c.prixChauffeur!=null && c.prixChauffeur!=='') ? `<div style="background:linear-gradient(135deg,#b8860b,#d4a933);border-radius:12px;padding:14px;text-align:center;margin-bottom:16px">
       <div style="font-size:12px;opacity:0.9">Prix convenu chauffeur</div>
       <div style="font-size:28px;font-weight:800">${fmtE(c.prixChauffeur)}</div></div>` : '';
-  const vehNom = ({berline:'Berline',van:'Van',sprinter:'Sprinter',bus:'Bus',pmr:'PMR',limousine:'Limousine',classes:'Classe S'})[c.vehicule] || c.vehicule || '—';
+  const vehNom = ({berline:'Berline',eco:'Éco',van:'Van',sprinter:'Sprinter',bus:'Bus',pmr:'PMR',limousine:'Limousine',classes:'Classe S'})[c.vehicule] || c.vehicule || '—';
   const nomPax = extNomPassager(c);
   // Navigation : vers la prise en charge, puis vers la destination une fois sur place
   const versArr = ['sur_place','onboard','depose'].includes(c.statut);

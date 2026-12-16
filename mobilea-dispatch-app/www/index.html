@@ -1215,6 +1215,10 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
           <div style="padding:16px">
             <div style="font-size:12px;color:var(--muted);margin-bottom:14px">Prix de base et supplément par arrêt supplémentaire. Tous les montants en € TTC. Sélectionnez un client pour voir/modifier sa grille.</div>
             <div id="client-grid-wrap" style="display:none">
+              <label id="cg-eco-wrap" style="display:flex;align-items:center;gap:12px;margin:0 0 12px;padding:12px 14px;background:var(--card2);border:1px solid var(--border);border-radius:10px;cursor:pointer">
+                <input type="checkbox" id="cg-eco" onchange="cgEcoBasculer(this.checked)" style="width:20px;height:20px;flex:0 0 auto;accent-color:var(--gold)">
+                <span><strong style="font-size:13px;color:var(--white)">🚙 Gamme ÉCO proposée à ce partenaire</strong><span style="display:block;font-size:11px;color:var(--muted);margin-top:2px">Décoché : ce partenaire ne voit pas la gamme Éco dans sa réservation. Les prix Éco se saisissent dans les lignes « Éco » ci-dessous. Réservé à l'administrateur, enregistré tout de suite.</span></span>
+              </label>
               <div style="overflow-x:auto">
                 <table style="width:100%;border-collapse:collapse;font-size:12px;min-width:680px">
                   <thead>
@@ -1267,6 +1271,7 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
           <div class="sec-h"><div class="sec-t"><i class="fas fa-road" style="color:var(--blue)"></i> Tarif hors zone (au km)</div></div>
           <div style="padding:16px">
             <div class="fg3">
+              <div class="fld"><label>🚙 Éco (€/km)</label><input type="number" id="hz-eco" step="0.1" min="0" placeholder="vide = non proposée" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:13px;outline:none"></div>
               <div class="fld"><label>Berline (€/km)</label><input type="number" id="hz-berline" step="0.1" min="0" placeholder="1.80" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none"></div>
               <div class="fld"><label>Van (€/km)</label><input type="number" id="hz-van" step="0.1" min="0" placeholder="2.20" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none"></div>
               <div class="fld"><label>Sprinter (€/km)</label><input type="number" id="hz-sprinter" step="0.1" min="0" placeholder="2.80" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none"></div>
@@ -1279,6 +1284,16 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
               <div class="fld"><label>Min. de facturation (€)</label><input type="number" id="hz-min" step="1" min="0" placeholder="30" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none"></div>
             </div>
             <button class="btn btn-p" style="margin-top:12px" onclick="saveHorsZone()"><i class="fas fa-save"></i> Enregistrer les tarifs hors zone</button>
+            <div id="dl-bloc" style="margin-top:20px;padding-top:16px;border-top:1px solid var(--border)">
+              <div style="font-size:14px;font-weight:800;color:var(--white);margin-bottom:4px"><i class="fas fa-clock" style="margin-right:6px;color:var(--gold)"></i> Délai minimum de réservation</div>
+              <div style="font-size:12px;color:var(--muted);margin-bottom:12px;line-height:1.5">Nombre d'heures minimum entre la réservation et la prise en charge. Vaut pour tout le monde : clients, partenaires, dispatch et admin. Mettre 0 pour ne fixer aucun délai.</div>
+              <div class="fg3">
+                <div class="fld"><label>🚌 Sprinter (heures)</label><input type="number" id="dl-sprinter" step="1" min="0" max="720" placeholder="48" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none"></div>
+                <div class="fld"><label>🖤 Classe S (heures)</label><input type="number" id="dl-classes" step="1" min="0" max="720" placeholder="12" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none"></div>
+                <div class="fld"><label>🥂 Limousine (heures)</label><input type="number" id="dl-limousine" step="1" min="0" max="720" placeholder="0" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none"></div>
+              </div>
+              <button class="btn btn-p" style="margin-top:12px" onclick="saveDelaisResa()"><i class="fas fa-save"></i> Enregistrer les délais</button>
+            </div>
           </div>
         </div>
       </div>
@@ -2127,7 +2142,7 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
             </div>
             <div class="fg2" style="margin-bottom:14px">
               <div class="fld"><label>Date &amp; heure</label><input id="gn-dt" type="datetime-local"></div>
-              <div class="fld"><label>Véhicule</label><select id="gn-veh"><option value="berline">🚗 Berline</option><option value="van">🚐 Van</option><option value="sprinter">🚌 Sprinter</option><option value="bus">🚍 Bus</option><option value="pmr">♿ Van PMR</option><option value="limousine">🥂 Limousine</option></select></div>
+              <div class="fld"><label>Véhicule</label><select id="gn-veh"><option value="berline">🚗 Berline</option><option value="eco">🚙 Éco</option><option value="van">🚐 Van</option><option value="sprinter">🚌 Sprinter</option><option value="bus">🚍 Bus</option><option value="pmr">♿ Van PMR</option><option value="limousine">🥂 Limousine</option></select></div>
             </div>
             <div class="fld"><label>Départ</label><input id="gn-dep" type="text" placeholder="Adresse de prise en charge" maxlength="200"></div>
             <div class="fld"><label>Arrivée</label><input id="gn-arr" type="text" placeholder="Adresse de destination" maxlength="200"></div>
@@ -2255,6 +2270,7 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
           <div class="fld"><label>Véhicule</label>
             <select id="fc-veh" onchange="genRef();updatePaxMax();autoFillPrix()">
               <option value="berline">🚗 Berline (3 pax)</option>
+              <option value="eco">🚙 Éco (3 pax)</option>
               <option value="van">🚐 Van (8 pax)</option>
               <option value="sprinter">🚌 Sprinter (19 pax)</option>
               <option value="bus">🚍 Bus (35 pax)</option>
@@ -2530,7 +2546,14 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
         <!-- Sélection véhicule style Uber -->
         <div style="margin-bottom:14px">
           <div style="font-size:13px;font-weight:800;color:#111;margin-bottom:8px">Véhicule</div>
+          <style>.cb-vehsN{flex-wrap:wrap}.cb-vehsN>div{flex:1 1 calc(33.33% - 6px)!important}@media (max-width:520px){.cb-vehs4,.cb-vehsN{flex-wrap:wrap}.cb-vehs4>div,.cb-vehsN>div{flex:1 1 calc(50% - 4px)!important}}</style>
           <div style="display:flex;gap:8px">
+            <div id="veh-eco" onclick="cbSelectVeh('eco')" style="display:none;flex:1;padding:12px 8px;background:var(--card2);border:2px solid transparent;border-radius:14px;cursor:pointer;text-align:center;transition:all .15s;min-width:0" role="button" tabindex="0">
+              <div style="font-size:20px;color:#374151;line-height:1"><i class="fas fa-car" aria-hidden="true"></i></div>
+              <div style="font-size:14px;font-weight:800;color:#111;margin-top:6px">Éco</div>
+              <div style="font-size:11px;color:#5f6368">1 à 3 passagers</div>
+              <div id="veh-eco-prix" style="font-size:15px;font-weight:800;color:var(--gold);margin-top:4px">—</div>
+            </div>
             <div id="veh-berline" onclick="cbSelectVeh('berline')" style="flex:1;padding:12px 8px;background:var(--gold-dim);border:2px solid var(--gold);border-radius:14px;cursor:pointer;text-align:center;transition:all .15s;min-width:0" role="button" tabindex="0">
               <div style="font-size:20px;color:#374151;line-height:1"><i class="fas fa-car-side" aria-hidden="true"></i></div>
               <div style="font-size:14px;font-weight:800;color:#111;margin-top:6px">Berline</div>
@@ -2549,8 +2572,21 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
               <div style="font-size:11px;color:#5f6368">1 à 16 passagers</div>
               <div id="veh-sprinter-prix" style="font-size:15px;font-weight:800;color:var(--gold);margin-top:4px">—</div>
             </div>
+            <div id="veh-classes" onclick="cbSelectVeh('classes')" style="display:none;flex:1;padding:12px 8px;background:var(--card2);border:2px solid transparent;border-radius:14px;cursor:pointer;text-align:center;transition:all .15s;min-width:0" role="button" tabindex="0">
+              <div style="font-size:20px;color:#374151;line-height:1"><i class="fas fa-gem" aria-hidden="true"></i></div>
+              <div style="font-size:14px;font-weight:800;color:#111;margin-top:6px">Classe S</div>
+              <div style="font-size:11px;color:#5f6368">1 à 3 passagers</div>
+              <div id="veh-classes-prix" style="font-size:15px;font-weight:800;color:var(--gold);margin-top:4px">—</div>
+            </div>
+            <div id="veh-limousine" onclick="cbSelectVeh('limousine')" style="display:none;flex:1;padding:12px 8px;background:var(--card2);border:2px solid transparent;border-radius:14px;cursor:pointer;text-align:center;transition:all .15s;min-width:0" role="button" tabindex="0">
+              <div style="font-size:20px;color:#374151;line-height:1"><i class="fas fa-champagne-glasses" aria-hidden="true"></i></div>
+              <div style="font-size:14px;font-weight:800;color:#111;margin-top:6px">Limousine</div>
+              <div style="font-size:11px;color:#5f6368">1 à 8 passagers</div>
+              <div id="veh-limousine-prix" style="font-size:15px;font-weight:800;color:var(--gold);margin-top:4px">—</div>
+            </div>
           </div>
           <input type="hidden" id="cb-veh" value="berline">
+          <div id="cb-delai-note" style="display:none;margin-top:10px;padding:10px 12px;background:#fffaeb;border:1px solid #fedf89;border-radius:10px;font-size:12.5px;color:#93370d;font-weight:600"><i class="fas fa-clock" aria-hidden="true" style="margin-right:6px"></i><span id="cb-delai-note-txt"></span></div>
           <div id="cb-capacity-warn" style="display:none;margin-top:10px;padding:10px 12px;background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.35);border-radius:8px;font-size:12px;color:#ef4444"></div>
         </div>
       </div>
@@ -2723,6 +2759,10 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
       </div>
       <div style="font-size:12px;font-weight:700;color:var(--gold);margin:12px 0 6px;text-transform:uppercase;letter-spacing:.05em">Prix fixe par véhicule (€ TTC)</div>
       <div class="fg3">
+        <div class="fld"><label>🚙 Éco</label>
+          <input type="number" id="zt-eco" step="0.5" min="0" placeholder="vide = non proposée"
+            style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none;font-weight:700">
+        </div>
         <div class="fld"><label>🚗 Berline</label>
           <input type="number" id="zt-berline" step="0.5" min="0" placeholder="100"
             style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none;font-weight:700">
@@ -2737,6 +2777,10 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
         </div>
         <div class="fld"><label>🥂 Limousine</label>
           <input type="number" id="zt-limousine" step="0.5" min="0" placeholder="250"
+            style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none">
+        </div>
+        <div class="fld"><label>🖤 Classe S</label>
+          <input type="number" id="zt-classes" step="0.5" min="0" placeholder="vide = non proposée"
             style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none">
         </div>
       </div>
@@ -2839,7 +2883,7 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
       <div class="fg2"><div class="fld"><label>Prénom *</label><input type="text" id="ch-prenom" placeholder="Prénom" maxlength="200"></div><div class="fld"><label>Nom</label><input type="text" id="ch-nom" placeholder="Nom" maxlength="200"></div></div>
       <div class="fg2"><div class="fld"><label>Téléphone</label><input type="tel" id="ch-tel" placeholder="+33 6 00 00 00 00" maxlength="20"></div><div class="fld"><label>Email</label><input type="email" id="ch-email" placeholder="email@exemple.com" maxlength="100"></div></div>
       <div class="fg2">
-        <div class="fld"><label>Véhicule</label><select id="ch-veh"><option value="berline">🚗 Berline</option><option value="van">🚐 Van</option><option value="sprinter">🚌 Sprinter</option><option value="bus">🚍 Bus</option><option value="pmr">♿ Van PMR</option><option value="limousine">🥂 Limousine</option><option value="classes">🖤 Classe S</option></select></div>
+        <div class="fld"><label>Véhicule</label><select id="ch-veh"><option value="berline">🚗 Berline</option><option value="eco">🚙 Éco</option><option value="van">🚐 Van</option><option value="sprinter">🚌 Sprinter</option><option value="bus">🚍 Bus</option><option value="pmr">♿ Van PMR</option><option value="limousine">🥂 Limousine</option><option value="classes">🖤 Classe S</option></select></div>
         <div class="fld" id="ch-vehjour-wrap" style="display:none">
           <label>Véhicule du jour <span style="font-weight:400;color:var(--muted);font-size:11px">(utilisé pour ses courses, modifiable à tout moment)</span></label>
           <select id="ch-vehjour"><option value="">— Aucun (type par défaut) —</option></select>
@@ -3033,7 +3077,7 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
       <div class="fg2"><div class="fld"><label>Marque *</label><input type="text" id="vh-marque" placeholder="Mercedes" maxlength="200"></div><div class="fld"><label>Modèle</label><input type="text" id="vh-modele" placeholder="Classe E" maxlength="200"></div></div>
       <div class="fg2"><div class="fld"><label>Immatriculation</label><input type="text" id="vh-immat" placeholder="AB-123-CD" maxlength="200"></div><div class="fld"><label>Année</label><input type="number" id="vh-annee" placeholder="2024"></div></div>
       <div class="fg2">
-        <div class="fld"><label>Type</label><select id="vh-type"><option value="berline">Berline</option><option value="van">Van</option><option value="sprinter">Sprinter</option><option value="bus">Bus</option><option value="pmr">Van PMR</option><option value="limousine">Limousine</option><option value="classes">Classe S</option></select></div>
+        <div class="fld"><label>Type</label><select id="vh-type"><option value="berline">Berline</option><option value="eco">Éco</option><option value="van">Van</option><option value="sprinter">Sprinter</option><option value="bus">Bus</option><option value="pmr">Van PMR</option><option value="limousine">Limousine</option><option value="classes">Classe S</option></select></div>
         <div class="fld"><label>Km</label><input type="number" id="vh-km" placeholder="0"></div>
       </div>
       <div class="fld"><label>Société <span style="font-weight:400;color:var(--muted);font-size:11px">(choisir d'abord pour filtrer les chauffeurs)</span></label><select id="vh-societe" onchange="fillVehChauffeurSelect()"><option value="">— MOBILEA (aucune société) —</option></select></div>
@@ -3178,6 +3222,11 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
         <div style="font-size:11px;color:var(--green);font-weight:700;text-align:center">Prix CHAUFFEUR (€)</div>
       </div>
       <div style="display:grid;grid-template-columns:90px 1fr 1fr;gap:8px;align-items:center;margin-bottom:6px">
+        <div style="font-size:12px;font-weight:600">🚙 Éco</div>
+        <input type="number" id="tf-eco" placeholder="0" style="text-align:center">
+        <input type="number" id="tf-ch-eco" placeholder="0" style="text-align:center">
+      </div>
+      <div style="display:grid;grid-template-columns:90px 1fr 1fr;gap:8px;align-items:center;margin-bottom:6px">
         <div style="font-size:12px;font-weight:600">🚗 Berline</div>
         <input type="number" id="tf-berline" placeholder="0" style="text-align:center">
         <input type="number" id="tf-ch-berline" placeholder="0" style="text-align:center">
@@ -3206,6 +3255,11 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
         <div style="font-size:12px;font-weight:600">🥂 Limousine</div>
         <input type="number" id="tf-limousine" placeholder="0" style="text-align:center">
         <input type="number" id="tf-ch-limousine" placeholder="0" style="text-align:center">
+      </div>
+      <div style="display:grid;grid-template-columns:90px 1fr 1fr;gap:8px;align-items:center;margin-bottom:6px">
+        <div style="font-size:12px;font-weight:600">🖤 Classe S</div>
+        <input type="number" id="tf-classes" placeholder="0" style="text-align:center">
+        <input type="number" id="tf-ch-classes" placeholder="0" style="text-align:center">
       </div>
       <div class="fld" style="margin-top:10px"><label>Supplément nuit TTC (€)</label><input type="number" id="tf-nuit" placeholder="0"></div>
       <div class="fld" style="margin-top:10px"><label>Prix minimum TTC (€) <span style="font-weight:400;color:var(--muted);font-size:11px">(plancher : la course ne descend pas en dessous)</span></label><input type="number" id="tf-min" placeholder="0"></div>
