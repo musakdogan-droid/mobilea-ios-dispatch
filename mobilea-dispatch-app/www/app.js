@@ -901,7 +901,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-15-c8';
+const APP_JEU = '2026-12-16-c9';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -3823,7 +3823,7 @@ function marqueAppliquer() {
     brand.parentNode.insertBefore(img, brand);
   }
   const pied = document.getElementById('rgpd-login-footer');
-  if (pied) pied.innerHTML = 'En vous connectant, vous acceptez notre <a href="https://mobilea-6tg.pages.dev/privacy-black-limousine.html" target="_blank" style="text-decoration:underline">politique de confidentialité</a>.<br>Black Limousine · 28 rue Paul Barennes, 77100 Meaux';
+  if (pied) pied.innerHTML = 'En vous connectant, vous acceptez notre <a href="https://app.mobilea-app.com/privacy-black-limousine.html" target="_blank" style="text-decoration:underline">politique de confidentialité</a>.<br>Black Limousine · 28 rue Paul Barennes, 77100 Meaux';
   try {
     const t = document.querySelector('#pane-chauffeur > div');
     if (t && /Connexion Chauffeur/.test(t.textContent)) t.textContent = 'Connexion';
@@ -9854,7 +9854,7 @@ window.clSaveProfil = async function(){
 };
 
 // Politique de confidentialité (lien exigé par l'App Store, règle 5.1.1(i)).
-window.MOBILEA_PRIVACY_URL = window.MOBILEA_PRIVACY_URL || 'https://mobilea-6tg.pages.dev/confidentialite.html';
+window.MOBILEA_PRIVACY_URL = window.MOBILEA_PRIVACY_URL || 'https://app.mobilea-app.com/confidentialite.html';
 window.mobileaOuvrirConfidentialite = function(){
   var u = window.MOBILEA_PRIVACY_URL;
   try {
@@ -10597,6 +10597,9 @@ window.submitClientBooking=async function(){
     } catch(e){}
   }
   const _corpsCourse = {type:'transfert',client:_clientCourse,datetime:dt,depart:dep,arrivee:arr,vehicule:vehChoisi,pax:parseInt(document.getElementById('cb-pax').value)||1,bagages:parseInt(document.getElementById('cb-bagages').value)||0,options,vol:sanitize(document.getElementById('cb-vol').value,20),notes:sanitize(document.getElementById('cb-notes').value,500),passagers,statut:'nouvelle',source:SESSION.isPartenaire?'partenaire':'client',prix:((_remisePromo>0?_prixApresPromo:prixCourse)||null),prixBrut:(_remisePromo>0?(prixCourse||null):null),remisePromo:(_remisePromo||null),prixChauffeur:prixChauffeurCourse||null,mode_paiement:modePaiement,paiement_statut:paiementEnLigne?'en_attente':'',createdByClient:SESSION.name,clientUser:(SESSION.clientUser||SESSION.email||null),createdByUid:((window.fbAuth&&window.fbAuth.currentUser&&window.fbAuth.currentUser.uid)||SESSION.uid||null),partenaireUid:SESSION.isPartenaire?SESSION.partenaireUid:null,createdAt:new Date().toISOString(),pickupLat:pickupCoords?.lat||null,pickupLng:pickupCoords?.lng||null,dropLat:dropCoords?.lat||null,dropLng:dropCoords?.lng||null,passagerAutre:_bookFor,etapes:(_etapes.length?_etapes:null),codePromo:(_promo||null)};
+  // Lien de suivi passager (16/12/2026) : le jeton est créé avec la réservation, pour que le client ou le
+  // partenaire puisse envoyer le lien de suivi à tout moment (après, la base ne le laisse plus écrire).
+  try { if (typeof clJetonSuivi === 'function') _corpsCourse.suiviToken = clJetonSuivi(); } catch(e) {}
   if(SESSION.isGClient) {
     const _p0 = (passagers && passagers[0]) || {};
     const _gc = {
@@ -10667,16 +10670,16 @@ window.submitClientBooking=async function(){
       // proposer lui-même la course aux chauffeurs : c'est le dispatch / le
       // secours automatique (chauffeur le plus proche sous 1 min) qui s'en
       // charge. On prévient le staff et on informe le client honnêtement.
-      notifierStaff('🆕 Nouvelle réservation (urgente)', `${E(SESSION.societe||SESSION.name)} — ${dep} → ${arr} — ${fdt(dt)}`, 'https://mobilea-6tg.pages.dev/#dispatch');
+      notifierStaff('🆕 Nouvelle réservation (urgente)', `${E(SESSION.societe||SESSION.name)} — ${dep} → ${arr} — ${fdt(dt)}`, 'https://app.mobilea-app.com/#dispatch');
       showToast('✓ Demande urgente reçue — nous recherchons le chauffeur le plus proche, vous serez prévenu dès qu\'il accepte');
     } else if(autoDispatch && newId) {
       showToast('🔍 Recherche du chauffeur le plus proche...');
-      notifierStaff('🆕 Nouvelle réservation (urgente)', `${E(SESSION.societe||SESSION.name)} — ${dep} → ${arr} — ${fdt(dt)}`, 'https://mobilea-6tg.pages.dev/#dispatch');
+      notifierStaff('🆕 Nouvelle réservation (urgente)', `${E(SESSION.societe||SESSION.name)} — ${dep} → ${arr} — ${fdt(dt)}`, 'https://app.mobilea-app.com/#dispatch');
       const started = await startOfferCycle(newId, pickupCoords?.lat||null, pickupCoords?.lng||null);
       if(started) { showToast('✓ Demande envoyée au chauffeur le plus proche — en attente de confirmation'); await loadAll(); }
       else { showToast('Demande envoyée — aucun chauffeur dispo immédiatement', true); }
     } else {
-      await notifierStaff('🆕 Nouvelle réservation client', `${E(SESSION.societe||SESSION.name)} — ${dep} → ${arr} — ${fdt(dt)}`, 'https://mobilea-6tg.pages.dev/#dispatch');
+      await notifierStaff('🆕 Nouvelle réservation client', `${E(SESSION.societe||SESSION.name)} — ${dep} → ${arr} — ${fdt(dt)}`, 'https://app.mobilea-app.com/#dispatch');
       showToast('✓ Demande reçue — un dispatcher va vous assigner un chauffeur sous peu');
     }
   };
@@ -12121,7 +12124,7 @@ window._lastTrace = window._lastTrace || {};
 //  = { client, actif, min } (écrits par l'administrateur avec la fiche client).
 // ═══════════════════════════════════════════════════════════════════════════
 const ALERTE_DELAIS = [5, 10, 15, 20];
-const ALERTE_SITE = 'https://mobilea-6tg.pages.dev/';
+const ALERTE_SITE = 'https://app.mobilea-app.com/';
 function alerteCle(nom) { return secuNorm(nom).replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || '_'; }
 function alerteLien(id) { return ALERTE_SITE + '?course=' + encodeURIComponent(id); }
 async function alerteCfgs(force) {
@@ -12229,7 +12232,7 @@ window.mobileaOuvrirCourseNotif = function(id) {
 //  🔑 PAGE « NOUVEAU MOT DE PASSE » (29/11/2026)
 //  Les liens des e-mails Firebase (mot de passe oublié, invitation chauffeur /
 //  agent sécurité / client, validation d'adresse) peuvent pointer vers le site :
-//  https://mobilea-6tg.pages.dev/?mode=resetPassword&oobCode=…
+//  https://app.mobilea-app.com/?mode=resetPassword&oobCode=…
 //  (réglage Firebase → Authentication → Modèles → « URL d'action »).
 //  Ici : formulaire en français. Si le lien n'est plus valable (déjà utilisé,
 //  remplacé par un e-mail plus récent ou expiré après 1 h), la personne saisit
@@ -12258,7 +12261,7 @@ window.mdpEnvoyerLien = mdpEnvoyerLien;
 // E-mail Firebase en français et lien qui ouvre directement la page MOBILEA
 // ci-dessous (les modèles d'e-mail ne sont pas modifiables sur ce projet).
 // Si Firebase refuse ces réglages, envoi classique.
-const MDP_ACS = { url: 'https://mobilea-6tg.pages.dev/', handleCodeInApp: true };
+const MDP_ACS = { url: 'https://app.mobilea-app.com/', handleCodeInApp: true };
 async function mdpEnvoyerVia(auth, email) {
   try { auth.languageCode = 'fr'; } catch (e) {}
   try { await auth.sendPasswordResetEmail(email, MDP_ACS); }
