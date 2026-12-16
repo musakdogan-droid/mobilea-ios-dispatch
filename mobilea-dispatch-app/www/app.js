@@ -901,7 +901,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-16-c16';
+const APP_JEU = '2026-12-16-c17';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -5222,6 +5222,7 @@ window.duplicateCourse = async function(id) {
   copy.statut = 'nouvelle';
   copy.chauffeur = '';
   copy.dupliqueDe = id;
+  copy.dupliqueDate = copy.datetime || null;   // date héritée de l'original (voir resaCopieSansDate)
   copy.createdAt = new Date().toISOString();
   await fbPush('courses', copy);
   const ov = document.getElementById('course-detail-ov');
@@ -5295,7 +5296,8 @@ const PAX_CAP = {berline:3,eco:3,van:8,sprinter:19,bus:35,pmr:4,limousine:8,clas
 // ou qui ramène le transfert à l'intérieur du délai.
 // Ne bloque pas : un transfert déjà enregistré (on peut toujours l'attribuer, le compléter, décaler son heure
 // s'il est déjà dans le délai), la saisie après coup d'un transfert passé par le dispatch, les imports
-// (Excel, LogiPax) ni l'espace privé des gérants.
+// (Excel, LogiPax). Depuis le 16/12/2026 au soir (c17), la règle vaut aussi pour l'espace privé des gérants
+// (nouveau transfert, modification, copie) et pour les réservations de leurs clients.
 const RESA_DELAIS_DEFAUT = { sprinter: 48, classes: 12, limousine: 0 };
 const RESA_DELAIS = Object.assign({}, RESA_DELAIS_DEFAUT);
 const RESA_DELAIS_CHAMPS = { sprinter: 'delaiSprinter', classes: 'delaiClasses', limousine: 'delaiLimousine' };
@@ -5333,8 +5335,21 @@ function resaRefuse(veh, datetime, avant, passeAutorise) {
   if (avant.vehicule !== veh) return true;                       // le transfert change de gamme
   const a = new Date(avant.datetime || '').getTime(), n = new Date(datetime).getTime();
   if (!isNaN(a) && a === n) return false;                        // date inchangée : rien à refuser
+  if (resaCopieSansDate(avant)) return true;                     // copie : lui choisir une date = nouvelle réservation
   return !resaTropTot(veh, avant.datetime, false);               // on ramène dans le délai un transfert qui n'y était pas
 }
+// Une copie porte d'abord la date de l'original (souvent passée). Tant qu'on ne lui a pas donné sa propre date,
+// ce n'est pas « un transfert déjà dans le délai » : c'est une nouvelle réservation. Correction du 16/12/2026
+// (c17) : sans cela, copier un ancien Sprinter puis le dater au lendemain passait à travers la règle.
+function resaCopieSansDate(c) {
+  try {
+    if (!c || !c.dupliqueDe) return false;
+    if (c.dupliqueDate) return c.dupliqueDate === c.datetime;
+    const src = (D.courses || []).find(function (x) { return x._id === c.dupliqueDe; });
+    return !!(src && src.datetime === c.datetime);
+  } catch (e) { return false; }
+}
+window.resaCopieSansDate = resaCopieSansDate;
 function resaDateMin(veh) { return new Date(Date.now() + resaDelaiH(veh) * 3600000); }
 function resaMessage(veh, pourClient) {
   let quand = '';
@@ -9440,7 +9455,9 @@ function gcStyle() {
     'html.gc-mode #page-clientportal button[onclick^="gp(\'messagerie\'"]{display:none!important}',
     cache + '{display:none!important}',
     'html.gc-mode #cb-prix-wrap,html.gc-mode #cb-prix-estimate,html.gc-mode #cb-prix-detail,html.gc-mode #cb-recap-prix,html.gc-mode #cb-final-prix,html.gc-mode #cb-paiement-wrap,html.gc-mode #cb-promo,html.gc-mode #cb-promo-res{display:none!important}',
-    'html.gc-mode #cl-tab-signup{display:none!important}'
+    'html.gc-mode #cl-tab-signup{display:none!important}',
+    // c17 : les cartes véhicule affichaient les tarifs publics MOBILEA au client d'un gérant (prix qui ne sont pas les siens).
+    'html.gc-mode [id^="veh-"][id$="-prix"]{display:none!important}'
   ].join('\n');
   (document.head || document.body).appendChild(st);
 }
@@ -10592,15 +10609,14 @@ window.submitClientBooking=async function(){
   // Un client ne peut pas réserver dans le passé (admin/dispatch ne sont pas concernés par cette limite)
   const now = new Date(); now.setMinutes(now.getMinutes()-now.getTimezoneOffset());
   if(dt < now.toISOString().slice(0,16)) { showToast('La date de la course ne peut pas être dans le passé', true); return; }
-  // Délai minimum de réservation par gamme (Sprinter, Classe S, Limousine : réglé par l'admin). Les clients des
-  // gérants (espace privé) ne sont pas concernés.
+  // Délai minimum de réservation par gamme (Sprinter, Classe S, Limousine : réglé par l'admin). Vaut pour tous
+  // les clients, y compris les clients des gérants (c17, 16/12/2026).
   const _vehRes = document.getElementById('cb-veh')?.value || cbCurrentVeh;
-  if(!SESSION.isGClient) {
-    try { await resaDelaisCharger(); } catch(e){}
-    if(resaTropTot(_vehRes, dt, false)) { showToast(resaMessage(_vehRes, true), true); return; }
-  }
+  try { await resaDelaisCharger(); } catch(e){}
+  if(resaTropTot(_vehRes, dt, false)) { showToast(resaMessage(_vehRes, true), true); return; }
   // Gammes Éco, Classe S, Limousine : seulement si elles sont proposées à ce compte et qu'un prix existe pour ce trajet.
-  if(CB_GAMMES_OPTION.includes(_vehRes) && (!cbGammeAutorisee(_vehRes) || !(cbCurrentPrix > 0))) { showToast('Cette gamme n\'est pas disponible pour ce trajet.', true); return; }
+  // Client d'un gérant : pas de prix affiché (c'est le gérant qui fixe son prix), donc pas de condition de prix.
+  if(CB_GAMMES_OPTION.includes(_vehRes) && (!cbGammeAutorisee(_vehRes) || (!SESSION.isGClient && !(cbCurrentPrix > 0)))) { showToast('Cette gamme n\'est pas disponible pour ce trajet.', true); return; }
   // Vérifier la capacité du véhicule : un client ne peut pas dépasser (seuls
   // admin/dispatch peuvent forcer). Berline = 4 max.
   const paxCount = parseInt(document.getElementById('cb-pax')?.value) || 1;
