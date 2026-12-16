@@ -15,7 +15,7 @@ const DYNAMIC_MAX_ENTRIES = 60;
 // Depuis le 13/12/2026, app.js est découpé en modules : ils sont préchargés avec lui pour
 // que le hors-ligne garde un jeu de fichiers complet et cohérent. À CHAQUE nouveau module :
 // l'ajouter ici ET changer JEU_FICHIERS (cela relance le préchargement chez les utilisateurs).
-const JEU_FICHIERS = '2026-12-15-c8';
+const JEU_FICHIERS = '2026-12-16-c9';
 const PRECACHE_URLS = [
   '/index.html',
   '/app.js',
