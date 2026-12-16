@@ -901,7 +901,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-16-c9';
+const APP_JEU = '2026-12-16-c10';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -2004,6 +2004,18 @@ async function fbPush(path, data) {
   const orgPaths = ['courses','clients','chauffeurs','vehicules','tarifs','factures_chauffeurs'];
   if(orgPaths.includes(path) && data && typeof data === 'object' && !data.orgId) {
     data.orgId = (typeof currentOrgId === 'function') ? currentOrgId() : 'mobilea';
+  }
+  // Auteur de la saisie (16/12/2026, demande de Mustafa) : chaque nouveau transfert
+  // garde le nom et le rôle de la personne qui l'a créé (y compris une copie ou
+  // un import : l'auteur est celui qui crée la nouvelle fiche).
+  if(path === 'courses' && data && typeof data === 'object') {
+    try {
+      if(typeof SESSION !== 'undefined' && SESSION && SESSION.name) {
+        data.auteurNom = String(SESSION.name).slice(0, 80);
+        data.auteurRole = String(SESSION.isPartenaire ? 'partenaire' : (SESSION.role || '')).slice(0, 30);
+        data.auteurLe = new Date().toISOString();
+      }
+    } catch(e) {}
   }
   fbInvalidate(path);
   if(navigator.onLine === false) return fbPushHorsLigne(path, data);
