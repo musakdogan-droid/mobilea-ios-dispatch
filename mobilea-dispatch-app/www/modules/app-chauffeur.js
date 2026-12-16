@@ -934,6 +934,9 @@ function renderMesCourses() {
 function populateDriverInvoiceMonths() {
   const sel = document.getElementById('driver-inv-month');
   if(!sel) return;
+  // Facture réservée aux gérants (décision de Mustafa, 16/12/2026) : un chauffeur
+  // simple ne voit ni le choix du mois ni le bouton « Générer ma facture ».
+  try { if(sel.parentElement) sel.parentElement.style.display = (SESSION && SESSION.role === 'chauffeur' && !SESSION.gerant) ? 'none' : 'flex'; } catch(e) {}
   const mois = ['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
   const now = new Date();
   let html = '';
@@ -976,6 +979,7 @@ window.billingTargetForCourse = function(c){
 
 window.generateDriverInvoice = async function() {
   if(SESSION.role !== 'chauffeur') { showToast('Réservé aux chauffeurs', true); return; }
+  if(!SESSION.gerant) { showToast('La facture est établie par le gérant de votre société', true); return; }
   const sel = document.getElementById('driver-inv-month');
   const [year, month] = (sel?.value||'').split('-').map(Number);
   if(isNaN(year)||isNaN(month)){ showToast('Choisissez un mois', true); return; }

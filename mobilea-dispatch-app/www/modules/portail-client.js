@@ -442,7 +442,7 @@ window.clPartagerCourse = async function(id){
   var c = (D.courses||[]).find(function(x){return x._id===id;}); if(!c){ showToast('Course introuvable', true); return; }
   var dep=c.depart||c.lieu||'', arr=c.arrivee||'', dt=c.datetime?fdt(c.datetime):'';
   var jeton = (typeof c.suiviToken === 'string' && c.suiviToken.length >= 16) ? c.suiviToken : '';
-  if (!jeton && c.statut === 'nouvelle') {
+  if (!jeton && (c.statut === 'nouvelle' || (SESSION && SESSION.isPartenaire))) {
     var j = clJetonSuivi(), ok = false;
     try { ok = (await fbUpdate('courses', id, { suiviToken: j })) === true; } catch(e) { ok = false; }
     if (ok) { jeton = j; c.suiviToken = j; }
