@@ -50,7 +50,7 @@ function xtVehicule(c) {
   const v = imm ? (D.vehicules || []).find(function(x){ return x.immat === imm || x._id === imm; }) : null;
   return v ? ([v.marque, v.modele].filter(Boolean).join(' ') + ' · ' + (v.immat || '')).trim() : (imm || c.numveh || '');
 }
-const XT_VEH = { berline: 'Berline', van: 'Van', sprinter: 'Sprinter', bus: 'Bus' };
+const XT_VEH = { berline: 'Berline',eco:'Éco', van: 'Van', sprinter: 'Sprinter', bus: 'Bus' };
 const XT_ST = { offre_en_cours: 'Proposée à un chauffeur', offre_ouverte: 'À prendre', offre_prioritaire: 'Proposée aux prioritaires', en_cours: 'En cours' };
 function xtStatut(c) { return (STATUT_LABELS[c.statut] || XT_ST[c.statut] || c.statut || '').replace(/[^\p{L}\p{N}\s\-'’]/gu, '').trim(); }
 function xtLigne(c, staff) {

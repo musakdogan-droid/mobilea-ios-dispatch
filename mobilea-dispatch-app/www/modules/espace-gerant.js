@@ -579,7 +579,7 @@ window.renderGerantTransferts = async function(){
     var tel = (d.tel||c.chauffeurTel||'').trim();
     var telDigits = tel.replace(/[^+0-9]/g,'');
     var immat = (d.vehImmatJour||c.vehImmat||c.immat||immatByChau[(c.chauffeur||'').trim()]||'').trim();
-    var vehLbl = {berline:'Berline',van:'Van',sprinter:'Sprinter',bus:'Bus',pmr:'Van PMR',limousine:'Limousine'}[d.vehicule||c.vehicule]||'';
+    var vehLbl = {berline:'Berline',eco:'Éco',van:'Van',sprinter:'Sprinter',bus:'Bus',pmr:'Van PMR',limousine:'Limousine'}[d.vehicule||c.vehicule]||'';
     var soc = (d.soc_nom||'').trim(), vtc = (d.carteVtc||'').trim();
     var rows = '';
     if(tel) rows += '<div style="color:var(--muted)">📞 Tél : <span style="color:var(--white);font-weight:700">'+E(tel)+'</span></div>';

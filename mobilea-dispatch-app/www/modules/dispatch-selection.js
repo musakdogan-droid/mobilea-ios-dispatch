@@ -260,7 +260,7 @@ function genRefVal() {
   const dep = (document.getElementById('fc-dep')?.value||'').toLowerCase();
 
   // Code véhicule : B (Berline) ou V (Van)
-  const vehCode = {berline:'B',van:'V',sprinter:'SP',bus:'BU',pmr:'PMR'}[veh]||'B';
+  const vehCode = {berline:'B',eco:'E',van:'V',sprinter:'SP',bus:'BU',pmr:'PMR'}[veh]||'B';
 
   // Nom chauffeur (prénom en majuscules) ou NC si non assigné
   const chName = ch ? ch.split(' ')[0].toUpperCase() : 'NC';

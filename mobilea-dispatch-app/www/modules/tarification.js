@@ -35,6 +35,7 @@ async function getZones() {
 async function getHorsZone() {
   try {
     const hz = await fbGet('config_tarif');
+    if(hz && hz[0]) { try { resaDelaisAppliquer(hz[0]); } catch(e){} }   // délais de réservation réglés par l'admin
     return (hz && hz[0]) ? hz[0] : DEFAULT_HORS_ZONE;
   } catch(e) { return DEFAULT_HORS_ZONE; }
 }
@@ -188,6 +189,9 @@ function calcPrixVeh(veh, zones, horsZone, dep, arr, distKm, isNuit) {
     return { prix, source:'zone', zoneName:match.zone.nom };
   }
   // Hors zone — calcul au km
+  // Gammes Éco, Classe S, Limousine : jamais de prix par défaut. Sans prix au km saisi par l'admin, pas de prix
+  // (la gamme n'est pas proposée hors zone).
+  if(CB_GAMMES_OPTION.includes(veh) && !(parseFloat(horsZone[veh]) > 0)) return { prix: 0, source:'km', zoneName:null };
   const tarifKm = horsZone[veh] || 1.8;
   const pec = horsZone.pec || 5;
   let prix = pec + (distKm * tarifKm);
@@ -269,26 +273,44 @@ async function cbUpdatePrixUI(prix, distKm, dureeMin, zoneName, zones, horsZone,
   const isPartner = window._clientType === 'partner' || SESSION?.type === 'partner' || _hasSoc;
   const partnerClient = isPartner ? (SESSION?.societe || SESSION?.client || '') : '';
 
-  // Mettre à jour les 3 cartes véhicule
-  const vehs = ['berline','van','sprinter'];
-  let prixPartenaireLabel = null;
+  // Mettre à jour les cartes véhicule (Éco, Berline, Van, Sprinter, Classe S, Limousine)
+  const vehs = CB_GAMMES;
+  const prixVeh = {}, prixGrille = {};
+  const _zoneFixe = !!zoneName;
   for(const v of vehs) {
     let p = 0;
     // 1) Prix de la grille du partenaire (si dispo) — prix CLIENT
     if(isPartner && partnerClient && typeof computeClientPriceForBooking === 'function') {
       try { p = await computeClientPriceForBooking(partnerClient, v, dep, arr) || 0; } catch(e){ p = 0; }
+      if(p) prixGrille[v] = p;
     }
     // 2) Sinon zone / hors-zone habituel
     if(!p) {
-      if(zoneName) { const match = matchZone(zones, dep, arr); p = match ? (match.zone[v]||0) : 0; }
+      if(_zoneFixe) { const match = matchZone(zones, dep, arr); p = match ? (match.zone[v]||0) : 0; }
       else { p = distKm ? calcPrixVeh(v, zones, horsZone, dep, arr, distKm, isNuit).prix : 0; }
     }
+    prixVeh[v] = p;
     const el = document.getElementById(`veh-${v}-prix`);
     if(el) el.textContent = p ? fmt(p) : '—';
-    if(v === 'berline' && p) prixPartenaireLabel = p;
   }
-  // Si un prix partenaire a été trouvé pour la berline, l'utiliser comme prix principal
-  if(isPartner && prixPartenaireLabel) { prix = prixPartenaireLabel; zoneName = zoneName || 'Tarif société'; }
+  // Gammes ÉCO, CLASSE S et LIMOUSINE (16/12/2026) : leur carte n'apparaît que s'il existe un prix pour ce
+  // trajet (et, pour l'Éco d'un partenaire, si l'admin a activé la gamme pour sa société). Si la gamme choisie
+  // n'est plus proposée, on revient à la Berline et on recalcule.
+  const dispo = {};
+  CB_GAMMES_OPTION.forEach(v => { dispo[v] = cbGammeAutorisee(v) && prixVeh[v] > 0; });
+  cbGammesAfficher(dispo);
+  if(CB_GAMMES_OPTION.includes(cbCurrentVeh) && !dispo[cbCurrentVeh]) {
+    cbCurrentVeh = 'berline';
+    const _hv = document.getElementById('cb-veh'); if(_hv) _hv.value = 'berline';
+    cbMarquerVeh();
+    cbEstimatePrix();
+    return;
+  }
+  cbDelaiNote();
+  // Prix principal = prix du véhicule CHOISI. Correction du 16/12/2026 : pour un partenaire, le total affiché
+  // et le prix enregistré restaient ceux de la Berline même en choisissant Van ou Sprinter.
+  if(isPartner && prixGrille[cbCurrentVeh]) { prix = prixGrille[cbCurrentVeh]; zoneName = zoneName || 'Tarif société'; }
+  else if(CB_GAMMES_OPTION.includes(cbCurrentVeh)) { prix = prixVeh[cbCurrentVeh]; }
 
   // Afficher l'estimation
   const estWrap = document.getElementById('cb-prix-estimate');
@@ -346,17 +368,66 @@ function cbDrawRoute(dep, arr) {
   });
 }
 
-window.cbSelectVeh = async function(veh) {
-  cbCurrentVeh = veh;
-  document.getElementById('cb-veh').value = veh;
-  ['berline','van','sprinter'].forEach(v=>{
+// ── Gammes et délais dans la fenêtre de réservation client (16/12/2026) ──
+// Cartes : Éco, Berline, Van, Sprinter, Classe S, Limousine. Berline, Van et Sprinter sont toujours là ;
+// Éco, Classe S et Limousine n'apparaissent que si un prix existe pour le trajet saisi.
+const CB_GAMMES = ['eco','berline','van','sprinter','classes','limousine'];
+const CB_GAMMES_OPTION = ['eco','classes','limousine'];
+// La gamme Éco est proposée : à tout client particulier ; à un partenaire seulement si l'admin l'a activée
+// pour sa société (grille tarifaire → « Gamme ÉCO proposée à ce partenaire ») ; pas aux clients des gérants.
+function cbEcoAutorisee() {
+  try {
+    if(!SESSION || SESSION.role !== 'client' || SESSION.isGClient || SESSION.isSecurite) return false;
+    const _hasSoc = !!(SESSION.societe && String(SESSION.societe).trim());
+    const isPartner = window._clientType === 'partner' || SESSION.type === 'partner' || _hasSoc;
+    if(!isPartner) return true;
+    const g = clientGrids[SESSION.societe || SESSION.client || ''];
+    return !!(g && g._eco === true);
+  } catch(e) { return false; }
+}
+window.cbEcoAutorisee = cbEcoAutorisee;
+// Classe S et Limousine : proposées aux clients particuliers et aux partenaires dès qu'un prix existe.
+function cbGammeAutorisee(v) {
+  if(v === 'eco') return cbEcoAutorisee();
+  try { return !!(SESSION && SESSION.role === 'client' && !SESSION.isGClient && !SESSION.isSecurite); } catch(e) { return false; }
+}
+window.cbGammeAutorisee = cbGammeAutorisee;
+function cbNomGamme(v) { return ({ eco:'La gamme Éco', classes:'La Classe S', limousine:'La limousine' })[v] || ('Une ' + v); }
+function cbGammesAfficher(dispo) {
+  let rang = null, n = 0;
+  CB_GAMMES.forEach(v => {
+    const el = document.getElementById('veh-' + v); if(!el) return;
+    if(CB_GAMMES_OPTION.includes(v)) el.style.display = (dispo && dispo[v]) ? '' : 'none';
+    if(el.style.display !== 'none') n++;
+    rang = rang || el.parentElement;
+  });
+  if(rang) { rang.classList.toggle('cb-vehs4', n === 4); rang.classList.toggle('cb-vehsN', n > 4); }
+}
+// Note sous les cartes : « Sprinter : à réserver au moins 48 h à l'avance. »
+function cbDelaiNote() {
+  const n = document.getElementById('cb-delai-note'); if(!n) return;
+  const h = (SESSION && SESSION.isGClient) ? 0 : resaDelaiH(cbCurrentVeh);
+  if(!h) { n.style.display = 'none'; return; }
+  const t = document.getElementById('cb-delai-note-txt');
+  if(t) t.textContent = (RESA_GAMMES_NOM[cbCurrentVeh] || cbCurrentVeh) + ' : à réserver au moins ' + resaDelaiTexte(h) + ' à l\'avance.';
+  n.style.display = 'block';
+}
+function cbMarquerVeh() {
+  CB_GAMMES.forEach(v=>{
     const el = document.getElementById(`veh-${v}`);
     if(el) {
-      const isActive = v===veh;
+      const isActive = v===cbCurrentVeh;
       el.style.background = isActive ? 'var(--gold-dim)' : 'var(--card2)';
       el.style.borderColor = isActive ? 'var(--gold)' : 'transparent';
     }
   });
+  cbDelaiNote();
+}
+
+window.cbSelectVeh = async function(veh) {
+  cbCurrentVeh = veh;
+  document.getElementById('cb-veh').value = veh;
+  cbMarquerVeh();
   // Vérifier la capacité (berline limitée) et avertir le client si dépassement
   checkVehCapacityClient();
   // Recalculer le prix pour ce véhicule
@@ -364,7 +435,7 @@ window.cbSelectVeh = async function(veh) {
 };
 
 // Capacités maximales par type de véhicule (côté client)
-const VEH_CAPACITY = { berline: 4, van: 8, sprinter: 16, bus: 60 };
+const VEH_CAPACITY = { berline: 4, eco: 3, van: 8, sprinter: 16, bus: 60, classes: 3, limousine: 8 };
 
 // Vérifie que le nombre de passagers est compatible avec le véhicule choisi.
 // Pour un CLIENT : au-delà de la capacité berline, on bloque et on suggère un
@@ -377,7 +448,9 @@ function checkVehCapacityClient() {
   if(pax > cap) {
     if(warnEl) {
       warnEl.style.display = 'block';
-      warnEl.textContent = `⚠️ Une ${veh} accueille ${cap} passagers maximum. Pour ${pax} passagers, choisissez un véhicule plus grand (Van ou Sprinter).`;
+      warnEl.textContent = CB_GAMMES_OPTION.includes(veh)
+        ? `⚠️ ${cbNomGamme(veh)} accueille ${cap} passagers maximum. Pour ${pax} passagers, choisissez un véhicule plus grand.`
+        : `⚠️ Une ${veh} accueille ${cap} passagers maximum. Pour ${pax} passagers, choisissez un véhicule plus grand (Van ou Sprinter).`;
     }
     return false;
   }
@@ -405,6 +478,17 @@ window.cbStep2 = function() {
   document.getElementById('cb-dt').value = nowStr;
   // Empêche le client de choisir une date/heure déjà passée (admin/dispatch n'ont pas cette limite)
   document.getElementById('cb-dt').setAttribute('min', nowStr);
+  // Gamme à délai (Sprinter, Classe S, Limousine) : première date possible = maintenant + le délai réglé par
+  // l'admin. +10 min de marge, le temps de finir la saisie.
+  const _sprinter48 = !(SESSION && SESSION.isGClient) && resaDelaiH(cbCurrentVeh) > 0;
+  if(_sprinter48) {
+    try {
+      const m = resaDateMin(cbCurrentVeh); m.setMinutes(m.getMinutes() + 10 - m.getTimezoneOffset());
+      const mStr = m.toISOString().slice(0,16);
+      document.getElementById('cb-dt').value = mStr;
+      document.getElementById('cb-dt').setAttribute('min', mStr);
+    } catch(e){}
+  }
 
   // Type de client — un partenaire a une SOCIÉTÉ (Value Retail...) ou vient
   // du portail #partner. On ne se fie PAS seulement à SESSION.type qui peut
@@ -420,6 +504,8 @@ window.cbStep2 = function() {
   const immediateWrap = document.getElementById('cb-immediate')?.closest('.fld');
   if(immediateWrap) immediateWrap.style.display = isPartner ? 'none' : '';
   if(isPartner){ const cbi = document.getElementById('cb-immediate'); if(cbi) cbi.checked = false; }
+  // Gamme à délai : pas de « chauffeur immédiatement »
+  if(_sprinter48){ if(immediateWrap) immediateWrap.style.display = 'none'; const cbi2 = document.getElementById('cb-immediate'); if(cbi2) cbi2.checked = false; }
 
   // MODIF 2 : les partenaires ne paient PAS en ligne (Carte/PayPal). On ne leur
   // propose que "En compte" (facturation société) ou "Paiement à bord".
@@ -473,10 +559,12 @@ window.openZoneModal = function(zone) {
   document.getElementById('zt-nom').value = zone?.nom || '';
   document.getElementById('zt-dep-keys').value = (zone?.depKeys||[]).join(', ');
   document.getElementById('zt-arr-keys').value = (zone?.arrKeys||[]).join(', ');
+  { const _ze = document.getElementById('zt-eco'); if(_ze) _ze.value = zone?.eco || ''; }
   document.getElementById('zt-berline').value = zone?.berline || '';
   document.getElementById('zt-van').value = zone?.van || '';
   document.getElementById('zt-sprinter').value = zone?.sprinter || '';
   document.getElementById('zt-limousine').value = zone?.limousine || '';
+  { const _zc = document.getElementById('zt-classes'); if(_zc) _zc.value = zone?.classes || ''; }
   document.getElementById('zt-bidir').value = zone?.bidir ? '1' : '0';
   document.getElementById('zt-prio').value = zone?.prio || 10;
   openMo('zone-tarif');
@@ -490,10 +578,12 @@ window.saveZoneTarif = async function() {
     nom,
     depKeys: document.getElementById('zt-dep-keys').value.split(',').map(s=>s.trim().toLowerCase()).filter(Boolean),
     arrKeys: document.getElementById('zt-arr-keys').value.split(',').map(s=>s.trim().toLowerCase()).filter(Boolean),
+    eco: parseFloat(document.getElementById('zt-eco')?.value)||0,   // 0 = gamme Éco non proposée sur cette zone
     berline: parseFloat(document.getElementById('zt-berline').value)||0,
     van: parseFloat(document.getElementById('zt-van').value)||0,
     sprinter: parseFloat(document.getElementById('zt-sprinter').value)||0,
     limousine: parseFloat(document.getElementById('zt-limousine').value)||0,
+    classes: parseFloat(document.getElementById('zt-classes')?.value)||0,   // 0 = Classe S non proposée sur cette zone
     bidir: document.getElementById('zt-bidir').value === '1',
     prio: parseInt(document.getElementById('zt-prio').value)||10,
     updatedAt: new Date().toISOString(),

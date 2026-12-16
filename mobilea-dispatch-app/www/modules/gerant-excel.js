@@ -20,7 +20,7 @@ const GX_COLS = [
   { k:'client',   t:'Client / passager', req:false, ex:'M. Martin',  d:'Nom affiché au chauffeur sur la course.', a:['client passager','passager','client','nom passager','nom du passager','nom'] },
   { k:'tel',      t:'Téléphone',         req:false, ex:'+33 6 12 34 56 78', d:'Téléphone du passager.', a:['telephone','tel','telephone client','telephone passager','portable','mobile'] },
   { k:'vol',      t:'N° vol / train',    req:false, ex:'AF1234',     d:'Numéro de vol ou de train.', a:['n vol train','vol','n vol','numero de vol','vol train','train','n train'] },
-  { k:'vehicule', t:'Véhicule',          req:false, ex:'Berline',    d:'Berline, Van, Sprinter, Bus, Van PMR ou Limousine (Berline si vide).', a:['vehicule','type vehicule','type de vehicule','categorie'] },
+  { k:'vehicule', t:'Véhicule',          req:false, ex:'Berline',    d:'Berline, Éco, Van, Sprinter, Bus, Van PMR ou Limousine (Berline si vide).', a:['vehicule','type vehicule','type de vehicule','categorie'] },
   { k:'pax',      t:'Passagers',         req:false, ex:'2',          d:'Nombre de passagers (1 si vide).', a:['passagers','nb passagers','nombre de passagers','pax'] },
   { k:'bags',     t:'Bagages',           req:false, ex:'2',          d:'Nombre de bagages (0 si vide).', a:['bagages','nb bagages','nombre de bagages','valises'] },
   { k:'prix',     t:'Prix client (€)',   req:false, ex:'85',         d:'Prix facturé au client, TTC. Reste privé.', a:['prix client','prix','tarif client','prix ttc'] },
@@ -30,8 +30,8 @@ const GX_COLS = [
   { k:'chauffeur',t:'Chauffeur',         req:false, ex:'',           d:'Prénom Nom d\'un chauffeur de votre société. Vide = « À attribuer ».', a:['chauffeur','conducteur'] },
   { k:'notes',    t:'Notes',             req:false, ex:'Pancarte au nom du client', d:'Consignes pour le chauffeur.', a:['notes','note','commentaire','commentaires','remarques','consignes'] }
 ];
-const GX_VEH = { berline:'berline', b:'berline', van:'van', v:'van', minivan:'van', sprinter:'sprinter', sp:'sprinter', minibus:'sprinter', bus:'bus', autocar:'bus', pmr:'pmr', 'van pmr':'pmr', limousine:'limousine', limo:'limousine' };
-const GX_VEH_NOM = { berline:'Berline', van:'Van', sprinter:'Sprinter', bus:'Bus', pmr:'Van PMR', limousine:'Limousine' };
+const GX_VEH = { berline:'berline', b:'berline', eco:'eco', 'éco':'eco', economique:'eco', 'économique':'eco', van:'van', v:'van', minivan:'van', sprinter:'sprinter', sp:'sprinter', minibus:'sprinter', bus:'bus', autocar:'bus', pmr:'pmr', 'van pmr':'pmr', limousine:'limousine', limo:'limousine' };
+const GX_VEH_NOM = { berline:'Berline',eco:'Éco', van:'Van', sprinter:'Sprinter', bus:'Bus', pmr:'Van PMR', limousine:'Limousine' };
 const GX_MAX = 300;
 const GX = { lignes: [], fichier: '' };
 

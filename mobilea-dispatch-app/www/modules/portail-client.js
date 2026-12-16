@@ -295,7 +295,7 @@ function renderClientPortal() {
       activeList.innerHTML=activeJour.sort((a,b)=>a.datetime?.localeCompare(b.datetime||'')||0).map(c=>{
         try {
         const color=getClientColor(c.client,c);const dirIcon=getDirectionIcon(c);
-        const vehIco={berline:'🚗',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[c.vehicule]||'🚗';
+        const vehIco={berline:'🚗',eco:'🚙',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[c.vehicule]||'🚗';
         const time=c.datetime?.slice(11,16)||'—';
         const date=c.datetime?parseLocalDT(c.datetime).toLocaleDateString('fr-FR',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'}):'—';
         const tsl=t('status_labels');const steps=[{k:'nouvelle',l:tsl.nouvelle||'Demande'},{k:'attribuee',l:tsl.attribuee||'Assignée'},{k:'acceptee',l:tsl.acceptee||'Acceptée'},{k:'en_route',l:tsl.en_route||'En route'},{k:'sur_place',l:tsl.sur_place||'Sur place'},{k:'onboard',l:tsl.onboard||'À bord'},{k:'depose',l:tsl.depose||'Déposé'},{k:'terminee',l:tsl.terminee||'Terminée'}];
@@ -379,12 +379,14 @@ function renderClientPortal() {
     <td style="font-size:11px;cursor:pointer" onclick="openClientCourseDetail('${c._id}')">${fdt(c.datetime)}</td>
     <td style="font-size:12px;cursor:pointer" onclick="openClientCourseDetail('${c._id}')">${E(c.depart||c.lieu||'—')} → ${E(c.arrivee||c.duree||'—')}</td>
     <td style="font-size:11px">${c.pax||1} pax</td>
-    <td style="font-size:11px">${{berline:'🚗 Berline',van:'🚐 Van',sprinter:'🚌 Sprinter',bus:'🚍 Bus'}[c.vehicule]||'—'}</td>
+    <td style="font-size:11px">${{berline:'🚗 Berline',eco:'🚙 Éco',van:'🚐 Van',sprinter:'🚌 Sprinter',bus:'🚍 Bus'}[c.vehicule]||'—'}</td>
     <td style="font-size:11px">${E(c.chauffeur||'—')}</td>
     <td>${sBdg(c.statut)}</td>
     <td style="font-size:10px;color:var(--muted)"><div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end">${['terminee','facturee','payee'].includes(c.statut)?`<button onclick="generateCourseReceipt('${c._id}')" style="padding:5px 9px;background:rgba(52,168,83,0.12);border:1px solid rgba(52,168,83,0.4);border-radius:6px;color:#34a853;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap">🧾 Reçu</button>`:''}${(['terminee','facturee','payee'].includes(c.statut) && c.chauffeur && !c.pourboireClient)?`<button onclick="clPourboire('${c._id}')" style="padding:5px 9px;background:rgba(234,179,8,0.14);border:1px solid rgba(234,179,8,0.45);border-radius:6px;color:#b8860b;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap">💛 Pourboire</button>`:''}${c.pourboireClient?`<span style="padding:5px 9px;font-size:11px;color:#16a34a;white-space:nowrap">💛 ${c.pourboireClient}€ merci</span>`:''}${(['terminee','facturee','payee'].includes(c.statut) && c.chauffeur && !clHasRated(c._id))?`<button onclick="clNoterChauffeur('${c._id}')" style="padding:5px 9px;background:rgba(200,169,110,0.14);border:1px solid rgba(200,169,110,0.45);border-radius:6px;color:#c8a96e;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap">⭐ Noter</button>`:''}${clHasRated(c._id)?`<span style="padding:5px 9px;font-size:11px;color:#c8a96e;white-space:nowrap">⭐ ${clRatingOf(c._id)}/5</span>`:''}<button onclick="reproduceCourse('${c._id}')" style="padding:5px 9px;background:rgba(200,169,110,0.12);border:1px solid rgba(200,169,110,0.4);border-radius:6px;color:#c8a96e;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap">🔄 Reproduire</button></div></td>
   </tr>`; } catch(err) { console.warn('Historique course non affichable:', c?._id, err); return `<tr><td style="font-size:11px">${c.datetime?fdt(c.datetime):'—'}</td><td style="font-size:12px" colspan="6">${E(c.depart||c.lieu||'Course')} → ${E(c.arrivee||c.duree||'')}</td></tr>`; } }).join(''):`<tr><td colspan="7" class="t-empty"><i class="fas fa-history"></i><p>${t('no_history')}</p></td></tr>`;}
 
+  // Clients particuliers : accueil « grand public » (16/12/2026). Sans effet pour les autres comptes.
+  try { clGPRendre(myCourses); } catch(e) { try { console.warn('Accueil client :', e); } catch(e2){} }
   // Mettre à jour la carte de suivi chauffeur
   if(typeof refreshClientMap==='function') refreshClientMap();
   try { clRenderFavoris(); } catch(e){}
@@ -959,7 +961,7 @@ window.clRecAdd = function(){
     +     '<div class="fld" style="margin:0"><label>Jour</label><select id="clrec-jour" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:10px;padding:10px;color:var(--white);font-size:13px;outline:none">'+J.map(function(j,n){return '<option value="'+n+'">'+j+'</option>';}).join('')+'</select></div>'
     +     '<div class="fld" style="margin:0"><label>Heure</label><input type="time" id="clrec-heure" value="08:00" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:10px;padding:10px;color:var(--white);font-size:13px;outline:none;box-sizing:border-box"></div>'
     +   '</div>'
-    +   '<div class="fld"><label>Véhicule</label><select id="clrec-veh" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:10px;padding:10px;color:var(--white);font-size:13px;outline:none"><option value="berline">Berline</option><option value="van">Van</option><option value="sprinter">Sprinter</option></select></div>'
+    +   '<div class="fld"><label>Véhicule</label><select id="clrec-veh" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:10px;padding:10px;color:var(--white);font-size:13px;outline:none"><option value="berline">Berline</option><option value="eco">Éco</option><option value="van">Van</option><option value="sprinter">Sprinter</option></select></div>'
     +   '<div style="display:flex;gap:8px;margin-top:6px">'
     +     '<button onclick="document.getElementById(\'cl-rec-form-ov\').remove()" style="flex:1;background:var(--card2);border:1px solid var(--border2);border-radius:10px;padding:11px;color:var(--white);font-weight:700;cursor:pointer">Annuler</button>'
     +     '<button onclick="clRecSaveNew()" style="flex:2;background:var(--gold);border:none;border-radius:10px;padding:11px;color:#111;font-weight:800;cursor:pointer">Enregistrer</button>'
@@ -1018,6 +1020,15 @@ window.openEditBooking = function(courseId) {
   document.getElementById('edit-dep').value = c.depart || '';
   document.getElementById('edit-arr').value = c.arrivee || '';
   document.getElementById('edit-pax').value = c.pax || 1;
+  // Le véhicule de la course doit exister dans la liste, sinon il serait effacé à l'enregistrement (Éco, Van PMR, Bus…).
+  try {
+    const _sv = document.getElementById('edit-veh');
+    _sv.querySelectorAll('option[data-tmp]').forEach(o => o.remove());
+    if(c.vehicule && ![..._sv.options].some(o => o.value === c.vehicule)) {
+      const o = document.createElement('option'); o.value = c.vehicule; o.dataset.tmp = '1';
+      o.textContent = (typeof vI === 'function') ? vI(c.vehicule) : c.vehicule; _sv.appendChild(o);
+    }
+  } catch(e){}
   document.getElementById('edit-veh').value = c.vehicule || 'berline';
   document.getElementById('edit-vol').value = c.vol || '';
   document.getElementById('edit-notes').value = c.notes || '';
@@ -1057,6 +1068,11 @@ window.submitEditBooking = async function() {
   const c = D.courses.find(x => x._id === courseId);
   if(!c || !['nouvelle','attribuee'].includes(c.statut)) {
     errEl.textContent = 'Cette course ne peut plus être modifiée'; return;
+  }
+  // Délai de réservation (Sprinter, Classe S, Limousine) : changement de gamme ou date ramenée dans le délai.
+  if(!SESSION.isGClient) {
+    try { await resaDelaisCharger(); } catch(e){}
+    if(resaRefuse(veh, new Date(dt).toISOString(), c, false)) { errEl.textContent = resaMessage(veh, true); return; }
   }
 
   try {
@@ -1112,7 +1128,7 @@ window.generateCourseReceipt = function(courseId) {
   // Transfert créé par un gérant (ex. Black Limousine) : reçu à SON nom.
   const _dg = (c.creePar==='gerant' && c.donneurOrdre && (c.donneurOrdre.nom||'').trim()) ? c.donneurOrdre : null;
   const dateCourse = fdt(c.datetime);
-  const vehLabel = {berline:'Berline',van:'Van',sprinter:'Sprinter',bus:'Bus',pmr:'Van PMR',limousine:'Limousine'}[c.vehicule]||'Berline';
+  const vehLabel = {berline:'Berline',eco:'Éco',van:'Van',sprinter:'Sprinter',bus:'Bus',pmr:'Van PMR',limousine:'Limousine'}[c.vehicule]||'Berline';
   openPrintableDoc(`<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8"><title>${numRecu}</title>
   <style>
     *{margin:0;padding:0;box-sizing:border-box}
@@ -1204,7 +1220,7 @@ window.openClientCourseDetail = function(courseId) {
   if(!c) { showToast('Course introuvable', true); return; }
   document.getElementById('client-course-detail-ov')?.remove();
 
-  const vehLabel = {berline:'🚗 Berline',van:'🚐 Van',sprinter:'🚌 Sprinter',bus:'🚍 Bus',pmr:'♿ Van PMR',limousine:'🥂 Limousine',classes:'🖤 Classe S'}[c.vehicule]||'🚗 Berline';
+  const vehLabel = {berline:'🚗 Berline',eco:'🚙 Éco',van:'🚐 Van',sprinter:'🚌 Sprinter',bus:'🚍 Bus',pmr:'♿ Van PMR',limousine:'🥂 Limousine',classes:'🖤 Classe S'}[c.vehicule]||'🚗 Berline';
   const drvInfo = getDriverContactInfo(c);
   const isTermine = ['terminee','facturee','payee'].includes(c.statut);
   const estPartenaire = (SESSION.type === 'partner') && SESSION.source !== 'auto_inscription';
@@ -1350,7 +1366,9 @@ window.openClientBooking = function() {  // Reset étape 1
   ['cb-opt-bebe-nb','cb-opt-rehausseur-nb'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='0';});
   const est = document.getElementById('cb-prix-estimate');
   if(est) est.style.display = 'none';
-  ['veh-berline-prix','veh-van-prix','veh-sprinter-prix'].forEach(id=>{const el=document.getElementById(id);if(el)el.textContent='—';});
+  ['veh-eco-prix','veh-berline-prix','veh-van-prix','veh-sprinter-prix','veh-classes-prix','veh-limousine-prix'].forEach(id=>{const el=document.getElementById(id);if(el)el.textContent='—';});
+  try { cbGammesAfficher({}); } catch(e){}    // Éco, Classe S, Limousine reviennent dès qu'un prix existe pour le trajet saisi
+  try { resaDelaisCharger(); } catch(e){}     // délais de réservation réglés par l'admin
   cbCurrentPrix = 0; cbCurrentDist = 0; cbCurrentVeh = 'berline';
   cbSelectVeh('berline');
   // Afficher étape 1
@@ -1367,3 +1385,483 @@ window.openClientBooking = function() {  // Reset étape 1
   }, 200);
 };
 
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  APPLICATION CLIENT « GRAND PUBLIC » (clients particuliers) — 16/12/2026
+//  Demande de Mustafa : une application client professionnelle, comme les
+//  grandes applications de transport.
+//  - Accueil : « Où allez-vous ? », raccourcis (adresses enregistrées, derniers
+//    trajets, aéroports, gares, Disneyland), prochain transfert, autres
+//    transferts à venir, assistance.
+//  - Barre d'onglets en bas de l'écran sur téléphone : Accueil, Historique,
+//    Réserver, Messages, Compte.
+//  - Historique en cartes (au lieu d'un tableau), feuille « Mon compte ».
+//  NE CONCERNE PAS les partenaires, les clients des gérants ni les agents de
+//  sécurité : pour eux rien ne change. Les anciens blocs de l'accueil restent
+//  dans la page (masqués) : aucune fonction existante n'est supprimée.
+// ═══════════════════════════════════════════════════════════════════════════
+function clGP() {
+  try { return !!(SESSION && SESSION.role === 'client' && !SESSION.isPartenaire && !SESSION.isGClient && !SESSION.isSecurite); } catch (e) { return false; }
+}
+window.clGP = clGP;
+// Texte en français, ou en anglais pour les autres langues du portail client.
+function gphT(fr, en) { try { return (typeof CLIENT_LANG === 'string' && CLIENT_LANG !== 'fr') ? (en || fr) : fr; } catch (e) { return fr; } }
+function gphLoc() { try { var l = (typeof CLIENT_LANG === 'string' && CLIENT_LANG) || 'fr'; return l === 'fr' ? 'fr-FR' : (l === 'en' ? 'en-GB' : l); } catch (e) { return 'fr-FR'; } }
+// Icônes dessinées dans la page (aucun fichier à charger).
+function gphI(n, s) {
+  var P = {
+    maison: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+    horloge: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    bulle: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
+    personne: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+    loupe: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+    tel: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1z"/>',
+    partage: '<path d="M12 3v12M8 7l4-4 4 4M5 13v6a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6"/>',
+    fleche: '<path d="m9 6 6 6-6 6"/>',
+    repere: '<path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/>',
+    etoile: '<path d="m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6-5.4-3-5.4 3 1.1-6L3.2 9.4l6.1-.8z"/>',
+    avion: '<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>',
+    train: '<rect x="6" y="3" width="12" height="14" rx="3"/><path d="M6 11h12M9 21l2-4M15 21l-2-4M9.5 14h.01M14.5 14h.01"/>',
+    parc: '<path d="M4 21V11l2 1.2V8l2 1.5V7l4-4 4 4v2.5L18 8v4.2l2-1.2v10zM10 21v-4a2 2 0 0 1 4 0v4"/>',
+    carte: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 10h18"/>',
+    globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+    bouclier: '<path d="M12 3 5 6v6c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6z"/>',
+    sortie: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 8l-4 4 4 4M6 12h10"/>',
+    recu: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>',
+    refaire: '<path d="M4 12a8 8 0 0 1 13.7-5.7L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 0 1-13.7 5.7L4 15.5M4 20v-4.5h4.5"/>',
+    croix: '<path d="M6 6l12 12M18 6 6 18"/>',
+    crayon: '<path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/>',
+    cap: '<path d="M12 3 20 20l-8-4-8 4z"/>'
+  };
+  s = s || 20;
+  return '<svg viewBox="0 0 24 24" width="' + s + '" height="' + s + '" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (P[n] || '') + '</svg>';
+}
+function gphStyle() {
+  if (document.getElementById('gph-style')) return;
+  var st = document.createElement('style'); st.id = 'gph-style';
+  st.textContent = [
+    'html.cl-gp .gph-anc{display:none!important}',
+    'html.cl-gp #fb-status,html.cl-gp #clock{display:none!important}',
+    'html.cl-gp #page-clientportal.on{display:flex;flex-direction:column}',
+    'html.cl-gp #page-clientportal,html.cl-gp #page-clienthistorique{max-width:720px;margin-left:auto;margin-right:auto}',
+    'html.cl-gp #gph-haut{order:1}html.cl-gp #cp-map-section{order:2;margin:14px 0 4px!important}html.cl-gp #gph-bas{order:3}',
+    'html.cl-gp #cp-map-container{height:250px!important}',
+    'html.cl-gp #page-clienthistorique .tw{display:none!important}',
+    '.gph{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;color:#101828;--gi:#101828;--gi2:#344054;--gi3:#667085;--gl:#eaecf0;--gg:var(--gold,#b8860b)}',
+    '.gph button,.gph a{-webkit-tap-highlight-color:rgba(0,0,0,0)}',
+    '.gph-bonjour{margin:2px 2px 14px}',
+    '.gph-bonjour h1{font-size:26px;font-weight:800;letter-spacing:-.02em;margin:0;line-height:1.15;color:var(--gi)}',
+    '.gph-bonjour p{margin:4px 0 0;color:var(--gi3);font-size:14.5px}',
+    '.gph-ou{display:flex;align-items:center;gap:12px;width:100%;min-height:60px;padding:0 8px 0 16px;border-radius:16px;border:1px solid var(--gl);background:#fff;box-shadow:0 1px 2px rgba(16,24,40,.05),0 6px 18px rgba(16,24,40,.07);font:inherit;font-size:17px;font-weight:700;color:var(--gi);cursor:pointer;text-align:left}',
+    '.gph-ou>svg{color:var(--gi3);flex:0 0 auto}',
+    '.gph-ou .t{flex:1;min-width:0}',
+    '.gph-ou .b{display:flex;align-items:center;gap:6px;background:var(--gg);color:#fff;border-radius:12px;padding:11px 14px;font-size:14px;font-weight:800;white-space:nowrap}',
+    '.gph-racc{display:flex;gap:8px;overflow-x:auto;padding:12px 2px 4px;margin:0 -2px;scrollbar-width:none;-webkit-overflow-scrolling:touch}',
+    '.gph-racc::-webkit-scrollbar{display:none}',
+    '.gph-chip{flex:0 0 auto;display:flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border-radius:999px;border:1px solid var(--gl);background:#fff;color:var(--gi2);font:inherit;font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap}',
+    '.gph-chip svg{color:var(--gg)}',
+    '.gph-st{font-size:12.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--gi3);margin:22px 4px 10px}',
+    '.gph-carte{background:#fff;border:1px solid var(--gl);border-radius:20px;box-shadow:0 1px 2px rgba(16,24,40,.05),0 8px 24px rgba(16,24,40,.06);padding:16px;margin-top:18px}',
+    '.gph-tete{display:flex;align-items:center;justify-content:space-between;gap:10px}',
+    '.gph-etq{font-size:12px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--gi3)}',
+    '.gph-pil{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;border-radius:999px;padding:5px 10px;white-space:nowrap;background:#f2f4f7;color:#344054}',
+    '.gph-pil:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}',
+    '.gph-pil.o{background:#fffaeb;color:#93370d}.gph-pil.b{background:#eff8ff;color:#175cd3}.gph-pil.v{background:#ecfdf3;color:#067647}.gph-pil.r{background:#fef3f2;color:#b42318}',
+    '.gph-quand{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin-top:10px}',
+    '.gph-quand b{font-size:22px;font-weight:800;letter-spacing:-.01em;color:var(--gi)}',
+    '.gph-dans{font-size:13px;font-weight:700;color:#067647;background:#ecfdf3;border-radius:999px;padding:3px 10px}',
+    '.gph-pts{margin-top:12px}',
+    '.gph-pt{display:flex;gap:12px;align-items:flex-start;font-size:15px;line-height:1.35;color:var(--gi);overflow-wrap:anywhere}',
+    '.gph-pt+.gph-pt{margin-top:9px}',
+    '.gph-pt:before{content:"";flex:0 0 10px;height:10px;margin-top:5px;border-radius:50%;background:var(--gg)}',
+    '.gph-pt.a:before{border-radius:2px;background:#15803d}',
+    '.gph-meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}',
+    '.gph-meta span{font-size:12.5px;font-weight:600;color:var(--gi2);background:#f2f4f7;border-radius:8px;padding:5px 9px}',
+    '.gph-meta span.px{background:#101828;color:#fff}',
+    '.gph-etapes{display:flex;gap:4px;margin-top:14px}',
+    '.gph-etapes div{flex:1;min-width:0;text-align:center;font-size:11px;font-weight:600;color:#98a2b3}',
+    '.gph-etapes div:before{content:"";display:block;height:5px;border-radius:3px;background:var(--gl);margin-bottom:5px}',
+    '.gph-etapes div.f{color:var(--gi2)}.gph-etapes div.f:before{background:#15803d}',
+    '.gph-etapes div.i{color:#067647;font-weight:800}',
+    '.gph-msg{margin-top:12px;padding:11px 13px;border-radius:12px;background:#f8fafc;border:1px solid var(--gl);font-size:13.5px;line-height:1.45;color:var(--gi2)}',
+    '.gph-msg b{color:var(--gi)}',
+    '.gph-msg.v{background:#ecfdf3;border-color:#abefc6;color:#067647}.gph-msg.v b{color:#085d3a}',
+    '.gph-ch{display:flex;align-items:center;gap:12px;margin-top:12px;padding:12px;border-radius:14px;background:#f8fafc;border:1px solid var(--gl)}',
+    '.gph-av{flex:0 0 44px;width:44px;height:44px;border-radius:50%;background:#101828;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:15px}',
+    '.gph-ch .i{flex:1;min-width:0}',
+    '.gph-ch .n{font-weight:800;font-size:15.5px;color:var(--gi);overflow-wrap:anywhere}',
+    '.gph-ch .v{font-size:13px;color:var(--gi3);margin-top:1px}',
+    '.gph-plaque{display:inline-block;margin-top:5px;padding:1px 8px;border:1.5px solid #1f3a93;border-radius:5px;background:#fff;font:800 12.5px ui-monospace,Menlo,Consolas,monospace;letter-spacing:.06em;color:#111}',
+    '.gph-rond{flex:0 0 46px;width:46px;height:46px;border-radius:50%;display:flex;align-items:center;justify-content:center;border:none;cursor:pointer;text-decoration:none;color:#fff;background:#15803d}',
+    '.gph-rond.m{background:#101828}',
+    '.gph-bt{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:50px;border-radius:14px;border:none;background:var(--gg);color:#fff;font:inherit;font-size:16px;font-weight:800;cursor:pointer;margin-top:14px;text-decoration:none}',
+    '.gph-bt.c{background:#fff;color:var(--gi);border:1px solid #d0d5dd}',
+    '.gph-bt.p{background:#15803d}.gph-bt.e{background:#b42318}',
+    '.gph-acts{display:grid;grid-template-columns:repeat(auto-fit,minmax(72px,1fr));gap:8px;margin-top:10px}',
+    '.gph-act{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-height:60px;padding:6px 4px;border-radius:12px;border:1px solid var(--gl);background:#fff;color:var(--gi2);font:inherit;font-size:12px;font-weight:600;cursor:pointer;text-align:center}',
+    '.gph-act.r{color:#b42318}',
+    '.gph-ligne{display:flex;align-items:center;gap:12px;width:100%;padding:12px 14px;background:#fff;border:1px solid var(--gl);border-radius:16px;margin-bottom:8px;text-align:left;font:inherit;color:inherit;cursor:pointer}',
+    '.gph-jour{flex:0 0 54px;text-align:center;border-radius:12px;background:#f2f4f7;padding:7px 4px}',
+    '.gph-jour b{display:block;font-size:17px;font-weight:800;line-height:1.1;color:var(--gi)}',
+    '.gph-jour small{display:block;font-size:10.5px;font-weight:700;color:var(--gi3);text-transform:uppercase;letter-spacing:.03em}',
+    '.gph-ligne .c{flex:1;min-width:0}',
+    '.gph-ligne .h{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:15px;font-weight:800;color:var(--gi)}',
+    '.gph-ligne .r{font-size:13px;color:var(--gi3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}',
+    '.gph-ligne>svg{color:#98a2b3;flex:0 0 auto}',
+    '.gph-vide{background:#fff;border:1px dashed #d0d5dd;border-radius:20px;padding:22px 18px;margin-top:18px;text-align:center}',
+    '.gph-vide b{display:block;font-size:17px;font-weight:800;color:var(--gi)}',
+    '.gph-vide p{margin:6px 0 0;font-size:14px;color:var(--gi3);line-height:1.45}',
+    '.gph-atouts{display:grid;gap:8px;margin-top:14px;text-align:left}',
+    '.gph-atouts div{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--gi2)}',
+    '.gph-atouts svg{color:#15803d;flex:0 0 auto}',
+    '.gph-noter{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;margin-top:14px;padding:13px 14px;border-radius:16px;border:1px solid #fedf89;background:#fffaeb;font:inherit;color:inherit;text-align:left;cursor:pointer}',
+    '.gph-noter b{display:block;font-size:14.5px;font-weight:800;color:var(--gi)}',
+    '.gph-noter small{display:block;font-size:12.5px;color:var(--gi3);margin-top:2px}',
+    '.gph-noter .e{display:flex;gap:1px;color:#b8860b;flex:0 0 auto}',
+    '.gph-aide{display:flex;align-items:center;gap:12px;padding:13px 14px;background:#fff;border:1px solid var(--gl);border-radius:16px;margin-top:16px;text-decoration:none;color:inherit}',
+    '.gph-aide .ic{flex:0 0 40px;height:40px;border-radius:12px;background:#ecfdf3;color:#15803d;display:flex;align-items:center;justify-content:center}',
+    '.gph-aide .tx{flex:1;min-width:0}',
+    '.gph-aide b{display:block;font-size:14.5px;font-weight:800;color:var(--gi)}.gph-aide small{display:block;color:var(--gi3);font-size:13px;margin-top:1px}',
+    '.gph-aide .ap{font-size:13.5px;font-weight:800;color:#15803d;white-space:nowrap}',
+    '.gph-hc{background:#fff;border:1px solid var(--gl);border-radius:16px;padding:14px;margin-bottom:10px}',
+    '.gph-hc .top{display:flex;justify-content:space-between;align-items:center;gap:8px;cursor:pointer}',
+    '.gph-hc .d{font-size:14.5px;font-weight:800;color:var(--gi)}',
+    '.gph-hc .bas{display:flex;justify-content:space-between;align-items:flex-end;gap:10px;margin-top:10px}',
+    '.gph-hc .qui{font-size:13px;color:var(--gi3);min-width:0;overflow-wrap:anywhere}',
+    '.gph-hc .prix{font-size:17px;font-weight:800;color:var(--gi);white-space:nowrap}',
+    '.gph-hacts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--gl)}',
+    '.gph-hbt{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 13px;border-radius:11px;border:1px solid #d0d5dd;background:#fff;color:var(--gi2);font:inherit;font-size:13.5px;font-weight:700;cursor:pointer}',
+    '.gph-hbt.o{border-color:#e9c46a;color:#8a6406;background:#fffdf5}',
+    '.gph-hinfo{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 6px;font-size:13.5px;font-weight:700;color:#8a6406}',
+    '.gph-ov{position:fixed;inset:0;z-index:99990;background:rgba(16,24,40,.55);display:flex;align-items:flex-end;justify-content:center}',
+    '.gph-feuille{background:#fff;width:100%;max-width:520px;max-height:90vh;overflow:auto;border-radius:22px 22px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom,0px))}',
+    '.gph-ident{display:flex;align-items:center;gap:12px;padding:2px 4px 14px}',
+    '.gph-ident .gph-av{flex-basis:52px;width:52px;height:52px;font-size:18px}',
+    '.gph-ident b{display:block;font-size:18px;font-weight:800;color:var(--gi);overflow-wrap:anywhere}',
+    '.gph-ident small{display:block;font-size:13px;color:var(--gi3);overflow-wrap:anywhere}',
+    '.gph-fx{margin-left:auto;flex:0 0 44px;width:44px;height:44px;border-radius:12px;border:1px solid var(--gl);background:#f8fafc;color:var(--gi2);display:flex;align-items:center;justify-content:center;cursor:pointer}',
+    '.gph-row{display:flex;align-items:center;gap:12px;width:100%;min-height:60px;padding:8px 4px;background:none;border:none;border-top:1px solid var(--gl);font:inherit;text-align:left;color:inherit;cursor:pointer;text-decoration:none}',
+    '.gph-row .ic{flex:0 0 40px;height:40px;border-radius:12px;background:#f2f4f7;display:flex;align-items:center;justify-content:center;color:var(--gi2)}',
+    '.gph-row .tx{flex:1;min-width:0}',
+    '.gph-row b{display:block;font-size:15px;font-weight:700;color:var(--gi)}.gph-row small{display:block;color:var(--gi3);font-size:12.5px;margin-top:1px}',
+    '.gph-row>svg{color:#98a2b3;flex:0 0 auto}',
+    '.gph-row.r b{color:#b42318}.gph-row.r .ic{background:#fef3f2;color:#b42318}',
+    '.gph-row select{font:inherit;font-size:14px;font-weight:600;color:var(--gi);border:1px solid #d0d5dd;border-radius:10px;background:#fff;padding:9px 10px;min-height:44px}',
+    '.gph-tabs{display:none}',
+    '@media (max-width:900px){',
+    'html.cl-gp .gph-tabs{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;background:#fff;border-top:1px solid #eaecf0;box-shadow:0 -4px 16px rgba(16,24,40,.05);padding:6px 6px calc(6px + env(safe-area-inset-bottom,0px));justify-content:space-around;align-items:flex-end}',
+    'html.cl-gp .content{padding-bottom:calc(96px + env(safe-area-inset-bottom,0px))}',
+    'html.cl-gp .toast{bottom:calc(92px + env(safe-area-inset-bottom,0px))}',
+    'html.cl-gp #msg-wrap{height:calc(100vh - 200px - env(safe-area-inset-bottom,0px))!important}',
+    '}',
+    '.gph-tab{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:50px;background:none;border:none;font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;font-size:11px;font-weight:600;color:#667085;cursor:pointer;position:relative;padding:0}',
+    '.gph-tab.on{color:#101828;font-weight:800}',
+    '.gph-tab.on svg{color:var(--gold,#b8860b)}',
+    '.gph-tab.plus{flex:0 0 78px;color:#101828;font-weight:800}',
+    '.gph-tab.plus .rd{width:54px;height:54px;margin-top:-24px;border-radius:50%;background:var(--gold,#b8860b);color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 16px rgba(184,134,11,.35);border:3px solid #fff}',
+    '.gph-pastille{position:absolute;top:2px;left:calc(50% + 6px);min-width:17px;height:17px;border-radius:9px;background:#d92d20;color:#fff;font-size:10px;font-weight:800;display:flex;align-items:center;justify-content:center;padding:0 4px}'
+  ].join('\n');
+  document.head.appendChild(st);
+}
+// ── Petits outils ──────────────────────────────────────────────────────────
+function gphP2(n) { return String(n).padStart(2, '0'); }
+function gphDate(c) { var m = /^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)/.exec(String((c && c.datetime) || '')); return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) : null; }
+function gphHeure(d) { return d ? gphP2(d.getHours()) + ':' + gphP2(d.getMinutes()) : '—'; }
+function gphEcartJours(d) { var a = new Date(); a.setHours(0, 0, 0, 0); var b = new Date(d); b.setHours(0, 0, 0, 0); return Math.round((b - a) / 86400000); }
+function gphJour(d) {
+  if (!d) return '—';
+  var n = gphEcartJours(d);
+  if (n === 0) return gphT('Aujourd\'hui', 'Today');
+  if (n === 1) return gphT('Demain', 'Tomorrow');
+  if (n === -1) return gphT('Hier', 'Yesterday');
+  try { return d.toLocaleDateString(gphLoc(), { weekday: 'short', day: 'numeric', month: 'short' }); } catch (e) { return gphP2(d.getDate()) + '/' + gphP2(d.getMonth() + 1); }
+}
+function gphDans(d) {
+  if (!d) return '';
+  var min = Math.round((d.getTime() - Date.now()) / 60000);
+  if (min < -5 || min > 24 * 60) return '';
+  if (min <= 0) return gphT('maintenant', 'now');
+  if (min < 60) return gphT('dans ' + min + ' min', 'in ' + min + ' min');
+  var h = Math.floor(min / 60), r = min % 60;
+  return gphT('dans ' + h + ' h' + (r ? ' ' + gphP2(r) : ''), 'in ' + h + ' h' + (r ? ' ' + gphP2(r) : ''));
+}
+function gphPrix(c) { var p = parseFloat(c && c.prix); return p > 0 ? p.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €' : ''; }
+function gphVeh(c) { var v = { berline: gphT('Berline', 'Sedan'), eco: gphT('Éco', 'Eco'), van: 'Van', sprinter: 'Sprinter', bus: 'Bus', pmr: 'PMR', limousine: 'Limousine', classes: gphT('Classe S', 'S-Class') }; return v[c && c.vehicule] || ''; }
+// Statut dit avec les mots du client (les libellés du dispatch restent ceux du dispatch).
+function gphStatut(st) {
+  var M = {
+    nouvelle: ['o', gphT('Demande envoyée', 'Request sent')], en_attente: ['o', gphT('Demande envoyée', 'Request sent')], a_confirmer: ['o', gphT('Demande envoyée', 'Request sent')],
+    offre_en_cours: ['o', gphT('Recherche du chauffeur', 'Finding your driver')], offre_ouverte: ['o', gphT('Recherche du chauffeur', 'Finding your driver')], offre_prioritaire: ['o', gphT('Recherche du chauffeur', 'Finding your driver')],
+    attribuee: ['b', gphT('Confirmé', 'Confirmed')], acceptee: ['b', gphT('Confirmé', 'Confirmed')], confirmee: ['b', gphT('Confirmé', 'Confirmed')],
+    en_route: ['v', gphT('Chauffeur en route', 'Driver on the way')], sur_place: ['v', gphT('Chauffeur sur place', 'Driver has arrived')], onboard: ['v', gphT('En course', 'On trip')],
+    depose: ['', gphT('Terminé', 'Completed')], terminee: ['', gphT('Terminé', 'Completed')], payee: ['', gphT('Terminé', 'Completed')], facturee: ['', gphT('Terminé', 'Completed')],
+    annulee: ['r', gphT('Annulé', 'Cancelled')], noshow: ['r', gphT('Non présenté', 'No-show')], no_show: ['r', gphT('Non présenté', 'No-show')], refusee: ['r', gphT('Refusé', 'Declined')]
+  };
+  var x = M[st] || ['', st || '—'];
+  return '<span class="gph-pil ' + x[0] + '">' + E(x[1]) + '</span>';
+}
+function gphEtapes(st) {
+  var ordre = { nouvelle: 0, en_attente: 0, a_confirmer: 0, offre_en_cours: 0, offre_ouverte: 0, offre_prioritaire: 0, attribuee: 1, acceptee: 1, confirmee: 1, en_route: 2, sur_place: 3, onboard: 4, depose: 4 };
+  var i = ordre[st]; if (i == null) return '';
+  var noms = [gphT('Demande', 'Request'), gphT('Confirmé', 'Confirmed'), gphT('En route', 'On the way'), gphT('Sur place', 'Arrived'), gphT('À bord', 'On board')];
+  return '<div class="gph-etapes">' + noms.map(function (n, k) { return '<div class="' + (k < i ? 'f' : (k === i ? 'f i' : '')) + '"' + (k === i ? ' aria-current="step"' : '') + '>' + E(n) + '</div>'; }).join('') + '</div>';
+}
+// Numéro d'assistance : celui du bandeau déjà présent dans la page.
+function gphAssistance() {
+  var tel = '0033164395554';
+  try { var a = document.querySelector('#page-clientportal > a[href^="tel:"]'); if (a) tel = String(a.getAttribute('href')).replace(/^tel:/, '').replace(/[^\d+]/g, '') || tel; } catch (e) {}
+  var nat = tel.replace(/^(\+|00)33/, '0');
+  var aff = /^0\d{9}$/.test(nat) ? nat.replace(/(\d\d)(?=\d)/g, '$1 ') : tel;
+  return { tel: tel, aff: aff };
+}
+// ── Raccourcis de destination ──────────────────────────────────────────────
+function gphRaccourcis(mes) {
+  var liste = [], vus = {};
+  var cle = function (a) { return String(a || '').trim().toLowerCase().replace(/\s+/g, ' '); };
+  try { (clGetFavoris() || []).slice(0, 4).forEach(function (f) { if (!f || !f.address || vus[cle(f.address)]) return; vus[cle(f.address)] = 1; liste.push({ ic: /dom|maison|home/i.test(f.label || '') ? 'maison' : 'etoile', nom: f.label || String(f.address).split(',')[0], a: f.address, lat: f.lat || '', lng: f.lng || '' }); }); } catch (e) {}
+  // Les deux dernières destinations déjà utilisées.
+  var rec = 0;
+  (mes || []).slice().sort(function (x, y) { return String(y.datetime || '').localeCompare(String(x.datetime || '')); }).forEach(function (c) {
+    var a = String((c && c.arrivee) || '').trim(); if (rec >= 2 || a.length < 4 || vus[cle(a)]) return;
+    vus[cle(a)] = 1; rec++; liste.push({ ic: 'horloge', nom: a.split(',')[0].slice(0, 26), a: a, lat: c.dropLat || '', lng: c.dropLng || '' });
+  });
+  [['avion', gphT('Aéroport CDG', 'CDG Airport'), 'Aéroport Paris-Charles de Gaulle (CDG), Roissy-en-France'],
+   ['avion', gphT('Aéroport d\'Orly', 'Orly Airport'), 'Aéroport de Paris-Orly (ORY), Orly'],
+   ['parc', 'Disneyland Paris', 'Disneyland Paris, Chessy'],
+   ['train', gphT('Gare de Chessy', 'Chessy station'), 'Gare de Marne-la-Vallée Chessy, Chessy'],
+   ['train', 'Gare de Lyon', 'Gare de Lyon, Paris'],
+   ['train', 'Gare du Nord', 'Gare du Nord, Paris']
+  ].forEach(function (x) { if (vus[cle(x[2])]) return; liste.push({ ic: x[0], nom: x[1], a: x[2], lat: '', lng: '' }); });
+  return liste.slice(0, 10);
+}
+// Ouvre la réservation avec la destination déjà remplie.
+window.clGPVers = function (i) {
+  var r = (window._gphRacc || [])[i]; if (!r) return;
+  try { openClientBooking(); } catch (e) { return; }
+  setTimeout(function () {
+    try {
+      var arr = document.getElementById('cb-arr'), dep = document.getElementById('cb-dep');
+      if (arr) { arr.value = r.a; if (arr.dataset) { arr.dataset.lat = r.lat || ''; arr.dataset.lng = r.lng || ''; } }
+      try { if (typeof cbEstimatePrix === 'function' && dep && (dep.value || '').trim()) cbEstimatePrix(); } catch (e) {}
+      if (dep && !(dep.value || '').trim()) { try { dep.focus(); } catch (e) {} }
+    } catch (e) {}
+  }, 260);
+};
+// ── Bloc « chauffeur » du prochain transfert ───────────────────────────────
+function gphChauffeur(c) {
+  var d = null; try { d = getDriverContactInfo(c); } catch (e) {}
+  if (!d) return '';
+  if (d.masque) return '<div class="gph-msg"><b>' + E(gphT('Chauffeur attribué.', 'Driver assigned.')) + '</b> ' + E(gphT('Son nom, sa plaque et son téléphone s\'affichent dès qu\'il est en route vers vous.', 'Name, plate and phone number appear as soon as the driver is on the way.')) + '</div>';
+  var nom = String(d.name || '').trim(); if (!nom) return '';
+  var ini = nom.split(/\s+/).map(function (x) { return x.charAt(0); }).join('').slice(0, 2).toUpperCase();
+  var veh = ((d.marque || '') + (d.modele ? ' ' + d.modele : '') + (d.couleur ? ' · ' + d.couleur : '')).trim();
+  var tel = (d.tel && !d.apres) ? String(d.tel).replace(/[^\d+]/g, '') : '';
+  return '<div class="gph-ch"><div class="gph-av">' + E(ini) + '</div><div class="i"><div class="n">' + E(nom) + '</div>'
+    + (veh ? '<div class="v">' + E(veh) + '</div>' : '')
+    + (d.immat ? '<span class="gph-plaque">' + E(d.immat) + '</span>' : '') + '</div>'
+    + (tel ? '<a class="gph-rond" href="tel:' + E(tel) + '" aria-label="' + E(gphT('Appeler le chauffeur', 'Call the driver')) + '">' + gphI('tel', 20) + '</a>' : '')
+    + (d.id ? '<button type="button" class="gph-rond m" onclick="openDriverChatFromClient(\'drv_' + JA(d.id) + '\',\'' + JA(nom) + '\')" aria-label="' + E(gphT('Écrire au chauffeur', 'Message the driver')) + '">' + gphI('bulle', 20) + '</button>' : '')
+    + '</div>';
+}
+// ── Carte « Prochain transfert » ───────────────────────────────────────────
+function gphHero(c) {
+  var d = gphDate(c), id = JA(c._id), st = c.statut;
+  var dans = gphDans(d);
+  var meta = [];
+  if (gphVeh(c)) meta.push(E(gphVeh(c)));
+  if (c.pax) meta.push(E(c.pax + ' ' + gphT('pers.', 'pax')));
+  if (parseInt(c.bags || c.bagages, 10) > 0) meta.push(E((c.bags || c.bagages) + ' ' + gphT('bagage(s)', 'bag(s)')));
+  if (c.vol) meta.push(E(gphT('Vol ', 'Flight ') + c.vol));
+  if (c.ref) meta.push(E(c.ref));
+  var prix = gphPrix(c);
+  var msg = '';
+  if (st === 'nouvelle' || st === 'en_attente' || st === 'a_confirmer') msg = '<div class="gph-msg"><b>' + E(gphT('Demande bien reçue.', 'Request received.')) + '</b> ' + E(gphT('Un chauffeur va vous être attribué sous peu.', 'A driver will be assigned shortly.')) + '</div>';
+  else if (/^offre_/.test(st)) msg = '<div class="gph-msg"><b>' + E(gphT('Recherche en cours.', 'Searching.')) + '</b> ' + E(gphT('Votre demande est proposée au chauffeur le plus proche.', 'Your request is being offered to the nearest driver.')) + '</div>';
+  else if (st === 'en_route') msg = '<div class="gph-msg v"><b>' + E(gphT('Votre chauffeur est en route.', 'Your driver is on the way.')) + '</b>' + (c.etaMinutes ? ' ' + E(gphT('Arrivée estimée dans environ ' + c.etaMinutes + ' min.', 'Estimated arrival in about ' + c.etaMinutes + ' min.')) : '') + '</div>';
+  else if (st === 'sur_place') msg = '<div class="gph-msg v"><b>' + E(gphT('Votre chauffeur est arrivé.', 'Your driver has arrived.')) + '</b> ' + E(gphT('Il vous attend au point de prise en charge.', 'He is waiting at the pickup point.')) + '</div>';
+  else if (st === 'onboard') msg = '<div class="gph-msg v"><b>' + E(gphT('Bon trajet !', 'Enjoy your ride!')) + '</b></div>';
+  // Mêmes conditions que l'ancienne carte du client particulier.
+  var canEdit = ['nouvelle', 'attribuee'].indexOf(st) >= 0;
+  var canCancel = ['nouvelle', 'en_attente', 'offre_en_cours', 'attribuee', 'acceptee', 'en_route', 'sur_place'].indexOf(st) >= 0;
+  var payFail = c.paiement_statut === 'échoué';
+  var payPend = c.paiement_statut === 'en_attente' || (!c.paiement_statut && c.stripe_payment_intent);
+  var dejaPayee = false; try { dejaPayee = stripeCoursePayee(c); } catch (e) {}
+  var payCarte = !payFail && !payPend && !dejaPayee && parseFloat(c.prix) > 0 && ['annulee', 'noshow'].indexOf(st) < 0;
+  var payer = payFail ? '<button type="button" class="gph-bt e" onclick="retryStripePayment(\'' + id + '\')">' + gphI('carte', 20) + E(t('retry_payment')) + '</button>'
+    : payPend ? '<button type="button" class="gph-bt p" onclick="retryStripePayment(\'' + id + '\')">' + gphI('carte', 20) + E(t('pay_now')) + '</button>'
+    : (payCarte && typeof clPayerCourse === 'function') ? '<button type="button" class="gph-bt c" onclick="clPayerCourse(\'' + id + '\')">' + gphI('carte', 20) + E(gphT('Payer par carte', 'Pay by card')) + '</button>' : '';
+  var acts = '<button type="button" class="gph-act" onclick="clPartagerCourse(\'' + id + '\')">' + gphI('partage', 20) + E(gphT('Partager', 'Share')) + '</button>';
+  if (st !== 'onboard' && (c.depart || c.lieu)) acts += '<button type="button" class="gph-act" onclick="openNav(\'gmaps\',' + (parseFloat(c.pickupLat) || 'null') + ',' + (parseFloat(c.pickupLng) || 'null') + ',\'' + JA(c.depart || c.lieu || '') + '\')">' + gphI('cap', 20) + E(gphT('Rendez-vous', 'Meeting point')) + '</button>';
+  if (canEdit) acts += '<button type="button" class="gph-act" onclick="openEditBooking(\'' + id + '\')">' + gphI('crayon', 20) + E(gphT('Modifier', 'Edit')) + '</button>';
+  if (canCancel) acts += '<button type="button" class="gph-act r" onclick="openCancelCourseModal(\'' + id + '\')">' + gphI('croix', 20) + E(gphT('Annuler', 'Cancel')) + '</button>';
+  return '<div class="gph-carte"><div class="gph-tete"><span class="gph-etq">' + E(gphT('Prochain transfert', 'Next ride')) + '</span>' + gphStatut(st) + '</div>'
+    + '<div class="gph-quand"><b>' + E(gphJour(d)) + ' · ' + E(gphHeure(d)) + '</b>' + (dans ? '<span class="gph-dans">' + E(dans) + '</span>' : '') + '</div>'
+    + '<div class="gph-pts"><div class="gph-pt">' + E(c.depart || c.lieu || '—') + '</div><div class="gph-pt a">' + E(c.arrivee || c.duree || '—') + '</div></div>'
+    + '<div class="gph-meta">' + meta.map(function (m) { return '<span>' + m + '</span>'; }).join('') + (prix ? '<span class="px">' + E(prix) + '</span>' : '') + '</div>'
+    + gphEtapes(st) + msg + gphChauffeur(c) + payer
+    + '<button type="button" class="gph-bt" onclick="openClientCourseDetail(\'' + id + '\')">' + E(gphT('Voir le détail', 'View details')) + '</button>'
+    + '<div class="gph-acts">' + acts + '</div></div>';
+}
+function gphLigne(c) {
+  var d = gphDate(c);
+  var mois = '—', jour = '—';
+  try { if (d) { jour = String(d.getDate()); mois = d.toLocaleDateString(gphLoc(), { month: 'short' }).replace('.', ''); } } catch (e) {}
+  return '<button type="button" class="gph-ligne" onclick="openClientCourseDetail(\'' + JA(c._id) + '\')">'
+    + '<div class="gph-jour"><b>' + E(jour) + '</b><small>' + E(mois) + '</small></div>'
+    + '<div class="c"><div class="h"><span>' + E(gphJour(d) + ' · ' + gphHeure(d)) + '</span>' + gphStatut(c.statut) + '</div>'
+    + '<div class="r">' + E(c.depart || c.lieu || '—') + ' → ' + E(c.arrivee || c.duree || '—') + '</div></div>' + gphI('fleche', 18) + '</button>';
+}
+// Marque une fois les anciens blocs de l'accueil : ils restent dans la page, masqués.
+function gphMarquer() {
+  var page = document.getElementById('page-clientportal'); if (!page || page.dataset.gph === '1') return;
+  var enfantDe = function (el) { while (el && el.parentElement !== page) el = el.parentElement; return el; };
+  [document.getElementById('cp-company-name'), page.querySelector(':scope > a[href^="tel:"]'), document.getElementById('cp-total'), document.getElementById('cp-active-list')].forEach(function (el) {
+    var b = el && (el.parentElement === page ? el : enfantDe(el)); if (b && b.id !== 'cp-map-section') b.classList.add('gph-anc');
+  });
+  page.dataset.gph = '1';
+}
+function gphPoser(el, html) { if (el && el.__gph !== html) { el.innerHTML = html; el.__gph = html; } }
+// ── Accueil ────────────────────────────────────────────────────────────────
+function clGPRendre(mes) {
+  if (!clGPSync()) return;
+  mes = mes || [];
+  var page = document.getElementById('page-clientportal'); if (!page) return;
+  gphMarquer();
+  var haut = document.getElementById('gph-haut'), bas = document.getElementById('gph-bas');
+  if (!haut) { haut = document.createElement('div'); haut.id = 'gph-haut'; haut.className = 'gph'; page.insertBefore(haut, page.firstElementChild ? page.firstElementChild.nextSibling : null); }   // après l'ancien en-tête, qui garde ses styles
+  if (!bas) { bas = document.createElement('div'); bas.id = 'gph-bas'; bas.className = 'gph'; page.appendChild(bas); }
+  var FINIS = ['terminee', 'annulee', 'noshow', 'no_show', 'payee', 'facturee', 'refusee'];
+  var EN_COURS = ['en_route', 'sur_place', 'onboard'];
+  var limite = Date.now() - 6 * 3600000;
+  var rang = function (c) { if (EN_COURS.indexOf(c.statut) >= 0) return 0; var d = gphDate(c); return (d && d.getTime() >= limite) ? 1 : 2; };
+  var aVenir = mes.filter(function (c) { return c && FINIS.indexOf(c.statut) < 0; }).sort(function (a, b) { return (rang(a) - rang(b)) || String(a.datetime || '').localeCompare(String(b.datetime || '')); });
+  var prenom = String((SESSION && SESSION.name) || '').trim().split(/\s+/)[0] || '';
+  var racc = window._gphRacc = gphRaccourcis(mes);
+  var h = '<div class="gph-bonjour"><h1>' + E(gphT('Bonjour', 'Hello')) + (prenom ? ' ' + E(prenom) : '') + '</h1><p>' + E(gphT('Réservez votre prochain transfert.', 'Book your next ride.')) + '</p></div>'
+    + '<button type="button" class="gph-ou" onclick="openClientBooking()">' + gphI('loupe', 22) + '<span class="t">' + E(gphT('Où allez-vous ?', 'Where to?')) + '</span><span class="b">' + E(gphT('Réserver', 'Book')) + '</span></button>'
+    + '<div class="gph-racc">' + racc.map(function (r, i) { return '<button type="button" class="gph-chip" onclick="clGPVers(' + i + ')">' + gphI(r.ic, 18) + E(r.nom) + '</button>'; }).join('') + '</div>';
+  // Dernier trajet terminé non noté (moins de 14 jours).
+  try {
+    var aNoter = mes.filter(function (c) { var d = gphDate(c); return c && ['terminee', 'payee', 'facturee'].indexOf(c.statut) >= 0 && c.chauffeur && !clHasRated(c._id) && d && (Date.now() - d.getTime()) < 14 * 86400000; })
+      .sort(function (a, b) { return String(b.datetime || '').localeCompare(String(a.datetime || '')); })[0];
+    if (aNoter) {
+      var e5 = ''; for (var k = 0; k < 5; k++) e5 += gphI('etoile', 20);
+      h += '<button type="button" class="gph-noter" onclick="clNoterChauffeur(\'' + JA(aNoter._id) + '\')"><span><b>' + E(gphT('Comment s\'est passé votre trajet ?', 'How was your ride?')) + '</b><small>' + E(gphJour(gphDate(aNoter)) + ' · ' + String(aNoter.chauffeur).split(/\s+/)[0]) + '</small></span><span class="e">' + e5 + '</span></button>';
+    }
+  } catch (e) {}
+  if (aVenir.length) h += gphHero(aVenir[0]);
+  else h += '<div class="gph-vide"><b>' + E(gphT('Aucun transfert à venir', 'No upcoming ride')) + '</b><p>' + E(gphT('Réservez en quelques secondes : adresse, véhicule, date.', 'Book in seconds: address, vehicle, date.')) + '</p>'
+    + '<button type="button" class="gph-bt" onclick="openClientBooking()">' + gphI('plus', 20) + E(gphT('Réserver un transfert', 'Book a ride')) + '</button>'
+    + '<div class="gph-atouts"><div>' + gphI('repere', 18) + E(gphT('Suivi de votre chauffeur en direct', 'Live driver tracking')) + '</div><div>' + gphI('bulle', 18) + E(gphT('Messagerie avec votre chauffeur', 'Chat with your driver')) + '</div><div>' + gphI('tel', 18) + E(gphT('Assistance 24h/24 · 7j/7', 'Support 24/7')) + '</div></div></div>';
+  gphPoser(haut, h);
+  var b = '';
+  if (aVenir.length > 1) b += '<div class="gph-st">' + E(gphT('Autres transferts à venir', 'Other upcoming rides')) + '</div>' + aVenir.slice(1, 13).map(gphLigne).join('');
+  var as = gphAssistance();
+  b += '<a class="gph-aide" href="tel:' + E(as.tel) + '"><span class="ic">' + gphI('tel', 20) + '</span><span class="tx"><b>' + E(gphT('Assistance 24h/24 · 7j/7', 'Support 24/7')) + '</b><small>' + E(as.aff) + '</small></span><span class="ap">' + E(gphT('Appeler', 'Call')) + '</span></a>';
+  gphPoser(bas, b);
+  try { clGPHistorique(mes); } catch (e) {}
+}
+window.clGPRendre = clGPRendre;
+// ── Historique en cartes ───────────────────────────────────────────────────
+function clGPHistorique(mes) {
+  var page = document.getElementById('page-clienthistorique'); if (!page) return;
+  var tw = page.querySelector('.tw'); if (!tw) return;
+  var box = document.getElementById('gph-hist');
+  if (!box) { box = document.createElement('div'); box.id = 'gph-hist'; box.className = 'gph'; box.style.padding = '14px'; tw.parentElement.insertBefore(box, tw); }
+  var f = ''; try { f = document.getElementById('cp-filter').value || ''; } catch (e) {}
+  var hist = (mes || []).filter(function (c) { return c && ['terminee', 'annulee', 'noshow', 'payee', 'facturee'].indexOf(c.statut) >= 0 && (!f || c.statut === f); })
+    .sort(function (a, b) { return String(b.datetime || '').localeCompare(String(a.datetime || '')); });
+  if (!hist.length) { gphPoser(box, '<div class="gph-vide" style="margin-top:0"><b>' + E(gphT('Aucun trajet pour le moment', 'No rides yet')) + '</b><p>' + E(gphT('Vos trajets terminés apparaîtront ici, avec leur reçu.', 'Your completed rides will appear here, with their receipt.')) + '</p></div>'); return; }
+  gphPoser(box, hist.map(function (c) {
+    try {
+      var d = gphDate(c), id = JA(c._id), fini = ['terminee', 'facturee', 'payee'].indexOf(c.statut) >= 0, prix = gphPrix(c);
+      var qui = [gphVeh(c), c.chauffeur ? String(c.chauffeur) : ''].filter(Boolean).join(' · ');
+      var acts = '';
+      if (fini) acts += '<button type="button" class="gph-hbt" onclick="generateCourseReceipt(\'' + id + '\')">' + gphI('recu', 18) + E(gphT('Reçu', 'Receipt')) + '</button>';
+      acts += '<button type="button" class="gph-hbt" onclick="reproduceCourse(\'' + id + '\')">' + gphI('refaire', 18) + E(gphT('Réserver à nouveau', 'Book again')) + '</button>';
+      if (fini && c.chauffeur) {
+        if (clHasRated(c._id)) acts += '<span class="gph-hinfo">' + gphI('etoile', 18) + E(clRatingOf(c._id) + '/5') + '</span>';
+        else acts += '<button type="button" class="gph-hbt o" onclick="clNoterChauffeur(\'' + id + '\')">' + gphI('etoile', 18) + E(gphT('Noter', 'Rate')) + '</button>';
+        if (c.pourboireClient) acts += '<span class="gph-hinfo">' + E(gphT('Pourboire ', 'Tip ') + c.pourboireClient + ' € · ' + gphT('merci', 'thank you')) + '</span>';
+        else acts += '<button type="button" class="gph-hbt o" onclick="clPourboire(\'' + id + '\')">' + E(gphT('Pourboire', 'Tip')) + '</button>';
+      }
+      return '<div class="gph-hc"><div class="top" onclick="openClientCourseDetail(\'' + id + '\')"><span class="d">' + E(gphJour(d) + ' · ' + gphHeure(d)) + '</span>' + gphStatut(c.statut) + '</div>'
+        + '<div class="gph-pts" onclick="openClientCourseDetail(\'' + id + '\')" style="cursor:pointer"><div class="gph-pt">' + E(c.depart || c.lieu || '—') + '</div><div class="gph-pt a">' + E(c.arrivee || c.duree || '—') + '</div></div>'
+        + '<div class="bas"><span class="qui">' + E(qui) + '</span>' + (prix ? '<span class="prix">' + E(prix) + '</span>' : '') + '</div>'
+        + '<div class="gph-hacts">' + acts + '</div></div>';
+    } catch (e) { return ''; }
+  }).join(''));
+}
+window.clGPHistorique = clGPHistorique;
+// ── Barre d'onglets ────────────────────────────────────────────────────────
+function gphOngletActif() {
+  var bar = document.getElementById('gph-tabs'); if (!bar) return;
+  var on = document.querySelector('.page.on'); var id = on ? on.id : '';
+  var actif = id === 'page-clienthistorique' ? 'h' : (id === 'page-messagerie' ? 'm' : (id === 'page-clientportal' ? 'a' : ''));
+  bar.querySelectorAll('.gph-tab').forEach(function (b) { var x = b.dataset.o === actif; b.classList.toggle('on', x); if (x) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  // Messages non lus : même compteur que l'ancien bouton de l'accueil.
+  try {
+    var src = document.getElementById('cp-msg-badge'), bm = bar.querySelector('[data-o="m"]'), p = bm.querySelector('.gph-pastille');
+    var n = (src && src.style.display !== 'none') ? String(src.textContent || '').trim() : '';
+    if (n && !p) { p = document.createElement('span'); p.className = 'gph-pastille'; bm.appendChild(p); }
+    if (p) { if (n) p.textContent = n; else p.remove(); }
+  } catch (e) {}
+}
+window.clGPOnglet = function (o) {
+  try {
+    if (o === 'a') gp('clientportal', document.querySelector('.ni[data-p="clientportal"]'));
+    else if (o === 'h') gp('clienthistorique', document.querySelector('.ni[data-p="clienthistorique"]'));
+    else if (o === 'm') gp('messagerie', document.querySelector('.ni[data-p="messagerie"]'));
+    else if (o === 'r') openClientBooking();
+    else if (o === 'c') clGPCompte();
+    if (o !== 'r' && o !== 'c') { try { window.scrollTo(0, 0); } catch (e) {} }
+  } catch (e) {}
+  gphOngletActif();
+};
+// Active ou retire le mode « grand public » selon le compte connecté.
+function clGPSync() {
+  var on = clGP();
+  try { document.documentElement.classList.toggle('cl-gp', on); } catch (e) {}
+  var bar = document.getElementById('gph-tabs');
+  if (!on) { if (bar) bar.remove(); var ov = document.getElementById('gph-compte-ov'); if (ov) ov.remove(); return false; }
+  gphStyle();
+  var sig = gphLoc();
+  if (bar && bar.dataset.l !== sig) { bar.remove(); bar = null; }
+  if (!bar) {
+    bar = document.createElement('nav'); bar.id = 'gph-tabs'; bar.className = 'gph-tabs'; bar.dataset.l = sig; bar.setAttribute('aria-label', gphT('Navigation principale', 'Main navigation'));
+    var o = function (c, ic, nom) { return '<button type="button" class="gph-tab" data-o="' + c + '" onclick="clGPOnglet(\'' + c + '\')">' + gphI(ic, 22) + '<span>' + E(nom) + '</span></button>'; };
+    bar.innerHTML = o('a', 'maison', gphT('Accueil', 'Home')) + o('h', 'horloge', gphT('Historique', 'History'))
+      + '<button type="button" class="gph-tab plus" data-o="r" onclick="clGPOnglet(\'r\')" aria-label="' + E(gphT('Nouvelle réservation', 'New booking')) + '"><span class="rd">' + gphI('plus', 26) + '</span><span>' + E(gphT('Réserver', 'Book')) + '</span></button>'
+      + o('m', 'bulle', gphT('Messages', 'Messages')) + o('c', 'personne', gphT('Compte', 'Account'));
+    document.body.appendChild(bar);
+  }
+  if (!window._gphEcoute) { window._gphEcoute = true; document.addEventListener('click', function () { setTimeout(function () { try { if (document.getElementById('gph-tabs')) gphOngletActif(); } catch (e) {} }, 80); }, true); }
+  gphOngletActif();
+  return true;
+}
+window.clGPSync = clGPSync;
+// ── Feuille « Mon compte » ─────────────────────────────────────────────────
+window.clGPFermer = function () { var ov = document.getElementById('gph-compte-ov'); if (ov) ov.remove(); };
+window.clGPCompte = function () {
+  if (!clGP()) return;
+  gphStyle(); clGPFermer();
+  var nom = String((SESSION && SESSION.name) || '').trim();
+  var ini = nom.split(/\s+/).map(function (x) { return x.charAt(0); }).join('').slice(0, 2).toUpperCase() || '·';
+  var as = gphAssistance();
+  var langues = ''; try { langues = document.getElementById('cp-lang-select').innerHTML; } catch (e) {}
+  var row = function (ic, titre, sous, action, cls) { return '<button type="button" class="gph-row' + (cls ? ' ' + cls : '') + '" onclick="' + action + '"><span class="ic">' + gphI(ic, 20) + '</span><span class="tx"><b>' + E(titre) + '</b>' + (sous ? '<small>' + E(sous) + '</small>' : '') + '</span>' + gphI('fleche', 18) + '</button>'; };
+  var ov = document.createElement('div'); ov.id = 'gph-compte-ov'; ov.className = 'gph gph-ov'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-label', gphT('Mon compte', 'My account'));
+  ov.innerHTML = '<div class="gph-feuille"><div class="gph-ident"><div class="gph-av">' + E(ini) + '</div><div style="min-width:0"><b>' + E(nom || gphT('Mon compte', 'My account')) + '</b><small>' + E((SESSION && SESSION.email) || '') + '</small></div>'
+    + '<button type="button" class="gph-fx" onclick="clGPFermer()" aria-label="' + E(gphT('Fermer', 'Close')) + '">' + gphI('croix', 20) + '</button></div>'
+    + row('personne', gphT('Mon profil', 'My profile'), gphT('Coordonnées, parrainage, trajets récurrents', 'Contact details, referral, recurring rides'), 'clGPFermer();openClientProfil()')
+    + row('carte', gphT('Moyens de paiement', 'Payment methods'), gphT('Mes cartes bancaires', 'My cards'), 'clGPFermer();openClientCards()')
+    + '<a class="gph-row" href="tel:' + E(as.tel) + '"><span class="ic">' + gphI('tel', 20) + '</span><span class="tx"><b>' + E(gphT('Assistance 24h/24 · 7j/7', 'Support 24/7')) + '</b><small>' + E(as.aff) + '</small></span>' + gphI('fleche', 18) + '</a>'
+    + (langues ? '<div class="gph-row" style="cursor:default"><span class="ic">' + gphI('globe', 20) + '</span><span class="tx"><b>' + E(gphT('Langue', 'Language')) + '</b></span><select id="gph-langue" aria-label="' + E(gphT('Langue', 'Language')) + '" onchange="setClientLang(this.value);clGPFermer()">' + langues + '</select></div>' : '')
+    + row('bouclier', gphT('Politique de confidentialité', 'Privacy policy'), '', 'mobileaOuvrirConfidentialite()')
+    + row('sortie', gphT('Se déconnecter', 'Log out'), '', 'clGPFermer();doLogout()', 'r')
+    + '</div>';
+  document.body.appendChild(ov);
+  ov.onclick = function (e) { if (e.target === ov) ov.remove(); };
+  try { var s = document.getElementById('gph-langue'); if (s) s.value = (typeof CLIENT_LANG === 'string' && CLIENT_LANG) || 'fr'; } catch (e) {}
+};

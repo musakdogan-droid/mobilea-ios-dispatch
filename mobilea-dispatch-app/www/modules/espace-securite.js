@@ -433,7 +433,7 @@ function secuCarteHtml(c) {
     + '<div style="font-size:13px;margin-top:6px">' + E(c.depart || c.lieu || '') + ' <span style="color:var(--muted)">→</span> ' + E(c.arrivee || '') + '</div>'
     + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-top:10px;font-size:12px">'
     +   '<div><div style="color:var(--muted)">Chauffeur</div><div style="font-weight:700">' + E(c.chauffeur || 'Non attribué') + '</div>' + (c.chauffeurTel ? '<div>' + E(c.chauffeurTel) + '</div>' : '') + '</div>'
-    +   '<div><div style="color:var(--muted)">Véhicule</div><div style="font-weight:800;font-size:15px;letter-spacing:1px">' + E(veh || '—') + '</div><div>' + E({ berline: 'Berline', van: 'Van', sprinter: 'Sprinter', bus: 'Bus' }[c.vehicule] || '') + '</div></div>'
+    +   '<div><div style="color:var(--muted)">Véhicule</div><div style="font-weight:800;font-size:15px;letter-spacing:1px">' + E(veh || '—') + '</div><div>' + E({ berline: 'Berline',eco:'Éco', van: 'Van', sprinter: 'Sprinter', bus: 'Bus' }[c.vehicule] || '') + '</div></div>'
     +   '<div><div style="color:var(--muted)">Chauffeur arrivé</div><div style="font-weight:700">' + (secuH(c.heureSurPlace) || '—') + '</div></div>'
     +   '<div><div style="color:var(--muted)">Prise en charge réelle</div><div style="font-weight:700">' + (secuH(c.heureOnboard) || '—') + '</div></div>'
     + '</div>'

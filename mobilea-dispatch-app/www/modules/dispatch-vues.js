@@ -841,7 +841,7 @@ function renderAgenda() {
     const codeFact = (c.codeFact||c.ref||'').split('/').filter(x=>x&&x!=='NC').slice(0,3).join(' / ');
     // Libelle vehicule lisible : facilite l'affectation d'un chauffeur au bon
     // type de vehicule sans avoir a ouvrir la course.
-    const vehNom = {berline:'Berline',van:'Van',sprinter:'Sprinter',bus:'Bus',pmr:'PMR',limousine:'Limousine',classes:'Classe S'}[c.vehicule]||'Berline';
+    const vehNom = {berline:'Berline',eco:'Éco',van:'Van',sprinter:'Sprinter',bus:'Bus',pmr:'PMR',limousine:'Limousine',classes:'Classe S'}[c.vehicule]||'Berline';
     // \u2605 D\u00e9tection auto couleur de texte (noir ou blanc) selon la luminosit\u00e9 du fond client.
     const txtColor = texteLisible(color);
     const bgContrast = badgeContraste(color);
@@ -970,8 +970,8 @@ window.viewCourseDetail = function(id) {
   const pax = c.passagers?.length || c.pax || 1;
   const info = getClientInfo(c.client);
   const codeFact = c.codeFact || (c.ref||'').split('/').filter(x=>x&&x!=='NC').slice(0,3).join(' / ');
-  const vehNom = {berline:'Berline',van:'Van',sprinter:'Sprinter',bus:'Bus',pmr:'PMR',limousine:'Limousine',classes:'Classe S'}[c.vehicule]||'Berline';
-  const vehIcon = {berline:'🚗',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[c.vehicule]||'🚗';
+  const vehNom = {berline:'Berline',eco:'Éco',van:'Van',sprinter:'Sprinter',bus:'Bus',pmr:'PMR',limousine:'Limousine',classes:'Classe S'}[c.vehicule]||'Berline';
+  const vehIcon = {berline:'🚗',eco:'🚙',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[c.vehicule]||'🚗';
   const estStaff = SESSION.role!=='chauffeur';
 
   // Nom passager + téléphone
@@ -1344,8 +1344,8 @@ window.editCourseGoogle = function(id) {
       <div style="padding:18px 0;border-bottom:1px solid #f0f0f0">
         <label style="display:block;font-size:11px;color:#5f6368;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:8px">🚗 Véhicule</label>
         <select id="ge-vehicule" style="width:100%;border:none;outline:none;font-size:18px;color:#1a1a1a;padding:4px 0;background:transparent">
-          ${['berline','van','sprinter','bus','pmr','limousine','classes'].map(v=>{
-            const lbl={berline:'🚗 Berline',van:'🚐 Van',sprinter:'🚌 Sprinter',bus:'🚍 Bus',pmr:'♿ Van PMR',limousine:'🥂 Limousine',classes:'🖤 Classe S'}[v];
+          ${['berline','eco','van','sprinter','bus','pmr','limousine','classes'].map(v=>{
+            const lbl={berline:'🚗 Berline',eco:'🚙 Éco',van:'🚐 Van',sprinter:'🚌 Sprinter',bus:'🚍 Bus',pmr:'♿ Van PMR',limousine:'🥂 Limousine',classes:'🖤 Classe S'}[v];
             return '<option value="'+v+'"'+(c.vehicule===v?' selected':'')+'>'+lbl+'</option>';
           }).join('')}
         </select>
@@ -1433,7 +1433,7 @@ window.geSearchChauffeur = function(query) {
   box.style.display = 'block';
   box.innerHTML = matches.map(ch => {
     const name = ch.prenom+(ch.nom?' '+ch.nom:'');
-    const vehIco = {berline:'🚗',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[ch.vehicule]||'🚗';
+    const vehIco = {berline:'🚗',eco:'🚙',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[ch.vehicule]||'🚗';
     const dispo = ch.statut !== 'indisponible';
     const av = name.split(' ').map(n=>n[0]||'').join('').slice(0,2).toUpperCase();
     return '<div onclick="geSelectChauffeur(\''+name.replace(/'/g,"\\'")+'\')" '

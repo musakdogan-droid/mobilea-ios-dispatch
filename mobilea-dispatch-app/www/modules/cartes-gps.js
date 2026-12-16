@@ -12,7 +12,7 @@ function buildDriverMarkerHtml(opts) {
     sprinter: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none"><rect x="3" y="6" width="18" height="9" rx="1.5" stroke="#fff" stroke-width="1.6"/><path d="M3 15v2h2m14-2v2h-2" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><circle cx="7" cy="16.5" r="1.3" fill="#fff"/><circle cx="17" cy="16.5" r="1.3" fill="#fff"/><path d="M7 9h4" stroke="#fff" stroke-width="1.4" stroke-linecap="round"/></svg>',
     bus: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="11" rx="2" stroke="#fff" stroke-width="1.6"/><path d="M3 16v2h2m14-2v2h-2M3 9h18" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/><circle cx="7" cy="17.5" r="1.2" fill="#fff"/><circle cx="17" cy="17.5" r="1.2" fill="#fff"/></svg>',
     limousine: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M2 12.5l1.2-3.5A2 2 0 0 1 5.1 7.6h13.8a2 2 0 0 1 1.9 1.4L22 12.5M2 12.5h20M2 12.5a1.6 1.6 0 0 0-1 1.5v2.5h2m19-4a1.6 1.6 0 0 1 1 1.5v2.5h-2M5 16.5h14" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="5.5" cy="14.8" r="1" fill="#fff"/><circle cx="18.5" cy="14.8" r="1" fill="#fff"/><circle cx="12" cy="14.8" r="1" fill="#fff"/></svg>'
-  }[vehicule] || '';
+  }[vehicule === 'eco' ? 'berline' : vehicule] || '';
 
   return `
     <div style="display:flex;flex-direction:column;align-items:center;font-family:'Inter',sans-serif">
@@ -235,7 +235,7 @@ window.refreshCarteChauffeurs = async function() {
 
   active.forEach(c=>{
     const name = c.prenom+(c.nom?' '+c.nom:'');
-    const vehIcon = {berline:'🚗',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[c.vehicule]||'🚗';
+    const vehIcon = {berline:'🚗',eco:'🚙',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[c.vehicule]||'🚗';
     // Transfert attribué : celui réellement commencé d'abord, sinon attribué / accepté pour aujourd'hui.
     const course = carteCourseAttribuee(c, D.courses);
     const perime = false; // les chauffeurs hors ligne ne sont plus affichés
@@ -434,7 +434,7 @@ window._ccRenderList = function() {
     return;
   }
 
-  const vehEmoji = {berline:'🚗',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'};
+  const vehEmoji = {berline:'🚗',eco:'🚙',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'};
   const statusLabel = {en_course:'En ligne · transfert attribué', dispo:'En ligne', pause:'En pause — position non partagée', offline:'Hors ligne'};
   const statusColor = {en_course:'#f0934a', dispo:'#2563eb', pause:'#a16207', offline:'#9ca3af'};
 
@@ -969,7 +969,7 @@ function _renderCpMarkers(tracked) {
   const bounds = [];
   tracked.forEach(({ch, course})=>{
     const name = ch.prenom+(ch.nom?' '+ch.nom:'');
-    const vehIcon = {berline:'🚗',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[ch.vehicule]||'🚗';
+    const vehIcon = {berline:'🚗',eco:'🚙',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[ch.vehicule]||'🚗';
     const gpsAge = ch.gps.at ? Math.round((Date.now()-new Date(ch.gps.at).getTime())/60000) : null;
     const trs=t('tracking_status');const statusLabels = {acceptee:trs.acceptee||'En route vers vous',en_route:trs.en_route||'En route vers vous',sur_place:trs.sur_place||'Arrivé au point de rendez-vous',onboard:trs.onboard||'Trajet en cours'};
 
@@ -1660,7 +1660,7 @@ window.refreshLiveMap = async function() {
   // Add/update markers
   active.forEach(c=>{
     const name = c.prenom+(c.nom?' '+c.nom:'');
-    const vehIcon = {berline:'🚗',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[c.vehicule]||'🚗';
+    const vehIcon = {berline:'🚗',eco:'🚙',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[c.vehicule]||'🚗';
     const course = carteCourseAttribuee(c, D.courses);
     // Plaque du véhicule du jour (immat lisible), pour l'afficher dans la bulle.
     let plaqueM = '';
@@ -1724,7 +1724,7 @@ window.refreshLiveMap = async function() {
   if(list) {
     list.innerHTML = active.length ? active.map(c=>{
       const name = c.prenom+(c.nom?' '+c.nom:'');
-      const vehIcon = {berline:'🚗',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[c.vehicule]||'🚗';
+      const vehIcon = {berline:'🚗',eco:'🚙',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[c.vehicule]||'🚗';
       const updAgo = c.gpsUpdated ? Math.round((new Date()-new Date(c.gpsUpdated))/1000) : '?';
       const course = carteCourseAttribuee(c, D.courses);
       // Plaque : vehImmatJour contient soit l'immat, soit l'_id du véhicule.

@@ -235,6 +235,9 @@ window.saveCourseGoogle = async function(id) {
   // Avant de re-parser le textarea, recupere l'etat present/absent actuel +
   // les overrides faits via les clics ✅/❌ dans la modale
   const _coursAvant = (D.courses||[]).find(x => x._id === id);
+  // Délai minimum de réservation (Sprinter, Classe S, Limousine), pour tout le monde (16/12/2026). Ne bloque pas
+  // un transfert déjà enregistré dont on ne change ni la date ni la gamme, ni un transfert passé.
+  try { await resaDelaisCharger(); if(resaRefuse(vehicule, datetime, _coursAvant || null, true)) { showToast(resaMessage(vehicule), true); return; } } catch(e){}
   const _presenceAvant = (_coursAvant && _coursAvant.passagers) ? _coursAvant.passagers.map(p => p.present !== false) : [];
   const _overrideMap = (window._gePresenceOverride && window._gePresenceOverride[id]) || {};
 
@@ -780,7 +783,7 @@ window.autoDispatch = function(courseId) {
         ${disponibles.map(({ch, conflict})=>{
           const name = ch.prenom+(ch.nom?' '+ch.nom:'');
           const todayCourses = D.courses.filter(c=>c.chauffeur===name&&new Date(c.datetime).toDateString()===dt.toDateString()).length;
-          const vehIco = {berline:'🚗',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[ch.vehicule]||'🚗';
+          const vehIco = {berline:'🚗',eco:'🚙',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[ch.vehicule]||'🚗';
           const av = name.split(' ').map(n=>n[0]||'').join('').slice(0,2).toUpperCase();
           // Badge selon disponibilité : libre (vert) ou déjà une course (orange).
           // On affiche l'heure de la course en conflit pour que le dispatcheur

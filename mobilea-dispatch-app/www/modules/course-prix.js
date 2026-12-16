@@ -639,6 +639,13 @@ window.saveCourse = async function() {
   const lieu = document.getElementById('fc-lieu').value.trim();
   if(type==='transfert'&&(!dep||!arr)){showToast('Départ et arrivée obligatoires',true);return;}
   if(type==='mad'&&!lieu){showToast('Lieu de prise en charge obligatoire',true);return;}
+  // Délai minimum de réservation (Sprinter, Classe S, Limousine : réglé par l'admin), pour tout le monde —
+  // sauf saisie après coup d'un transfert passé.
+  try {
+    const _vehS = document.getElementById('fc-veh')?.value, _dtS = document.getElementById('fc-dt')?.value;
+    await resaDelaisCharger();
+    if(resaDelaiH(_vehS) > 0 && (document.getElementById('fc-immediate')?.checked || resaTropTot(_vehS, _dtS, true))) { showToast(resaMessage(_vehS), true); return; }
+  } catch(e){}
 
   // Get passengers from textarea
   const passagers = getPaxList();

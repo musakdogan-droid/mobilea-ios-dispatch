@@ -87,8 +87,8 @@ function gArr(o) { return (o && typeof o === 'object') ? Object.keys(o).map(func
 function gEur(v) { return (Math.round((parseFloat(v)||0)*100)/100).toLocaleString('fr-FR', { minimumFractionDigits:2, maximumFractionDigits:2 }) + ' €'; }
 function gJourStr(d) { const p = n => String(n).padStart(2,'0'); return d.getFullYear() + '-' + p(d.getMonth()+1) + '-' + p(d.getDate()); }
 function gNorm(s) { return String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]+/g,' ').trim(); }
-function gVehNom(v) { return ({berline:'Berline',van:'Van',sprinter:'Sprinter',bus:'Bus',pmr:'PMR',limousine:'Limousine',classes:'Classe S'})[v] || 'Berline'; }
-const G_VEH_OPTS = [['berline','Berline'],['van','Van'],['sprinter','Sprinter'],['bus','Bus'],['pmr','Van PMR'],['limousine','Limousine'],['classes','Classe S']];
+function gVehNom(v) { return ({berline:'Berline',eco:'Éco',van:'Van',sprinter:'Sprinter',bus:'Bus',pmr:'PMR',limousine:'Limousine',classes:'Classe S'})[v] || 'Berline'; }
+const G_VEH_OPTS = [['berline','Berline'],['eco','Éco'],['van','Van'],['sprinter','Sprinter'],['bus','Bus'],['pmr','Van PMR'],['limousine','Limousine'],['classes','Classe S']];
 const G_FINIS = ['terminee','payee','facturee'];
 const G_MORTS = ['annulee','noshow'];
 
@@ -2117,7 +2117,7 @@ window.gvehEditer = function(id) {
   const g = window._gerantCache || {};
   const v = id ? ((g.mesVehicules||[]).find(x => x._id === id) || {}) : {};
   if(id && (v.societe||'').trim() !== (g.socNom||'')) { showToast('Véhicule hors de votre société', true); return; }
-  const types = [['berline','Berline'],['van','Van'],['sprinter','Sprinter'],['bus','Bus'],['pmr','Van PMR'],['limousine','Limousine']];
+  const types = [['berline','Berline'],['eco','Éco'],['van','Van'],['sprinter','Sprinter'],['bus','Bus'],['pmr','Van PMR'],['limousine','Limousine']];
   const h = '<div style="font-size:12px;color:#2563eb;background:#eff6ff;border-radius:8px;padding:8px 10px;margin-bottom:4px">👔 Société : <b>' + E(g.socNom || '') + '</b> (imposée)</div>'
     + gChamp('Marque *', '<input type="text" id="gveh-marque" value="' + E(v.marque || '') + '" maxlength="50" style="' + G_IN + '">')
     + gChamp('Modèle', '<input type="text" id="gveh-modele" value="' + E(v.modele || '') + '" maxlength="50" style="' + G_IN + '">')

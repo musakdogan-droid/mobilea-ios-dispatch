@@ -125,7 +125,7 @@ window.dispatchToNearest = async function(courseId, departLat, departLng) {
     if(docsBloque(ch)) return false;
     if(!ch.gps||!ch.gpsActive) return false;
     const chVeh = ch.vehicule||'berline';
-    if(veh==='van'&&chVeh==='berline') return false;
+    if(veh==='van'&&(chVeh==='berline'||chVeh==='eco')) return false;
     if(veh==='sprinter'&&!['sprinter','bus'].includes(chVeh)) return false;
     if(veh==='bus'&&chVeh!=='bus') return false;
     // Pas de conflit
@@ -196,7 +196,7 @@ async function buildOfferCandidates(course, departLat, departLng) {
   // peut prendre une course demandant un véhicule plus petit. Ex : un Van peut
   // accepter une course Berline. L'inverse est interdit (une Berline ne peut pas
   // faire un Van, faute de place).
-  const rank = { berline:1, van:2, sprinter:3, bus:4 };
+  const rank = { berline:1, eco:1, van:2, sprinter:3, bus:4 };
   const need = rank[veh] || 1;
   let candidats = allChauffeurs.filter(ch=>{
     if(ch.statut==='indisponible' || ch.archived) return false;
@@ -222,7 +222,7 @@ window.startOfferCycle = async function(courseId, departLat, departLng) {
   if(!course) return false;
   // Sécurité capacité : ne pas auto-dispatcher une berline surchargée. Ce cas
   // doit être géré manuellement par admin/dispatch (choix du bon véhicule).
-  const cap = { berline:4, van:8, sprinter:16, bus:60 }[course.vehicule] || 99;
+  const cap = { berline:4, eco:3, van:8, sprinter:16, bus:60 }[course.vehicule] || 99;
   const paxC = parseInt(course.pax) || 1;
   if(paxC > cap) {
     console.warn(`Auto-dispatch bloqué : ${paxC} passagers pour une ${course.vehicule} (max ${cap}). Gestion manuelle requise.`);
@@ -279,7 +279,7 @@ async function notifyOfferToDriver(courseId, chauffeurId, sendSms) {
 
 // Construit le SMS d'offre personnalisé pour le chauffeur.
 function buildOfferSMS(course, drv) {
-  const vehLabels = { berline:'Berline', van:'Van', sprinter:'Sprinter', bus:'Bus', limousine:'Limousine' };
+  const vehLabels = { berline:'Berline',eco:'Éco', van:'Van', sprinter:'Sprinter', bus:'Bus', limousine:'Limousine' };
   const veh = vehLabels[course.vehicule] || 'Berline';
   const heure = course.datetime ? course.datetime.slice(11,16) : '';
   // Extraire la VILLE d'une adresse (pour tenir en 1 seul segment SMS).
@@ -505,7 +505,7 @@ function showOfferModal(course) {
   overlay.id = 'offer-modal-overlay';
   overlay.style.cssText = 'position:fixed;inset:0;z-index:9999999;background:rgba(0,0,0,0.75);display:flex;align-items:center;justify-content:center;padding:20px';
   // Type de véhicule demandé (bien visible pour le chauffeur)
-  const vehLabels = { berline:'🚗 Berline', van:'🚐 Van', sprinter:'🚌 Sprinter', bus:'🚌 Bus', limousine:'🥂 Limousine' };
+  const vehLabels = { berline:'🚗 Berline',eco:'🚙 Éco', van:'🚐 Van', sprinter:'🚌 Sprinter', bus:'🚌 Bus', limousine:'🥂 Limousine' };
   const vehLabel = vehLabels[course.vehicule] || ('🚗 '+(course.vehicule||'Berline'));
   // Prix chauffeur : affiché SEULEMENT si l'admin a activé "voir les prix" pour lui
   const showPrice = SESSION.voirPrix !== false;

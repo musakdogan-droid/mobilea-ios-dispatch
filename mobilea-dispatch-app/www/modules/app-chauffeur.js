@@ -409,7 +409,7 @@ function renderMesCourses() {
           // n'a pas encore accepte). Tout est plus GROS pour meilleure lisibilite.
           const dt = c.datetime ? new Date(c.datetime).toLocaleString('fr-FR',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : '';
           const canSeePrix = (SESSION.voirPrix !== false);
-          const vehNom = {berline:'Berline',van:'Van',sprinter:'Sprinter',bus:'Bus',pmr:'PMR',limousine:'Limousine',classes:'Classe S'}[c.vehicule]||'Berline';
+          const vehNom = {berline:'Berline',eco:'Éco',van:'Van',sprinter:'Sprinter',bus:'Bus',pmr:'PMR',limousine:'Limousine',classes:'Classe S'}[c.vehicule]||'Berline';
           const prixTxt = (canSeePrix && c.prixChauffeur) ? parseFloat(c.prixChauffeur).toFixed(0)+'€' : '';
           const estPrio = c.statut === 'offre_prioritaire';
           const badgePrio = estPrio ? '<div style="display:inline-block;font-size:11px;font-weight:700;color:#b45309;background:rgba(245,158,11,0.18);padding:3px 10px;border-radius:10px;margin-bottom:10px">⭐ Offre prioritaire</div>' : '';
@@ -485,7 +485,7 @@ function renderMesCourses() {
   window._buildDriverCourseCard = function(c, idx){
     const canSeePrix = (SESSION.voirPrix !== false);
     const flow = STATUT_FLOW[c.statut];
-    const vehIco = {berline:'🚗',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[c.vehicule]||'🚗';
+    const vehIco = {berline:'🚗',eco:'🚙',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[c.vehicule]||'🚗';
     const paxCount = c.passagers ? c.passagers.filter(p=>p.present!==false).length : (c.pax||1);
     const time = c.datetime ? c.datetime.slice(11,16) : '';
     const date = c.datetime ? parseLocalDT(c.datetime).toLocaleDateString('fr-FR',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'}) : '';
@@ -812,7 +812,7 @@ function renderMesCourses() {
     // Tout tient sur un écran de téléphone : un seul bandeau (nom + statut),
     // des rangées serrées, et les actions en bas. Les blocs optionnels (vol,
     // notes, paiement à bord, verrouillage) ne s'affichent que s'ils existent.
-    const _vehNom = ({berline:'Berline',van:'Van',sprinter:'Sprinter',bus:'Bus'}[c.vehicule]||'—');
+    const _vehNom = ({berline:'Berline',eco:'Éco',van:'Van',sprinter:'Sprinter',bus:'Bus'}[c.vehicule]||'—');
     const _tj = (trajetLabel(c)||'').replace(/^[^0-9≈~]+/,'').split(' · ');
     const _pt = function(couleur, rayon, titre, texte){
       return '<div style="display:flex;align-items:flex-start;gap:10px"><div style="width:10px;height:10px;border-radius:'+rayon+';background:'+couleur+';flex-shrink:0;margin-top:5px"></div><div style="min-width:0"><div style="font-size:10px;color:#5f6368;font-weight:700;letter-spacing:0.5px;text-transform:uppercase">'+titre+'</div><div style="font-size:15px;font-weight:700;color:#111;line-height:1.25;overflow-wrap:anywhere">'+texte+'</div></div></div>';
@@ -858,7 +858,7 @@ function renderMesCourses() {
   // Liste COMPACTE (comme le dispatch) : chaque ligne ouvre la page plein ecran du suivi.
   const _mkLigne = function(c){
     const clientColor = getClientColor(c.client,c);
-    const vehIco = {berline:'🚗',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[c.vehicule]||'🚗';
+    const vehIco = {berline:'🚗',eco:'🚙',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[c.vehicule]||'🚗';
     const time = c.datetime ? c.datetime.slice(11,16) : '';
     const date = c.datetime ? parseLocalDT(c.datetime).toLocaleDateString('fr-FR',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'}) : '';
     const statusLabel = STATUT_LABELS[c.statut]||c.statut;
@@ -1205,7 +1205,7 @@ window.generateDriverPDF = function(courseId) {
     || ((D.vehicules||[]).find(v => v.chauffeur === c.chauffeur)?.immat) || '';
   const dateStr = c.datetime ? parseLocalDT(c.datetime).toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}) : '—';
   const timeStr = c.datetime ? c.datetime.slice(11,16) : '—';
-  const vehLabel = {berline:'Berline',van:'Van',sprinter:'Sprinter',bus:'Bus',pmr:'Van PMR',limousine:'Limousine'}[c.vehicule]||'Berline';
+  const vehLabel = {berline:'Berline',eco:'Éco',van:'Van',sprinter:'Sprinter',bus:'Bus',pmr:'Van PMR',limousine:'Limousine'}[c.vehicule]||'Berline';
   const prixCh = parseFloat(c.prixChauffeur)||0;
   const w = (typeof calcWaitFees==='function') ? calcWaitFees(c) : null;
   const waitCh = w ? w.chauffeurFee : 0;

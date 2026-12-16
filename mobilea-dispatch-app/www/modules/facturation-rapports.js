@@ -948,7 +948,7 @@ window.renderRapportsPlus = function(courses, encaissees){
   if(boxV){
     var ev = Object.entries(veh).sort(function(a,b){ return b[1].ca - a[1].ca; });
     var maxV = ev.length ? ev[0][1].ca : 0;
-    var ico = { berline:'🚗', van:'🚐', sprinter:'🚌', bus:'🚌', limousine:'🚙', pmr:'♿' };
+    var ico = { berline:'🚗',eco:'🚙', van:'🚐', sprinter:'🚌', bus:'🚌', limousine:'🚙', pmr:'♿' };
     boxV.innerHTML = ev.length ? ev.map(function(e){
       return '<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px"><span>'+(ico[e[0]]||'🚘')+' '+e[0]+' <span style="color:var(--muted)">('+e[1].n+')</span></span><span class="text-gold fw7">'+euro(e[1].ca)+'</span></div><div class="prog"><div class="prog-fill" style="width:'+(maxV?((e[1].ca/maxV)*100).toFixed(0):0)+'%;background:linear-gradient(90deg,var(--gold),var(--orange))"></div></div></div>';
     }).join('') : '<div style="color:var(--muted);font-size:12px">Aucune donnée</div>';
@@ -1086,7 +1086,7 @@ function showMorningRecap(courses) {
         ${courses.map((c,i)=>{
           const time = c.datetime?.slice(11,16)||'—';
           const color = getClientColor(c.client,c);
-          const vehIco = {berline:'🚗',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[c.vehicule]||'🚗';
+          const vehIco = {berline:'🚗',eco:'🚙',van:'🚐',sprinter:'🚌',bus:'🚍',pmr:'♿',limousine:'🥂',classes:'🖤'}[c.vehicule]||'🚗';
           return `<div style="display:flex;align-items:center;gap:12px;padding:12px;background:#f8f9fa;border-radius:12px;margin-bottom:8px;border-left:4px solid ${color}">
             <div style="font-family:Inter,sans-serif;font-size:18px;font-weight:700;color:#111;min-width:50px;letter-spacing:-0.5px">${time}</div>
             <div style="flex:1">
