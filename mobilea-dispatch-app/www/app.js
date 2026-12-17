@@ -901,7 +901,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-17-c19';
+const APP_JEU = '2026-12-17-c20';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -8588,6 +8588,7 @@ function renderClientGrid(clientName) {
   if(!body) return;
   const grid = clientGrids[clientName] || {};
   try { const _ce = document.getElementById('cg-eco'); if(_ce) { _ce.checked = grid._eco === true; _ce.disabled = SESSION.role !== 'admin'; } } catch(e){}
+  try { CG_MIN_GAMMES.forEach(function(k){ const _cm = document.getElementById('cg-min-' + k); if(_cm) { const n = cgMinLire(grid, k); _cm.value = n > 0 ? String(n) : ''; _cm.disabled = SESSION.role !== 'admin'; } }); } catch(e){}
   let html = '';
   // Zones prédéfinies (Disney, Paris↔CDG, etc.)
   GRID_DESTS.forEach(dest => {
@@ -8859,6 +8860,55 @@ window.cgEcoBasculer = async function(actif) {
   }
 };
 
+// Minimum de facturation hors zone d'un partenaire, PAR GAMME (17/12/2026, demandes de Mustafa) : seul l'admin le
+// saisit. Enregistré tout de suite dans la grille du partenaire (« _min/<gamme> »), que le partenaire lit déjà pour
+// ses prix. Case vide ou 0 : pas de minimum propre pour cette gamme, le minimum général du tarif hors zone s'applique.
+const CG_MIN_GAMMES = ['eco','berline','van','sprinter','classes','limousine'];
+const CG_MIN_NOMS = { eco:'Éco', berline:'Berline', van:'Van', sprinter:'Sprinter', classes:'Classe S', limousine:'Limousine' };
+function cgMinLire(grid, gamme) {
+  if(!grid || grid._min == null) return 0;
+  const n = (typeof grid._min === 'object') ? parseFloat(grid._min[gamme]) : parseFloat(grid._min);
+  return n > 0 ? n : 0;
+}
+function cgMinObjet(grid) {
+  const o = {};
+  CG_MIN_GAMMES.forEach(function(k){ const n = cgMinLire(grid, k); if(n > 0) o[k] = n; });
+  return o;
+}
+window.cgMinEnregistrer = async function(gamme, valeur) {
+  if(CG_MIN_GAMMES.indexOf(gamme) < 0) return;
+  const box = document.getElementById('cg-min-' + gamme);
+  const avant = cgMinLire(clientGrids[currentGridClient], gamme);
+  const remettre = function(){ if(box) box.value = avant > 0 ? String(avant) : ''; };
+  if(SESSION.role!=='admin'){ showToast('Réservé à l\'administrateur', true); remettre(); return; }
+  if(!currentGridClient){ if(box) box.value = ''; showToast('Choisissez un client', true); return; }
+  const txt = String(valeur == null ? '' : valeur).replace(',', '.').trim();
+  let n = txt === '' ? 0 : parseFloat(txt);
+  if(isNaN(n) || n < 0 || n > 1000){ showToast('Montant invalide (0 à 1 000 €)', true); remettre(); return; }
+  n = Math.round(n * 100) / 100;
+  if(n === avant) { remettre(); return; }
+  const safeKey = currentGridClient.replace(/[.#$/\[\]]/g, '_');
+  const g = clientGrids[currentGridClient] || (clientGrids[currentGridClient] = {});
+  const apres = cgMinObjet(g);
+  if(n > 0) apres[gamme] = n; else delete apres[gamme];
+  try {
+    // une gamme seule quand c'est possible ; l'ensemble si l'ancien réglage était un seul nombre pour toutes les gammes
+    const entier = (g._min != null && typeof g._min !== 'object');
+    const url = entier ? `${FB_URL}/client_grids/${safeKey}/_min.json` : `${FB_URL}/client_grids/${safeKey}/_min/${gamme}.json`;
+    const corps = entier ? (Object.keys(apres).length ? apres : null) : (n > 0 ? n : null);
+    const r = await fetch(url + authParam(await getAuthToken()), {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(corps)});
+    if(!r.ok) throw new Error('refus ' + r.status);
+    if(Object.keys(apres).length) g._min = apres; else delete g._min;
+    if(box) box.value = n > 0 ? String(n) : '';
+    const nom = CG_MIN_NOMS[gamme] || gamme;
+    showToast(n > 0 ? `Minimum hors zone ${nom} de ${currentGridClient} : ${String(n).replace('.', ',')} € ✓` : `Minimum hors zone ${nom} de ${currentGridClient} retiré (minimum général)`);
+    try { await addLog(n > 0 ? `Minimum hors zone ${nom} : ${currentGridClient} = ${n} €` : `Minimum hors zone ${nom} retiré : ${currentGridClient}`); } catch(e){}
+  } catch(e) {
+    remettre();
+    showToast('Le minimum n\'a pas pu être enregistré', true);
+  }
+};
+
 window.saveClientGrid = async function() {
   if(SESSION.role!=='admin'){showToast('Accès non autorisé',true);return;}
   if(!currentGridClient) { showToast('Choisissez un client', true); return; }
@@ -8882,6 +8932,8 @@ window.saveClientGrid = async function() {
   }
   // ★ Conserver l'option « Gamme ÉCO proposée à ce partenaire »
   if (clientGrids[currentGridClient]?._eco === true) grid._eco = true;
+  // ★ Conserver les minimums de facturation hors zone de ce partenaire (par gamme)
+  { const _mn = cgMinObjet(clientGrids[currentGridClient]); if (Object.keys(_mn).length) grid._min = _mn; }
   const safeKey = currentGridClient.replace(/[.#$/\[\]]/g, '_');
   try {
     await fetch(`${FB_URL}/client_grids/${safeKey}.json${authParam(await getAuthToken())}`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(grid)});
