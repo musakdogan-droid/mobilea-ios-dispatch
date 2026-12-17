@@ -288,6 +288,8 @@ function cbMajSelonDate() {
   try {
     const note = cbNoteMaj(), i = cbPrixInfo;
     const cacher = function() { if(note) { note.style.display = 'none'; note.textContent = ''; } };
+    // client d'un gérant : la date change → le prix de SON gérant est recalculé (majorations du gérant)
+    if(SESSION && SESSION.isGClient) { cacher(); try { if(typeof gcPrixAfficher === 'function') gcPrixAfficher(); } catch(e) {} return; }
     if(!i || i.source !== 'km' || !(i.dist > 0) || (SESSION && SESSION.isGClient)) { cacher(); return; }
     const quand = cbDateCourse(), nuit = cbNuitWe(quand);
     if(nuit !== i.nuit) {
@@ -390,6 +392,9 @@ window.cbEstimatePrix = async function() {
 
 async function cbUpdatePrixUI(prix, distKm, dureeMin, zoneName, zones, horsZone, dep, arr, isNuit) {
   const fmt = p => p ? new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR',minimumFractionDigits:0}).format(p) : '—';
+  // Client d'un gérant (17/12/2026) : les prix MOBILEA ne sont jamais écrits dans sa fenêtre ; ce sont les prix de
+  // SON gérant qui s'affichent (gcPrixAfficher, à la fin).
+  const _gcC = !!(SESSION && SESSION.isGClient);
 
   // Partenaire : on privilégie SA grille tarifaire (prix négociés société).
   const _hasSoc = !!(SESSION && SESSION.societe && String(SESSION.societe).trim());
@@ -417,7 +422,7 @@ async function cbUpdatePrixUI(prix, distKm, dureeMin, zoneName, zones, horsZone,
     }
     prixVeh[v] = p;
     const el = document.getElementById(`veh-${v}-prix`);
-    if(el) el.textContent = p ? fmt(p) : '—';
+    if(el && !_gcC) el.textContent = p ? fmt(p) : '—';
   }
   // Gammes ÉCO, CLASSE S et LIMOUSINE (16/12/2026) : leur carte n'apparaît que s'il existe un prix pour ce
   // trajet (et, pour l'Éco d'un partenaire, si l'admin a activé la gamme pour sa société). Si la gamme choisie
@@ -444,23 +449,24 @@ async function cbUpdatePrixUI(prix, distKm, dureeMin, zoneName, zones, horsZone,
   const estWrap = document.getElementById('cb-prix-estimate');
   if(estWrap) estWrap.style.display = 'block';
   const lbl = document.getElementById('cb-prix-label');
-  if(lbl) lbl.textContent = fmt(prix);
+  if(lbl && !_gcC) lbl.textContent = fmt(prix);
   // Sécuriser distKm/dureeMin : s'ils sont undefined/null, un .toFixed() planterait
   // et empêcherait TOUT l'affichage du prix (c'était la cause du prix invisible).
   const dk = (typeof distKm === 'number' && !isNaN(distKm)) ? distKm : 0;
   const dm = (typeof dureeMin === 'number' && !isNaN(dureeMin)) ? dureeMin : 0;
   const det = document.getElementById('cb-prix-detail');
-  if(det) det.textContent = zoneName ? `Zone fixe · Prix garanti` : (dk ? `Hors zone · ${dk.toFixed(1)} km` : `Prix estimé`);
+  if(det && !_gcC) det.textContent = zoneName ? `Zone fixe · Prix garanti` : (dk ? `Hors zone · ${dk.toFixed(1)} km` : `Prix estimé`);
   const distLbl = document.getElementById('cb-dist-label');
   if(distLbl) distLbl.textContent = dk ? `${dk.toFixed(1)} km` : '';
   const dureeLbl = document.getElementById('cb-duree-label');
   if(dureeLbl) dureeLbl.textContent = dm ? `≈ ${dm} min` : '';
   const zoneLbl = document.getElementById('cb-zone-label');
-  if(zoneLbl) zoneLbl.textContent = zoneName ? `📍 ${zoneName}` : '';
+  if(zoneLbl) zoneLbl.textContent = (zoneName && !_gcC) ? `📍 ${zoneName}` : '';
 
   cbCurrentPrix = prix;
   // Comment ce prix a été obtenu : sert à l'étape 2, quand la date de la course change (majoration nuit / week-end).
   cbPrixInfo = { source: (isPartner && prixGrille[cbCurrentVeh]) ? 'grille' : (_zoneFixe ? 'zone' : 'km'), nuit: !!isNuit, dist: dk, dep: dep, arr: arr, zones: zones, horsZone: horsZone, soc: _socMin };
+  if(_gcC) { try { if(typeof gcPrixAfficher === 'function') gcPrixAfficher(); } catch(e) {} }
 }
 
 // Numéro de la variante la plus courte (en mètres) dans une réponse d'itinéraire Google.
@@ -606,6 +612,7 @@ window.cbStep2 = function() {
   const fmt = new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR',minimumFractionDigits:0}).format(cbCurrentPrix);
   document.getElementById('cb-recap-prix').textContent = fmt;
   document.getElementById('cb-final-prix').textContent = fmt;
+  if(SESSION && SESSION.isGClient) document.getElementById('cb-recap-prix').textContent = '';     // jamais le prix MOBILEA : celui du gérant est écrit par gcPrixAfficher
 
   // Date par défaut
   const now = new Date();

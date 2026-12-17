@@ -230,6 +230,7 @@ async function gpCharger(force) {
     GP.acces = gArr(d && d.clients_acces);   // accès « espace client » de SES clients
     GP.at = Date.now(); GP.erreur = null;
     try { if (GP.acces.length && typeof gcSurveiller === 'function') gcSurveiller(); } catch(e) {}
+    try { if (GP.acces.length && typeof gcTarifsPublier === 'function') gcTarifsPublier(); } catch(e) {}     // prix du gérant pour ses clients
   } catch(e) {
     GP.erreur = (e && (e.status === 401 || e.status === 403)) ? 'refus' : 'reseau';
   }
@@ -627,7 +628,7 @@ window.gaDetail = function(id) {
   const tel = pass.tel || c.tel || '';
   const ligne = function(a, b){ return b ? '<div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #f1f3f5;font-size:14px"><span style="color:#6b7280;flex-shrink:0">' + a + '</span><span style="font-weight:600;text-align:right;word-break:break-word">' + b + '</span></div>' : ''; };
   let h = '<div style="display:inline-block;background:' + st.bg + ';color:#fff;border-radius:8px;padding:4px 10px;font-size:12px;font-weight:700;margin-bottom:8px">' + E(st.lab) + '</div>'
-    + (c.source === 'client_gerant' ? '<div style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:8px 10px;font-size:13px;margin-bottom:8px">🙋 Demande faite par <b>' + E(c.createdBy || p.clientNom || 'votre client') + '</b> depuis son espace client' + (c.statut === 'nouvelle' ? ' — fixez le prix avec « Modifier », puis attribuez un chauffeur.' : '.') + '</div>' : '')
+    + (c.source === 'client_gerant' ? '<div data-ga-demande="1" style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:8px 10px;font-size:13px;margin-bottom:8px">🙋 Demande faite par <b>' + E(c.createdBy || p.clientNom || 'votre client') + '</b> depuis son espace client' + (c.statut === 'nouvelle' ? ' — fixez le prix avec « Modifier », puis attribuez un chauffeur.' : '.') + '</div>' : '')
     + ligne('Date', c.datetime ? E(new Date(c.datetime).toLocaleString('fr-FR', { weekday:'short', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit' })) : '')
     + ligne('Départ', E(c.depart || c.lieu || ''))
     + ligne('Arrivée', E(c.arrivee || ''))
@@ -669,6 +670,18 @@ window.gaDetail = function(id) {
   }
   h += '</div>';
   gSheet('ga-sheet', 'Transfert', h);
+  // Demande d'un client encore sans prix : le prix que son application lui a affiché (mes tarifs).
+  if (c.source === 'client_gerant' && !(prixCl > 0)) {
+    gaPrixDemande(c).then(function(r){
+      if (!r) return;
+      const s = document.getElementById('ga-sheet'), b = s ? s.querySelector('[data-ga-demande]') : null;
+      if (!b || b.querySelector('[data-ga-prix-vu]')) return;
+      const d = document.createElement('div'); d.setAttribute('data-ga-prix-vu', '1');
+      d.style.cssText = 'margin-top:6px;font-weight:700';
+      d.textContent = '💶 Prix affiché à votre client (vos tarifs) : ' + String(r.client).replace('.', ',') + ' €' + (r.majo ? ' — ' + r.majo : '');
+      b.appendChild(d);
+    }).catch(function(){});
+  }
 };
 
 window.gaProposerUn = async function(id, mode) {
@@ -873,6 +886,14 @@ window.gaModifier = async function(id) {
     + '</div>'
     + '<div style="margin-top:16px">' + gBtn('💾 Enregistrer', 'gaModifierOK(\'' + id + '\')', '#16a34a', true) + '</div>';
   gSheet('ga-sheet', 'Modifier le transfert', h);
+  if (prixCl === '' && c.source === 'client_gerant') {
+    gaPrixDemande(c).then(function(r){
+      const a = document.getElementById('gam-prix'), b = document.getElementById('gam-prixch');
+      if (!r || !a || a.value) return;
+      a.value = r.client;
+      if (b && !b.value && r.ch !== '' && r.ch != null) b.value = r.ch;
+    }).catch(function(){});
+  }
 };
 // Remplit les prix depuis la grille tarifaire privée (bouton ou changement de client).
 window.gamTarif = function(force) {
@@ -1502,8 +1523,10 @@ window.gcCreer = async function(clientId) {
     await gRest('PUT', 'gclient_acces/' + uid, {
       gerant: gerant, cle: gcCle(clientId), clientId: clientId, clientNom: sanitize(cl.nom || '', 120),
       soc: sanitize(SESSION.socNom || '', 120), socTel: sanitize(par.tel || moi.tel || '', 30), socEmail: sanitize(par.email || moi.email || '', 100),
-      prenom: prenom, nom: nom, email: email, createdAt: now
+      prenom: prenom, nom: nom, email: email, createdAt: now,
+      tarifs: gcTarifsPaquet(clientId)
     });
+    delete GC_PUB[uid];
     await gRest('PUT', 'roles/' + uid, 'client_gerant');
     await gRest('PUT', gpChemin('clients_acces/' + uid), { clientId: clientId, email: email, prenom: prenom, nom: nom, createdAt: now });
   } catch (e) {
@@ -1609,6 +1632,215 @@ function gcSurveiller() {
   }, function(){ window._gcEcoute = null; });
 }
 window.gcSurveiller = gcSurveiller;
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  PRIX DU GÉRANT AFFICHÉS À SES CLIENTS (17/12/2026, demande de Mustafa)
+// ═══════════════════════════════════════════════════════════════════════════
+// Avant : le client d'un gérant ne voyait aucun prix (les tarifs du gérant sont privés, lisibles par lui seul).
+// Maintenant : l'application du gérant dépose, pour chaque client qui a un accès à son espace client, une copie de
+// SES tarifs SANS la part chauffeur dans la fiche d'accès du client (gclient_acces/<uid du client>/tarifs). Cette
+// fiche n'est lisible que par ce client et par le gérant, et seul le gérant peut l'écrire (règles inchangées).
+// L'application du client calcule le prix avec cette copie, dans le même ordre que le gérant (gPrixAuto) :
+// grille du client → grille générale → zones fixes → au kilomètre, puis majorations nuit / week-end.
+// Le prix n'est PAS inscrit sur la course (un chauffeur pourrait le lire) : le gérant le retrouve de son côté.
+function gcNb(x) { const n = parseFloat(x); return n > 0 ? Math.round(n * 100) / 100 : 0; }
+function gcHash(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36) + '.' + s.length; }
+// ── CÔTÉ GÉRANT : la copie « client » de ses tarifs, pour UN client (prix client seulement) ──
+function gcTarifsPour(clientId) {
+  const grille = [];
+  (GP.tarifs || []).forEach(function(t){
+    if (t.clientId && t.clientId !== clientId) return;              // tarif d'un autre client : jamais dans la copie
+    if (!gNorm(t.depart) || !gNorm(t.arrivee)) return;
+    const p = (t.prixClient != null && t.prixClient !== '' && !isNaN(parseFloat(t.prixClient))) ? parseFloat(t.prixClient) : null;
+    const o = { d: String(t.depart).slice(0, 120), a: String(t.arrivee).slice(0, 120), b: t.bidir !== false, c: t.clientId ? 1 : 0 };
+    if (t.vehicule) o.v = String(t.vehicule).slice(0, 20);
+    if (p != null) o.p = p;
+    grille.push(o);
+  });
+  const zones = gtfZones().map(function(z){
+    const prix = {};
+    Object.keys(z.prix || {}).forEach(function(k){ const n = gcNb(z.prix[k]); if (n > 0) prix[k] = n; });
+    return { nom: String(z.nom || '').slice(0, 80), kd: (z.depKeys || []).slice(0, 30).map(String), ka: (z.arrKeys || []).slice(0, 30).map(String), b: z.bidir !== false, prix: prix };
+  }).filter(function(z){ return z.kd.length || z.ka.length; });
+  const h0 = gtfHorsZone(); let hz = null;
+  if (h0 && h0.km) {
+    const km = {};
+    Object.keys(h0.km).forEach(function(k){ const n = gcNb(h0.km[k]); if (n > 0) km[k] = n; });
+    if (Object.keys(km).length) hz = { km: km, pec: parseFloat(h0.pec) || 0, majoration: parseFloat(h0.majoration) || 0, min: parseFloat(h0.min) || 0 };
+  }
+  const a0 = gtfAttente(clientId); let att = null;
+  if (a0 && (parseFloat(a0.majoNuitPct) > 0 || parseFloat(a0.majoWeekendPct) > 0)) {
+    att = { majoNuitPct: parseFloat(a0.majoNuitPct) || 0, majoNuitDebut: String(a0.majoNuitDebut || ''), majoNuitFin: String(a0.majoNuitFin || ''), majoWeekendPct: parseFloat(a0.majoWeekendPct) || 0, weekSat: a0.weekSat === true, weekSun: a0.weekSun !== false };
+  }
+  return { grille: grille, zones: zones, hz: hz, att: att };
+}
+function gcTarifsPaquet(clientId) {
+  const t = gcTarifsPour(clientId);
+  return Object.assign({ h: gcHash(JSON.stringify(t)), maj: new Date().toISOString() }, t);
+}
+// Dépôt de la copie chez chaque client qui a un accès : seulement quand elle a changé (empreinte comparée).
+const GC_PUB = {};          // uid du client → empreinte déjà déposée (connue pendant cette session)
+async function gcTarifsPublier() {
+  try {
+    if (!gUid() || !(GP.acces && GP.acces.length) || !gOpt('clients') || navigator.onLine === false) return;
+    if (window._gcPubEnCours) return;
+    window._gcPubEnCours = true;
+    try {
+      for (const a of GP.acces) {
+        const uid = a._id;
+        if (!uid || !a.clientId) continue;
+        const p = gcTarifsPaquet(a.clientId);
+        if (GC_PUB[uid] === undefined) {
+          try { const x = await gRest('GET', 'gclient_acces/' + uid + '/tarifs/h'); GC_PUB[uid] = x || ''; }
+          catch (e) { continue; }                                    // lecture impossible : on réessaiera au prochain chargement
+        }
+        if (GC_PUB[uid] === p.h) continue;
+        try { await gRest('PUT', 'gclient_acces/' + uid + '/tarifs', p); GC_PUB[uid] = p.h; } catch (e) {}
+      }
+    } finally { window._gcPubEnCours = false; }
+  } catch (e) { window._gcPubEnCours = false; }
+}
+window.gcTarifsPublier = gcTarifsPublier;
+// Demande d'un client sans prix : le prix que SON application lui a affiché (mêmes tarifs, même calcul).
+async function gaPrixDemande(c) {
+  try {
+    const p = (c && c._priv) || {};
+    if (!c || c.source !== 'client_gerant' || !p.clientId || !gOpt('clients')) return null;
+    const r = await gPrixAuto(p.clientId, c.depart || '', c.arrivee || '', c.vehicule || 'berline', c.datetime, true);
+    return (r && r.client > 0) ? r : null;
+  } catch (e) { return null; }
+}
+
+// ── CÔTÉ CLIENT DU GÉRANT : même calcul que gPrixAuto, sur la copie déposée par le gérant ──
+function gcMajoration(att, d) {
+  if (!att || !d || isNaN(d.getTime())) return { pct: 0, raisons: [] };
+  let pct = 0; const raisons = [];
+  const p = function(s){ const x = String(s || '').split(':'); return (parseInt(x[0], 10) || 0) * 60 + (parseInt(x[1] || '0', 10) || 0); };
+  if (parseFloat(att.majoNuitPct) > 0 && att.majoNuitDebut && att.majoNuitFin) {
+    const m = d.getHours() * 60 + d.getMinutes(), a = p(att.majoNuitDebut), b = p(att.majoNuitFin);
+    if (a < b ? (m >= a && m < b) : (m >= a || m < b)) { pct += parseFloat(att.majoNuitPct); raisons.push('nuit +' + att.majoNuitPct + ' %'); }
+  }
+  if (parseFloat(att.majoWeekendPct) > 0) {
+    const j = d.getDay();
+    if ((j === 6 && att.weekSat === true) || (j === 0 && att.weekSun !== false)) { pct += parseFloat(att.majoWeekendPct); raisons.push('week-end +' + att.majoWeekendPct + ' %'); }
+  }
+  return { pct: pct, raisons: raisons };
+}
+function gcGrilleTrouver(T, dep, arr, veh) {
+  let best = null, score = -1;
+  ((T && T.grille) || []).forEach(function(t){
+    if (!t) return;
+    if (t.v && veh && t.v !== veh) return;
+    const sens = gLieuOK(t.d, dep) && gLieuOK(t.a, arr);
+    const retour = t.b !== false && gLieuOK(t.d, arr) && gLieuOK(t.a, dep);
+    if (!sens && !retour) return;
+    const s = (t.c ? 10 : 0) + (t.v ? 2 : 0) + (sens ? 1 : 0);
+    if (s > score) { score = s; best = t; }
+  });
+  return best;
+}
+function gcZoneTrouver(T, dep, arr) {
+  const d = gNorm(dep), a = gNorm(arr);
+  if (!d || !a) return null;
+  const ok = function(keys, txt){ return !keys.length || keys.some(function(k){ return txt.indexOf(gNorm(k)) >= 0; }); };
+  const zs = (T && T.zones) || [];
+  for (let i = 0; i < zs.length; i++) {
+    const z = zs[i]; if (!z) continue;
+    const kd = z.kd || [], ka = z.ka || [];
+    if (!kd.length && !ka.length) continue;
+    if (ok(kd, d) && ok(ka, a)) return z;
+    if (z.b !== false && ok(ka, d) && ok(kd, a)) return z;
+  }
+  return null;
+}
+// Prix d'un trajet pour une gamme. km = distance déjà connue (0 = pas encore). dt = date de la course (ou rien).
+// Renvoie null (aucun tarif), ou { prix, source, majo?, nuit?, besoinKm? } — prix null = « sur devis ».
+function gcPrix(T, dep, arr, veh, dt, km) {
+  if (!T) return null;
+  let r = null;
+  const t = gcGrilleTrouver(T, dep, arr, veh);
+  if (t) r = { prix: (t.p != null && t.p !== '') ? parseFloat(t.p) : null, source: 'grille' };
+  if (!r) {
+    const z = gcZoneTrouver(T, dep, arr);
+    if (z && z.prix && parseFloat(z.prix[veh]) > 0) r = { prix: parseFloat(z.prix[veh]), source: 'zone' };
+  }
+  if (!r) {
+    const hz = T.hz;
+    if (hz && hz.km && parseFloat(hz.km[veh]) > 0 && String(dep || '').length >= 5 && String(arr || '').length >= 5) {
+      if (!(km > 0)) return { prix: null, source: 'km', besoinKm: true };
+      let prix = (parseFloat(hz.pec) || 0) + km * parseFloat(hz.km[veh]);
+      const d = dt ? new Date(dt) : new Date();
+      const nuit = !isNaN(d.getTime()) && (d.getHours() < 7 || d.getHours() >= 21 || d.getDay() === 0 || d.getDay() === 6);
+      if (nuit && parseFloat(hz.majoration) > 0) prix *= (1 + parseFloat(hz.majoration) / 100);
+      prix = Math.max(prix, parseFloat(hz.min) || 0);
+      prix = Math.round(prix * 2) / 2;
+      r = { prix: prix, source: 'km', nuit: nuit && parseFloat(hz.majoration) > 0 };
+    }
+  }
+  if (!r) return null;
+  const m = gcMajoration(T.att, dt ? new Date(dt) : null);
+  if (m.pct > 0 && r.prix != null) { r.prix = Math.round(r.prix * (1 + m.pct / 100) * 100) / 100; r.majo = m.raisons.join(', '); }
+  return r;
+}
+window.gcPrix = gcPrix;
+let GC_T = null, GC_T_at = 0;
+function gcTarifsExistent() { const T = GC_T; return !!(T && ((T.grille && T.grille.length) || (T.zones && T.zones.length) || T.hz)); }
+async function gcTarifsCharger(force) {
+  try {
+    if (!(typeof gcActif === 'function' && gcActif()) || !SESSION.uid) return null;
+    if (!force && GC_T_at && (Date.now() - GC_T_at) < 60000) return GC_T;
+    const r = await fetch(FB_URL + '/gclient_acces/' + SESSION.uid + '/tarifs.json' + authParam(await getAuthToken()), { cache: 'no-store' });
+    if (!r.ok) return GC_T;
+    const t = await r.json();
+    GC_T = (t && typeof t === 'object') ? t : null; GC_T_at = Date.now();
+  } catch (e) {}
+  return GC_T;
+}
+window.gcTarifsCharger = gcTarifsCharger;
+// Affiche les prix du gérant dans la fenêtre de réservation de son client : cartes des véhicules, encadré
+// « Prix estimé », récapitulatif de l'étape 2. Sans tarifs déposés par le gérant : rien n'est montré (comme avant).
+const GC_AFF = { seq: 0, cle: '', km: 0, prix: 0 };
+async function gcPrixAfficher() {
+  try {
+    if (!(typeof gcActif === 'function' && gcActif())) return;
+    const T = await gcTarifsCharger();
+    const ok = gcTarifsExistent();
+    document.documentElement.classList.toggle('gc-prix', ok);
+    if (!ok) return;
+    const dep = String((document.getElementById('cb-dep') || {}).value || '').trim(), arr = String((document.getElementById('cb-arr') || {}).value || '').trim();
+    if (dep.length < 5 || arr.length < 5) return;
+    const seq = ++GC_AFF.seq;
+    const s2 = document.getElementById('cb-step2'), etape2 = !!(s2 && s2.style.display !== 'none');
+    const dt = (etape2 && typeof cbDateCourse === 'function') ? cbDateCourse() : null;     // étape 1 : pas encore de date
+    const fmt = function(p){ return new Intl.NumberFormat('fr-FR', { style:'currency', currency:'EUR', minimumFractionDigits:0 }).format(p); };
+    const cle = gNorm(dep) + '|' + gNorm(arr);
+    let km = (GC_AFF.cle === cle) ? GC_AFF.km : 0;
+    const res = {};
+    const tout = function(){ CB_GAMMES.forEach(function(v){ res[v] = gcPrix(T, dep, arr, v, dt, km); }); };
+    tout();
+    if (!(km > 0) && CB_GAMMES.some(function(v){ return res[v] && res[v].besoinKm; })) {
+      km = (await gtfDistanceKm(dep, arr)) || 0;
+      if (seq !== GC_AFF.seq) return;                       // une saisie plus récente a pris le relais
+      GC_AFF.cle = cle; GC_AFF.km = km > 0 ? km : 0;
+      tout();
+    }
+    CB_GAMMES.forEach(function(v){
+      const el = document.getElementById('veh-' + v + '-prix'); if (!el) return;
+      const p = res[v] && res[v].prix;
+      el.textContent = (p > 0) ? fmt(p) : 'Sur devis';
+    });
+    const r = res[cbCurrentVeh], p = (r && r.prix > 0) ? r.prix : 0;
+    GC_AFF.prix = p;
+    const soc = String((SESSION && SESSION.socNom) || '').trim() || 'votre transporteur';
+    const est = document.getElementById('cb-prix-estimate'); if (est) est.style.display = 'block';
+    const lbl = document.getElementById('cb-prix-label'); if (lbl) lbl.textContent = p ? fmt(p) : 'Sur devis';
+    const det = document.getElementById('cb-prix-detail');
+    if (det) det.textContent = p ? ('Tarif ' + soc + ((r.majo || r.nuit) ? ' · majoration ' + (r.majo || 'nuit / week-end') + ' comprise' : ''))
+                                 : (soc + ' vous confirmera le prix de ce trajet.');
+    const rec = document.getElementById('cb-recap-prix'); if (rec) rec.textContent = p ? fmt(p) : '';
+  } catch (e) {}
+}
+window.gcPrixAfficher = gcPrixAfficher;
 
 // ═══ LIEN DE SUIVI PASSAGER (sans compte) ═══════════════════════════════════
 const GS_PAGE = 'https://app.mobilea-app.com/suivi.html';
