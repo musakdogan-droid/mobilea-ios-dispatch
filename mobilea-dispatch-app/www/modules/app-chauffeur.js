@@ -288,6 +288,7 @@ function renderMesCourses() {
   setTimeout(function(){ try { mcSurlignerModifs(); } catch(e){} }, 0);
   try { if(typeof nchMaNote === 'function') nchMaNote(); } catch(e){}     // note globale donnée par les clients
   try { factRappelGerant(); } catch(e){}                                 // rappel « facture du mois passé » à partir du 10
+  try { pbMessageChauffeur(); } catch(e){}                               // pourboire reçu par carte (une fois par pourboire)
   const name = SESSION.name;
 
   // Masquer les prix/revenus si l'admin a désactivé "Voir les prix" pour ce chauffeur
@@ -1023,6 +1024,77 @@ async function factRappelPush() {
 }
 window.factRappelPush = factRappelPush;
 try { setTimeout(factRappelPush, 40000); setInterval(factRappelPush, 3600000); } catch(e) {}
+
+// ── Pourboire payé par carte : le chauffeur est prévenu (17/12/2026, décision de Mustafa) ────────────────────────
+// Le service de paiement inscrit le pourboire sur la course (pourboireCarte, pourboireCarteLe) quand Stripe confirme.
+//  • Notification au chauffeur : envoyée UNE fois par pourboire, par la première application admin ou dispatch
+//    ouverte après le paiement. Un repère (pourboireNotifLe, pourboireNotifMontant) est posé sur la course AVANT
+//    l'envoi, et relu dans la base juste avant, pour ne pas l'envoyer deux fois.
+//  • Dans l'application du chauffeur : un message à l'ouverture de « Mes courses », une fois par pourboire.
+function pbEuros(n) { n = Math.round((parseFloat(n) || 0) * 100) / 100; return (n % 1 === 0 ? String(n) : n.toFixed(2).replace('.', ',')) + ' €'; }
+function pbTransfert(c) {
+  let t = '';
+  try { const d = new Date(c.datetime); if(!isNaN(d)) t = 'transfert du ' + d.toLocaleDateString('fr-FR', { day:'2-digit', month:'2-digit' }) + ' à ' + d.toLocaleTimeString('fr-FR', { hour:'2-digit', minute:'2-digit' }); } catch(e) {}
+  let tr = '';
+  try { const r = (typeof raccourcirLieu === 'function') ? raccourcirLieu : function(x){ return x; }; if(c.depart && c.arrivee) tr = r(c.depart) + ' → ' + r(c.arrivee); } catch(e) {}
+  return (t || 'votre transfert') + (tr ? ' (' + tr + ')' : '');
+}
+function pbIdChauffeur(c) {
+  try {
+    const l = D.chauffeurs || [];
+    if(c.chauffeurId && l.some(function(x){ return x && x._id === c.chauffeurId; })) return c.chauffeurId;
+    if(c.chauffeurUid) { const f = l.find(function(x){ return x && x.uid && x.uid === c.chauffeurUid; }); if(f) return f._id; }
+    if(c.chauffeur && typeof getChauffeurIdByName === 'function') return getChauffeurIdByName(c.chauffeur) || null;
+  } catch(e) {}
+  return null;
+}
+async function pbNotifierChauffeurs() {
+  try {
+    if(!SESSION || (SESSION.role !== 'admin' && SESSION.role !== 'dispatch') || navigator.onLine === false) return;
+    if(window._pbNotifEnCours) return;
+    window._pbNotifEnCours = true;
+    try {
+      const limite = Date.now() - 30 * 86400000;
+      const liste = (D.courses || []).filter(function(c){
+        return c && c._id && (parseFloat(c.pourboireCarte) || 0) > 0 && c.pourboireCarteLe && new Date(c.pourboireCarteLe).getTime() > limite
+          && c.pourboireNotifLe !== c.pourboireCarteLe && (c.chauffeur || c.chauffeurId || c.chauffeurUid);
+      });
+      for(const c of liste) {
+        const id = pbIdChauffeur(c);
+        if(!id) continue;
+        const deja = await fbLireNoeud('courses/' + c._id + '/pourboireNotifLe');
+        if(deja === undefined) continue;                               // lecture impossible : on n'envoie rien
+        if(deja && deja === c.pourboireCarteLe) { c.pourboireNotifLe = deja; continue; }
+        const total = Math.round((parseFloat(c.pourboireCarte) || 0) * 100) / 100;
+        const dejaDit = (deja && parseFloat(c.pourboireNotifMontant) > 0) ? parseFloat(c.pourboireNotifMontant) : 0;
+        const montant = (total - dejaDit > 0.005) ? Math.round((total - dejaDit) * 100) / 100 : total;
+        const r = await fetch(FB_URL + '/courses/' + c._id + '.json' + authParam(await getAuthToken()), { method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ pourboireNotifLe: c.pourboireCarteLe, pourboireNotifMontant: total }) });
+        if(!r.ok) continue;
+        c.pourboireNotifLe = c.pourboireCarteLe; c.pourboireNotifMontant = total;
+        await sendPushNotification('💛 Pourboire reçu', pbEuros(montant) + ' par carte de la part de votre client — ' + pbTransfert(c) + '.', null, [id], null, { courseId: c._id });
+      }
+    } finally { window._pbNotifEnCours = false; }
+  } catch(e) { window._pbNotifEnCours = false; }
+}
+window.pbNotifierChauffeurs = pbNotifierChauffeurs;
+try { setTimeout(pbNotifierChauffeurs, 50000); setInterval(pbNotifierChauffeurs, 600000); } catch(e) {}
+// Le chauffeur : message à l'ouverture, une fois par pourboire (repère gardé sur son téléphone).
+function pbMessageChauffeur() {
+  try {
+    if(!(SESSION && SESSION.role === 'chauffeur')) return;
+    let vus = {};
+    try { vus = JSON.parse(localStorage.getItem('mobilea_pourboires_vus') || '{}') || {}; } catch(e) { vus = {}; }
+    const moi = function(c){ return (SESSION.uid && c.chauffeurUid === SESSION.uid) || (SESSION.chauffeurId && c.chauffeurId === SESSION.chauffeurId) || (!c.chauffeurUid && !c.chauffeurId && c.chauffeur && c.chauffeur === SESSION.name); };
+    const limite = Date.now() - 30 * 86400000;
+    const mes = (D.courses || []).filter(function(c){ return c && c._id && (parseFloat(c.pourboireCarte) || 0) > 0 && c.pourboireCarteLe && new Date(c.pourboireCarteLe).getTime() > limite && vus[c._id] !== c.pourboireCarteLe && moi(c); });
+    if(!mes.length) return;
+    let total = 0;
+    mes.forEach(function(c){ total += parseFloat(c.pourboireCarte) || 0; vus[c._id] = c.pourboireCarteLe; });
+    try { localStorage.setItem('mobilea_pourboires_vus', JSON.stringify(vus)); } catch(e) {}
+    showToast('💛 Pourboire reçu par carte : ' + pbEuros(total) + ' — ' + (mes.length === 1 ? pbTransfert(mes[0]) : (mes.length + ' transferts')) + '.');
+  } catch(e) {}
+}
+window.pbMessageChauffeur = pbMessageChauffeur;
 
 // Générer la facture du mois pour le chauffeur connecté
 // Détermine À QUI le chauffeur doit facturer une course donnée.

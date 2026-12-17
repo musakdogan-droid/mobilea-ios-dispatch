@@ -1085,8 +1085,13 @@ function ebPayee(c) {
   try { if (typeof stripeCoursePayee === 'function' && stripeCoursePayee(c)) return true; } catch (e) {}
   return c.statut === 'payee' || c.paye === true || c.payee === true || ['paye', 'payé', 'en_ligne'].indexOf(c.paiement_statut) >= 0;
 }
-// Distance par la route (km) : Google si disponible, sinon estimation (vol d'oiseau × 1,3) — comme la fenêtre de réservation.
-function ebDistanceKm(dep, arr) {
+// Distance par la route (km) : celle du trajet le plus COURT (17/12/2026) ; à défaut, Distance Matrix de Google ; à
+// défaut, estimation (vol d'oiseau × 1,3) — comme la fenêtre de réservation.
+async function ebDistanceKm(dep, arr) {
+  try { const c = (typeof cbItineraireCourt === 'function') ? await cbItineraireCourt(dep, arr) : null; if (c && c.km > 0) return c.km; } catch (e) {}
+  return ebDistanceKmRapide(dep, arr);
+}
+function ebDistanceKmRapide(dep, arr) {
   return new Promise(function (ok) {
     let fini = false;
     const rendre = function (km) { if (!fini) { fini = true; ok(km > 0 ? km : 0); } };
@@ -1119,14 +1124,19 @@ function ebDistanceKm(dep, arr) {
   });
 }
 // Prix de la réservation telle qu'elle est saisie dans la fenêtre. Renvoie
-// { change, ok, raison, avant, brut, remise, prix, zone, km } — change:false = ni le véhicule ni le trajet n'ont changé ;
-// raison (si ok:false) : 'gamme' = véhicule non proposé à ce compte, 'tarif' = pas de prix pour ce véhicule sur ce
-// trajet, 'distance' = trajet hors zone dont la distance n'a pas pu être calculée (adresse introuvable).
-async function ebCalculer(c, dep, arr, veh) {
+// { change, ok, raison, avant, brut, remise, prix, zone, km, nuit, heure } — change:false = rien de ce qui fait le prix
+// n'a changé ; raison (si ok:false) : 'gamme' = véhicule non proposé à ce compte, 'tarif' = pas de prix pour ce
+// véhicule sur ce trajet, 'distance' = trajet hors zone dont la distance n'a pas pu être calculée (adresse introuvable).
+// « quand » = la date saisie dans la fenêtre. 17/12/2026 : la majoration nuit / week-end du tarif au km suit l'heure
+// DE LA COURSE ; si seule la date change et fait passer la course de jour à nuit / week-end (ou l'inverse), un tarif
+// au km est recalculé (nuit:true = majoration comprise ; heure:true = seule la date a changé).
+async function ebCalculer(c, dep, arr, veh, quand) {
   const avant = parseFloat(c.prix) || 0;
-  if (ebNorm(dep) === ebNorm(c.depart) && ebNorm(arr) === ebNorm(c.arrivee) && veh === (c.vehicule || 'berline')) {
-    return { change: false, ok: true, avant: avant, prix: avant, brut: avant, remise: 0, zone: '', km: 0 };
-  }
+  const d0 = new Date(c.datetime || ''), d1 = quand ? new Date(quand) : d0;
+  const nuitAvant = cbNuitWe(d0), nuit = cbNuitWe(isNaN(d1) ? d0 : d1);
+  const memeTrajet = ebNorm(dep) === ebNorm(c.depart) && ebNorm(arr) === ebNorm(c.arrivee) && veh === (c.vehicule || 'berline');
+  const inchange = { change: false, ok: true, avant: avant, prix: avant, brut: avant, remise: 0, zone: '', km: 0 };
+  if (memeTrajet && nuit === nuitAvant) return inchange;
   const rien = { change: true, ok: false, raison: 'gamme', avant: avant, prix: 0, brut: 0, remise: 0, zone: '', km: 0 };
   // Seulement les gammes de la fenêtre de réservation, et seulement celles proposées à ce compte.
   if (CB_GAMMES.indexOf(veh) < 0) return rien;
@@ -1140,17 +1150,20 @@ async function ebCalculer(c, dep, arr, veh) {
     try { brut = parseFloat(await computeClientPriceForBooking(soc, veh, dep, arr)) || 0; } catch (e) { brut = 0; }
     if (brut) zone = 'Tarif société';
   }
+  if (brut && memeTrajet) return inchange;           // seule la date a changé : le tarif de la société ne dépend pas de l'heure
   // 2) Zone fixe, sinon tarif au km.
   if (!brut) {
     const m = matchZone(zones, dep, arr);
-    if (m) { brut = parseFloat(m.zone[veh]) || 0; zone = m.zone.nom || ''; }
+    if (m) {
+      if (memeTrajet) return inchange;               // seule la date a changé : un prix de zone fixe ne dépend pas de l'heure
+      brut = parseFloat(m.zone[veh]) || 0; zone = m.zone.nom || '';
+    }
     else {
       km = await ebDistanceKm(dep, arr);
-      if (!(km > 0)) raison = 'distance';
+      if (!(km > 0)) { if (memeTrajet) return inchange; raison = 'distance'; }     // date seule + distance introuvable : on ne bloque pas
       if (km > 0) {
-        // Majoration nuit / week-end : même règle que « Nouvelle réservation » (heure de la demande).
-        const n = new Date(), nuit = n.getHours() < 7 || n.getHours() >= 21 || n.getDay() === 0 || n.getDay() === 6;
-        brut = parseFloat(calcPrixVeh(veh, zones, hz, dep, arr, km, nuit).prix) || 0;
+        // Majoration nuit / week-end d'après l'heure de la course ; minimum du partenaire s'il en a un (17/12/2026).
+        brut = parseFloat(calcPrixVeh(veh, zones, cbHorsZonePour(hz, soc, veh), dep, arr, km, nuit).prix) || 0;
       }
     }
   }
@@ -1165,7 +1178,7 @@ async function ebCalculer(c, dep, arr, veh) {
     } catch (e) {}
     remise = Math.round(Math.max(0, Math.min(remise, brut)));
   }
-  return { change: true, ok: brut > 0, raison: (brut > 0 ? '' : raison), avant: avant, brut: brut, remise: remise, prix: Math.max(0, brut - remise), zone: zone, km: km };
+  return { change: true, ok: brut > 0, raison: (brut > 0 ? '' : raison), avant: avant, brut: brut, remise: remise, prix: Math.max(0, brut - remise), zone: zone, km: km, nuit: (km > 0 && brut > 0 && nuit), heure: memeTrajet };
 }
 function ebRefus(r) {
   if (r && r.raison === 'distance') return gphT('Le prix n\'a pas pu être calculé pour ce trajet. Vérifiez l\'adresse ou contactez MOBILEA.', 'The price could not be calculated for this trip. Check the address or contact MOBILEA.');
@@ -1195,7 +1208,8 @@ function ebMontrer(c, r, dep, arr, veh) {
   }
   if (ebPayee(c) && Math.abs(r.prix - r.avant) > 0.005) {
     EB.vu = null; val.textContent = ebEur(r.avant);
-    inf.textContent = gphT('Réservation déjà payée en ligne : pour changer le véhicule ou le trajet, contactez MOBILEA.', 'This booking is already paid online: to change the vehicle or the trip, please contact MOBILEA.');
+    inf.textContent = r.heure ? gphT('Réservation déjà payée en ligne : à cet horaire le prix change (majoration nuit / week-end). Contactez MOBILEA.', 'This booking is already paid online: at this time the price changes (night / weekend surcharge). Please contact MOBILEA.')
+      : gphT('Réservation déjà payée en ligne : pour changer le véhicule ou le trajet, contactez MOBILEA.', 'This booking is already paid online: to change the vehicle or the trip, please contact MOBILEA.');
     return ton('payee');
   }
   EB.vu = { cle: ebCle(dep, arr, veh), prix: r.prix };
@@ -1204,6 +1218,7 @@ function ebMontrer(c, r, dep, arr, veh) {
   if (Math.abs(r.prix - r.avant) > 0.005) t = (r.avant > 0) ? (gphT('Nouveau prix — au lieu de ', 'New price — instead of ') + ebEur(r.avant)) : gphT('Nouveau prix', 'New price');
   else t = gphT('Prix inchangé', 'Price unchanged');
   if (r.remise > 0) t += gphT(' · remise code promo de ', ' · promo discount of ') + ebEur(r.remise) + gphT(' déduite', ' included');
+  if (r.nuit) t += gphT(' · majoration nuit / week-end comprise', ' · night / weekend surcharge included');
   inf.textContent = t;
   return ton('nouveau');
 }
@@ -1219,7 +1234,7 @@ async function ebApercuFaire() {
   const inchange = ebNorm(dep) === ebNorm(c.depart) && ebNorm(arr) === ebNorm(c.arrivee) && veh === (c.vehicule || 'berline');
   if (!inchange) ebMontrer(c, null);
   let r = null;
-  try { r = await ebCalculer(c, dep, arr, veh); } catch (e) { r = null; }
+  try { r = await ebCalculer(c, dep, arr, veh, (document.getElementById('edit-dt') || {}).value); } catch (e) { r = null; }
   if (seq !== EB.seq) return;                 // une saisie plus récente a pris le relais
   if (!r) { const box = document.getElementById('edit-prix-box'); if (box) { box.style.display = 'none'; box.dataset.etat = 'sans'; } EB.vu = null; return; }
   ebMontrer(c, r, dep, arr, veh);
@@ -1290,6 +1305,8 @@ window.openEditBooking = function(courseId) {
         el.addEventListener('input', function(){ ebApercu(false); });
         el.addEventListener('change', function(){ ebApercu(true); });
       });
+      // la date aussi : elle décide de la majoration nuit / week-end d'un tarif au km (17/12/2026)
+      document.getElementById('edit-dt').addEventListener('change', function(){ ebApercu(true); });
     }
   } catch(e){}
   try { resaDelaisCharger(); } catch(e){}
@@ -1331,7 +1348,7 @@ window.submitEditBooking = async function() {
   // peut dater), et on n'enregistre un nouveau prix que si le client l'a vu à l'écran.
   clearTimeout(EB.minuteur); EB.seq++;
   let r = null;
-  try { r = await ebCalculer(c, dep, arr, veh); } catch(e) { r = null; }
+  try { r = await ebCalculer(c, dep, arr, veh, dt); } catch(e) { r = null; }
   if(!r) { errEl.textContent = gphT('Le prix n\'a pas pu être recalculé. Vérifiez votre connexion puis réessayez.', 'The price could not be recalculated. Check your connection and try again.'); return; }
   const depChange = ebNorm(dep) !== ebNorm(c.depart), arrChange = ebNorm(arr) !== ebNorm(c.arrivee);
   const maj = {
@@ -1350,7 +1367,8 @@ window.submitEditBooking = async function() {
     const vu = EB.vu;
     const etat = ebMontrer(c, r, dep, arr, veh);
     if(etat === 'indispo') { errEl.textContent = ebRefus(r); return; }
-    if(etat === 'payee') { errEl.textContent = gphT('Réservation déjà payée en ligne : contactez MOBILEA pour changer le véhicule ou le trajet.', 'Booking already paid online: please contact MOBILEA to change the vehicle or the trip.'); return; }
+    if(etat === 'payee') { errEl.textContent = r.heure ? gphT('Réservation déjà payée en ligne : à cet horaire le prix change (majoration nuit / week-end). Contactez MOBILEA.', 'Booking already paid online: at this time the price changes (night / weekend surcharge). Please contact MOBILEA.')
+      : gphT('Réservation déjà payée en ligne : contactez MOBILEA pour changer le véhicule ou le trajet.', 'Booking already paid online: please contact MOBILEA to change the vehicle or the trip.'); return; }
     prixChange = Math.abs(r.prix - r.avant) > 0.005;
     // Le client doit avoir vu le nouveau prix avant qu'il soit enregistré.
     if(prixChange && !(vu && vu.cle === ebCle(dep, arr, veh) && Math.abs(vu.prix - r.prix) < 0.005)) {

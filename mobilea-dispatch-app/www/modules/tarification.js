@@ -88,8 +88,7 @@ async function cbEstimatePrixFallback(dep, arr, zonesArg, horsZoneArg) {
         distKm = Math.round(R*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a)) * 1.3);
       }
     } catch(e) {}
-    const now = new Date();
-    const isNuit = now.getHours()<7 || now.getHours()>=21 || now.getDay()===0 || now.getDay()===6;
+    const isNuit = cbNuitWe(cbDateCourse());       // heure de la course (17/12/2026) — avant : heure de la demande
     const pr = calcPrixVeh(cbCurrentVeh, zones, horsZone, dep, arr, distKm, isNuit);
     cbCurrentDist = distKm; cbCurrentPrix = pr.prix;
     cbUpdatePrixUI(pr.prix, distKm, 0, pr.zoneName, zones, horsZone, dep, arr, isNuit);
@@ -200,6 +199,119 @@ function calcPrixVeh(veh, zones, horsZone, dep, arr, distKm, isNuit) {
   return { prix: Math.round(prix*2)/2, source:'km', zoneName:null };
 }
 
+// ── Tarif hors zone : décisions de Mustafa du 17/12/2026 ────────────────────────────────────────────────────────
+// 1) La majoration nuit / week-end est décidée d'après l'heure DE LA COURSE (avant : l'heure où le client réserve).
+function cbNuitWe(d) {
+  if(!(d instanceof Date) || isNaN(d)) d = new Date();
+  const h = d.getHours(), j = d.getDay();
+  return h < 7 || h >= 21 || j === 0 || j === 6;
+}
+window.cbNuitWe = cbNuitWe;
+// Date de la course : celle saisie à l'étape 2 de la réservation (ou maintenant si « chauffeur immédiatement ») ;
+// à l'étape 1, la date n'est pas encore saisie : maintenant (c'est aussi la date proposée à l'étape 2).
+function cbDateCourse() {
+  try {
+    const s2 = document.getElementById('cb-step2');
+    if(s2 && s2.style.display !== 'none') {
+      const im = document.getElementById('cb-immediate');
+      if(im && im.checked) return new Date();
+      const v = (document.getElementById('cb-dt') || {}).value;
+      if(v) { const d = new Date(v); if(!isNaN(d)) return d; }
+    }
+  } catch(e) {}
+  return new Date();
+}
+// 2) Minimum de facturation hors zone d'un PARTENAIRE, PAR GAMME : saisi par l'admin dans la grille du partenaire
+//    (« _min » : { eco, berline, van, sprinter, classes, limousine }). Pour une gamme où il existe, il remplace le
+//    minimum général du tarif hors zone, pour ce partenaire seulement. (Un seul nombre = toutes les gammes.)
+function cbSocPartenaire() {
+  try {
+    if(!SESSION || SESSION.role !== 'client') return '';
+    const _hasSoc = !!(SESSION.societe && String(SESSION.societe).trim());
+    const isPartner = window._clientType === 'partner' || SESSION.type === 'partner' || _hasSoc;
+    return isPartner ? (SESSION.societe || SESSION.client || '') : '';
+  } catch(e) { return ''; }
+}
+function cbMinPartenaire(soc, veh) {
+  try {
+    const g = soc ? clientGrids[soc] : null;
+    if(!g || g._min == null) return 0;
+    const m = (typeof g._min === 'object') ? parseFloat(g._min[veh]) : parseFloat(g._min);
+    return m > 0 ? m : 0;
+  } catch(e) { return 0; }
+}
+function cbHorsZonePour(horsZone, soc, veh) {
+  const m = cbMinPartenaire(soc, veh);
+  return m > 0 ? Object.assign({}, horsZone, { min: m }) : horsZone;
+}
+async function cbGrillePartenaire(soc) {
+  try { if(soc && !clientGrids[soc]) await getClientGridPrice(soc, 'R', 'berline', 1); } catch(e) {}
+}
+window.cbMinPartenaire = cbMinPartenaire; window.cbHorsZonePour = cbHorsZonePour;
+// 3) La distance facturée est celle du trajet le plus COURT (avant : le trajet le plus rapide du moment, qui peut
+//    faire un détour). Renvoie { km, min, res } ou null si Google ne répond pas (on garde alors l'ancien calcul).
+function cbItineraireCourt(dep, arr) {
+  return new Promise(function(ok) {
+    let fini = false;
+    const rendre = function(v) { if(!fini) { fini = true; ok(v); } };
+    try {
+      if(typeof google === 'undefined' || !google.maps || typeof google.maps.DirectionsService !== 'function') { rendre(null); return; }
+      setTimeout(function() { rendre(null); }, 6000);                 // Google muet : on n'attend pas indéfiniment
+      new google.maps.DirectionsService().route({ origin: dep, destination: arr, travelMode: google.maps.TravelMode.DRIVING, provideRouteAlternatives: true }, function(res, status) {
+        try {
+          if(status !== 'OK' || !res || !res.routes || !res.routes.length) { rendre(null); return; }
+          const r = res.routes[cbRoutePlusCourte(res)] || res.routes[0];
+          const m = (r.legs || []).reduce(function(t, l) { return t + ((l.distance && l.distance.value) || 0); }, 0);
+          const s = (r.legs || []).reduce(function(t, l) { return t + ((l.duration && l.duration.value) || 0); }, 0);
+          rendre(m > 0 ? { km: m / 1000, min: Math.round(s / 60), res: res } : null);
+        } catch(e) { rendre(null); }
+      });
+    } catch(e) { rendre(null); }
+  });
+}
+window.cbItineraireCourt = cbItineraireCourt;
+// 4) Étape 2 de la réservation : quand la date change, un prix au kilomètre est recalculé avec ou sans la majoration,
+//    et le client le voit tout de suite (prix du récapitulatif, montant à régler, ligne d'explication).
+let cbPrixInfo = null;      // comment le prix affiché a été obtenu : { source:'grille'|'zone'|'km', nuit, dist, dep, arr, zones, horsZone, soc }
+function cbNoteMaj() {
+  let n = document.getElementById('cb-maj-note');
+  if(!n) {
+    const dt = document.getElementById('cb-dt'), fg = dt ? dt.closest('.fg2') : null;
+    if(!fg) return null;
+    n = document.createElement('div'); n.id = 'cb-maj-note';
+    n.style.cssText = 'display:none;margin:-2px 0 10px;padding:9px 12px;border-radius:10px;background:#fff8ed;border:1px solid #e6c36a;font-size:12.5px;font-weight:600;color:#7a5200;line-height:1.4';
+    fg.insertAdjacentElement('afterend', n);
+  }
+  return n;
+}
+function cbMajSelonDate() {
+  try {
+    const note = cbNoteMaj(), i = cbPrixInfo;
+    const cacher = function() { if(note) { note.style.display = 'none'; note.textContent = ''; } };
+    if(!i || i.source !== 'km' || !(i.dist > 0) || (SESSION && SESSION.isGClient)) { cacher(); return; }
+    const quand = cbDateCourse(), nuit = cbNuitWe(quand);
+    if(nuit !== i.nuit) {
+      const pr = calcPrixVeh(cbCurrentVeh, i.zones, cbHorsZonePour(i.horsZone, i.soc, cbCurrentVeh), i.dep, i.arr, i.dist, nuit);
+      if(!(pr.prix > 0)) return;
+      cbCurrentPrix = pr.prix; i.nuit = nuit;
+      const fmt = new Intl.NumberFormat('fr-FR', { style:'currency', currency:'EUR', minimumFractionDigits:0 }).format(cbCurrentPrix);
+      ['cb-recap-prix', 'cb-final-prix', 'cb-prix-label'].forEach(function(id) { const e = document.getElementById(id); if(e) e.textContent = fmt; });
+      const st = document.getElementById('cb-prix-stripe'); if(st && st.value) st.value = cbCurrentPrix;
+      // un code promo déjà saisi : la remise suit le nouveau prix
+      try { const pc = document.getElementById('cb-promo'); if(pc && String(pc.value || '').trim() && typeof cbApplyPromo === 'function') cbApplyPromo(); } catch(e) {}
+    }
+    if(!note) return;
+    if(nuit) {
+      const pct = parseFloat(i.horsZone && i.horsZone.majoration) || 20;
+      const im = document.getElementById('cb-immediate');
+      const jour = (im && im.checked) ? 'course immédiate' : ('course du ' + quand.toLocaleDateString('fr-FR', { weekday:'short', day:'numeric', month:'short' }) + ' à ' + quand.toLocaleTimeString('fr-FR', { hour:'2-digit', minute:'2-digit' }));
+      note.textContent = '🌙 Majoration nuit / week-end de ' + pct + ' % comprise dans le prix (' + jour + ').';
+      note.style.display = 'block';
+    } else cacher();
+  } catch(e) {}
+}
+window.cbMajSelonDate = cbMajSelonDate;
+
 // Estimer le prix avec Google Maps Distance Matrix
 window.cbEstimatePrix = async function() {
   const dep = document.getElementById('cb-dep')?.value?.trim();
@@ -233,6 +345,18 @@ window.cbEstimatePrix = async function() {
         return;
       }
 
+      // Pas en zone fixe → distance du trajet le plus COURT (17/12/2026, décision de Mustafa). Le même itinéraire
+      // sert à tracer la carte : un seul appel à Google. Si Google ne le donne pas, Distance Matrix comme avant.
+      const _court = await cbItineraireCourt(dep, arr);
+      if(_court && _court.km > 0) {
+        cbCurrentDist = _court.km;
+        const isNuitC = cbNuitWe(cbDateCourse());
+        const prixC = calcPrixVeh(cbCurrentVeh, zones, horsZone, dep, arr, _court.km, isNuitC);
+        cbCurrentPrix = prixC.prix;
+        cbUpdatePrixUI(prixC.prix, _court.km, _court.min, prixC.zoneName, zones, horsZone, dep, arr, isNuitC);
+        cbDrawRoute(dep, arr, _court.res);
+        return;
+      }
       // Pas en zone fixe → appel Distance Matrix
       const svc = new google.maps.DistanceMatrixService();
       svc.getDistanceMatrix({
@@ -254,8 +378,7 @@ window.cbEstimatePrix = async function() {
         const distKm = el.distance.value / 1000;
         const dureeMin = Math.round(el.duration.value / 60);
         cbCurrentDist = distKm;
-        const now = new Date();
-        const isNuit = now.getHours() < 7 || now.getHours() >= 21 || now.getDay()===0 || now.getDay()===6;
+        const isNuit = cbNuitWe(cbDateCourse());   // heure de la course (17/12/2026) — avant : heure de la demande
         const prix = calcPrixVeh(cbCurrentVeh, zones, horsZone, dep, arr, distKm, isNuit);
         cbCurrentPrix = prix.prix;
         cbUpdatePrixUI(prix.prix, distKm, dureeMin, prix.zoneName, zones, horsZone, dep, arr, isNuit);
@@ -272,6 +395,9 @@ async function cbUpdatePrixUI(prix, distKm, dureeMin, zoneName, zones, horsZone,
   const _hasSoc = !!(SESSION && SESSION.societe && String(SESSION.societe).trim());
   const isPartner = window._clientType === 'partner' || SESSION?.type === 'partner' || _hasSoc;
   const partnerClient = isPartner ? (SESSION?.societe || SESSION?.client || '') : '';
+  // Minimum de facturation hors zone propre à ce partenaire, par gamme (17/12/2026) : il remplace le minimum général.
+  if(isPartner && partnerClient) await cbGrillePartenaire(partnerClient);
+  const _socMin = (isPartner && partnerClient) ? partnerClient : '';
 
   // Mettre à jour les cartes véhicule (Éco, Berline, Van, Sprinter, Classe S, Limousine)
   const vehs = CB_GAMMES;
@@ -287,7 +413,7 @@ async function cbUpdatePrixUI(prix, distKm, dureeMin, zoneName, zones, horsZone,
     // 2) Sinon zone / hors-zone habituel
     if(!p) {
       if(_zoneFixe) { const match = matchZone(zones, dep, arr); p = match ? (match.zone[v]||0) : 0; }
-      else { p = distKm ? calcPrixVeh(v, zones, horsZone, dep, arr, distKm, isNuit).prix : 0; }
+      else { p = distKm ? calcPrixVeh(v, zones, cbHorsZonePour(horsZone, _socMin, v), dep, arr, distKm, isNuit).prix : 0; }
     }
     prixVeh[v] = p;
     const el = document.getElementById(`veh-${v}-prix`);
@@ -312,6 +438,7 @@ async function cbUpdatePrixUI(prix, distKm, dureeMin, zoneName, zones, horsZone,
   // et le prix enregistré restaient ceux de la Berline même en choisissant Van ou Sprinter.
   if(isPartner && prixGrille[cbCurrentVeh]) { prix = prixGrille[cbCurrentVeh]; zoneName = zoneName || 'Tarif société'; }
   else if(CB_GAMMES_OPTION.includes(cbCurrentVeh)) { prix = prixVeh[cbCurrentVeh]; }
+  else if(!_zoneFixe && cbMinPartenaire(_socMin, cbCurrentVeh) > 0 && prixVeh[cbCurrentVeh] > 0) { prix = prixVeh[cbCurrentVeh]; }   // tarif au km avec le minimum du partenaire pour cette gamme
 
   // Afficher l'estimation
   const estWrap = document.getElementById('cb-prix-estimate');
@@ -332,6 +459,8 @@ async function cbUpdatePrixUI(prix, distKm, dureeMin, zoneName, zones, horsZone,
   if(zoneLbl) zoneLbl.textContent = zoneName ? `📍 ${zoneName}` : '';
 
   cbCurrentPrix = prix;
+  // Comment ce prix a été obtenu : sert à l'étape 2, quand la date de la course change (majoration nuit / week-end).
+  cbPrixInfo = { source: (isPartner && prixGrille[cbCurrentVeh]) ? 'grille' : (_zoneFixe ? 'zone' : 'km'), nuit: !!isNuit, dist: dk, dep: dep, arr: arr, zones: zones, horsZone: horsZone, soc: _socMin };
 }
 
 // Numéro de la variante la plus courte (en mètres) dans une réponse d'itinéraire Google.
@@ -345,7 +474,7 @@ function cbRoutePlusCourte(res) {
 }
 window.cbRoutePlusCourte = cbRoutePlusCourte;
 
-function cbDrawRoute(dep, arr) {
+function cbDrawRoute(dep, arr, resDeja) {
   if(typeof google === 'undefined') return;
   if(!cbMap) {
     const mapEl = document.getElementById('cb-map');
@@ -362,11 +491,14 @@ function cbDrawRoute(dep, arr) {
   // Trajet le plus COURT (16/12/2026, demande de Mustafa) : par défaut Google trace le trajet le
   // plus rapide du moment, qui peut faire un grand détour. On demande les variantes et on affiche
   // celle qui a le moins de kilomètres.
-  ds.route({origin:dep, destination:arr, travelMode:google.maps.TravelMode.DRIVING, provideRouteAlternatives:true}, function(res,status){
+  const tracer = function(res,status){
     if(status!=='OK') return;
     cbDirectionsRenderer.setDirections(res);
     try { cbDirectionsRenderer.setRouteIndex(cbRoutePlusCourte(res)); } catch(e) {}
-  });
+  };
+  // L'itinéraire a déjà été demandé pour le prix (trajet le plus court) : on le réutilise.
+  if(resDeja) { tracer(resDeja, 'OK'); return; }
+  ds.route({origin:dep, destination:arr, travelMode:google.maps.TravelMode.DRIVING, provideRouteAlternatives:true}, tracer);
 }
 
 // ── Gammes et délais dans la fenêtre de réservation client (16/12/2026) ──
@@ -551,6 +683,14 @@ window.cbStep2 = function() {
 
   document.getElementById('cb-step1').style.display = 'none';
   document.getElementById('cb-step2').style.display = 'block';
+  // Majoration nuit / week-end du tarif au km : d'après la date de la course saisie ici (17/12/2026).
+  try {
+    const _dtm = document.getElementById('cb-dt');
+    if(_dtm && !_dtm.dataset.maj) { _dtm.dataset.maj = '1'; _dtm.addEventListener('change', cbMajSelonDate); _dtm.addEventListener('input', cbMajSelonDate); }
+    const _imm = document.getElementById('cb-immediate');
+    if(_imm && !_imm.dataset.maj) { _imm.dataset.maj = '1'; _imm.addEventListener('change', cbMajSelonDate); }
+  } catch(e){}
+  cbMajSelonDate();
 };
 
 // ─── bloc d'origine : lignes 19683 à 19849 de app.js (version du 14/12/2026, 14 modules) ───

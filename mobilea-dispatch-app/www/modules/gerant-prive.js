@@ -517,8 +517,9 @@ function gaDessiner() {
       + (GA.filtre === 'attribuer' ? 'Aucun transfert en attente de chauffeur. 👌' : 'Aucun transfert ce jour-là.') + '</div>';
   } else {
     h += duJour.map(function(c){
-      // Carte IDENTIQUE à celle du dispatch MOBILEA : couleur par client, 3 lignes,
-      // case blanche 28px, boutons 🔗 et ⚡ empilés à droite.
+      // Carte IDENTIQUE à celle du dispatch MOBILEA : couleur par client, case blanche 28px, bouton 🔗 en haut à droite.
+      // 17/12/2026 (demande de Mustafa) : 2 lignes au lieu de 3, comme le Dispatch MOBILEA — véhicule, client,
+      // chauffeur (ou statut), suivi et ⚡ sur la même ligne.
       const st = gaStatut(c);
       const color = gCoulCourse(c), txt = texteLisible(color), bgC = badgeContraste(color);
       const heure = (c.datetime||'').slice(11,16) || '—';
@@ -528,34 +529,37 @@ function gaDessiner() {
       const quiPaie = ((c.source === 'client_gerant' && c.statut === 'nouvelle') ? '🙋 Demande · ' : '') + ((c._priv && c._priv.clientNom) ? c._priv.clientNom : (c.client || gaNomPassager(c)));
       const pax = Math.max((c.passagers && c.passagers.length) || 0, parseInt(c.pax) || 1);
       const special = (!gaActif(c) || (!c.chauffeur && st.lab !== 'À attribuer')) ? st.lab : '';
-      const ligne3 = c.chauffeur ? ('<span style="font-weight:500">👤 ' + E(c.chauffeur) + '</span>' + (special ? ' <span style="opacity:0.8">· ' + E(special) + '</span>' : ''))
+      const ligne3 = c.chauffeur ? ('<span style="font-weight:600" title="' + E(c.chauffeur) + '">' + E(c.chauffeur) + '</span>' + (special ? ' <span style="opacity:0.8">· ' + E(special) + '</span>' : ''))
         : ('<em style="opacity:0.75;font-weight:500">' + E(special || 'À assigner') + '</em>');
       const bt = 'background:' + bgC + ';border:none;border-radius:8px;padding:5px 8px;color:' + txt + ';font-size:12px;font-weight:700;cursor:pointer;line-height:1';
       // Suivi en temps réel (même pastille que le dispatch MOBILEA)
       const suivi = agendaSuiviBadge(c), eteint = ['annulee','noshow'].indexOf(c.statut) >= 0;
       return '<div style="position:relative;margin-bottom:8px">'
-        + '<input type="checkbox" class="ga-chk" data-id="' + c._id + '"' + (GA.sel[c._id] ? ' checked' : '') + ' onchange="gaCocher(\'' + c._id + '\',this.checked)" onclick="event.stopPropagation()" style="position:absolute;left:12px;top:12px;width:28px;height:28px;cursor:pointer;z-index:2;accent-color:' + txt + '">'
-        + '<div onclick="gaDetail(\'' + c._id + '\')" style="background:' + color + ';border-radius:12px;padding:12px 14px 12px 12px;cursor:pointer;color:' + txt + ';position:relative;overflow:hidden;min-height:72px;box-shadow:0 2px 6px rgba(0,0,0,0.08)' + (eteint ? ';opacity:0.55;filter:saturate(0.4)' : '') + '">'
+        + '<input type="checkbox" class="ga-chk" data-id="' + c._id + '"' + (GA.sel[c._id] ? ' checked' : '') + ' onchange="gaCocher(\'' + c._id + '\',this.checked)" onclick="event.stopPropagation()" style="position:absolute;left:12px;top:10px;width:28px;height:28px;cursor:pointer;z-index:2;accent-color:' + txt + '">'
+        + '<div onclick="gaDetail(\'' + c._id + '\')" style="background:' + color + ';border-radius:12px;padding:10px 14px 10px 12px;cursor:pointer;color:' + txt + ';position:relative;overflow:hidden;box-shadow:0 2px 6px rgba(0,0,0,0.08)' + (eteint ? ';opacity:0.55;filter:saturate(0.4)' : '') + '">'
         +   '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;padding-left:44px;padding-right:50px;min-width:0;min-height:28px">'
         +     '<span style="font-size:16px;font-weight:800;letter-spacing:-0.3px;line-height:1.2;flex-shrink:0">' + E(jourC + heure) + '</span>'
         +     '<span style="font-size:16px;font-weight:700;line-height:1.2;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + E(trajet) + '">' + E(trajet) + '</span>'
         +   '</div>'
-        +   '<div style="font-size:12px;opacity:0.95;line-height:1.4;padding-right:40px;display:flex;align-items:center;flex-wrap:nowrap;overflow:hidden">'
-        +     '<span style="display:inline-block;background:' + bgC + ';border-radius:5px;padding:2px 8px;font-weight:800;margin-right:6px;font-size:11.5px;white-space:nowrap">' + gVehNom(c.vehicule) + ' · ' + pax + ' pax</span>'
-        +     '<span style="opacity:0.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + E(quiPaie) + '</span>'
-        +   '</div>'
-        +   '<div style="font-size:13px;margin-top:3px;padding-right:40px;line-height:1.3;display:flex;align-items:center;gap:8px;min-width:0">'
-        +     '<span style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (suivi ? (c.chauffeur ? '<span style="font-weight:500">👤 ' + E(c.chauffeur) + '</span>' : '<em style="opacity:0.75;font-weight:500">À assigner</em>') : ligne3) + '</span>'
+        +   '<div class="ga-l2" style="font-size:13px;line-height:1.3;display:flex;align-items:center;gap:8px;min-width:0;margin-right:-6px">'
+        +     '<span style="flex-shrink:0;display:inline-block;background:' + bgC + ';border-radius:5px;padding:2px 8px;font-weight:800;font-size:11.5px;white-space:nowrap">' + gVehNom(c.vehicule) + ' · ' + pax + ' pax</span>'
+        +     '<span class="ga-l2-cl" style="flex:1000 1 0px;min-width:0;max-width:-webkit-max-content;max-width:max-content;font-size:12px;opacity:0.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + E(quiPaie) + '">' + E(quiPaie) + '</span>'
+        +     '<span class="ga-l2-ch" style="flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (suivi ? (c.chauffeur ? '<span style="font-weight:600" title="' + E(c.chauffeur) + '">' + E(c.chauffeur) + '</span>' : '<em style="opacity:0.75;font-weight:500;padding-right:2px">À assigner</em>') : ligne3) + '</span>'
+        +     '<span style="flex:1 1 0px;min-width:0;margin-left:-8px"></span>'
         +     suivi
+        +     (gaSansChauffeur(c) ? '<button onclick="event.stopPropagation();gaAttribuer(\'' + c._id + '\')" title="Attribuer" style="flex-shrink:0;' + bt + '">⚡</button>' : '')
         +   '</div>'
         +   '<div style="position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:4px;align-items:flex-end">'
         +     '<button onclick="event.stopPropagation();gaLien(\'' + c._id + '\')" title="Lien chauffeur externe" style="' + bt + '">🔗</button>'
-        +     (gaSansChauffeur(c) ? '<button onclick="event.stopPropagation();gaAttribuer(\'' + c._id + '\')" title="Attribuer" style="' + bt + '">⚡</button>' : '')
         +   '</div>'
         + '</div></div>';
     }).join('');
   }
   root.innerHTML = h;
+  gaL2Ajuster(root);
+}
+function gaL2Ajuster(root) {
+  try { (root || document).querySelectorAll('.ga-l2-cl').forEach(function(e){ if (e.clientWidth < 26 && e.scrollWidth > e.clientWidth + 1) e.style.display = 'none'; }); } catch (e) {}
 }
 window.gaAller = function(j) { GA.jour = j; GA.filtre = 'jour'; GA.sel = {}; gaDessiner(); };
 window.gaDecaler = function(n) { const d = new Date(GA.jour + 'T12:00:00'); d.setDate(d.getDate() + n); window.gaAller(gJourStr(d)); };
