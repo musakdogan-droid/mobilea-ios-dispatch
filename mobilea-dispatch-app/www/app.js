@@ -901,7 +901,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-16-c17';
+const APP_JEU = '2026-12-16-c18';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -9875,7 +9875,12 @@ function getDriverContactInfo(c) {
   const veh = _vhs.find(v => String(v.chauffeur||'').trim().toLowerCase() === _nomN || (drv && v.chauffeurId && v.chauffeurId === drv._id));
   if(SESSION && SESSION.role === 'client') {
     try { cliDrvCharger(); } catch(e){}
-    if(['attribuee','acceptee','offre_en_cours'].includes(c.statut)) return { masque:true, name:'', id:null, tel:'', immat:'', marque:'', modele:'' };
+    if(['attribuee','acceptee','offre_en_cours'].includes(c.statut)) {
+      // Messagerie dès que le chauffeur a ACCEPTÉ la course (16/12/2026) : seul le bouton pour lui écrire apparaît ;
+      // son nom, sa plaque et son téléphone restent masqués jusqu'à « en route ».
+      const _idChat = (c.statut === 'acceptee') ? String(c.chauffeurId || (drv && drv._id) || '').replace(/[^A-Za-z0-9_-]/g, '') : '';
+      return { masque:true, chat: !!_idChat, name:'', id: _idChat || null, tel:'', immat:'', marque:'', modele:'' };
+    }
     if(!CLI_DRV_VISIBLE.includes(c.statut)) return { id:null, name:c.chauffeur, tel:'', immat:'', marque:'', modele:'', apres:true };
   }
   return {
@@ -13577,6 +13582,15 @@ document.addEventListener('touchend', e => {
 }, {passive:true});
 function closeMob(){document.getElementById('sidebar').classList.remove('on');document.getElementById('mob-ov').classList.remove('on');}
 window.toggleMob=toggleMob;window.closeMob=closeMob;
+// Menu sur téléphone : TOUTE entrée du menu le referme (16/12/2026, c18). Avant, seules les entrées qui changent
+// de page le refermaient ; « Mes cartes », « Mon profil », « Agents sécurité » (client), « Mes documents »,
+// « Contrôle documents », « Mes frais » (chauffeur, gérant) et « Sécurité & RGPD » (admin) ouvrent une fenêtre
+// et laissaient le menu ouvert par-dessus.
+try {
+  document.getElementById('sidebar').addEventListener('click', function (e) {
+    try { if (e.target && e.target.closest && e.target.closest('.ni')) closeMob(); } catch (x) {}
+  });
+} catch (e) {}
 
 // ── PWA SERVICE WORKER + MANIFEST DYNAMIQUE ──
 (function() {

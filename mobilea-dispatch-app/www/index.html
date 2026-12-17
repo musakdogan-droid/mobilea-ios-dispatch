@@ -1007,6 +1007,7 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
           <select class="fsel" id="ch-s" onchange="renderChauffeurs()"><option value="" data-t="all">Tous</option><option value="disponible">Disponible</option><option value="indisponible">Indisponible</option><option value="archived">📦 Archivés</option></select>
           <button class="btn btn-p btn-sm admin-only" id="btn-add-chauffeur" onclick="openChauffeurModal()"><i class="fas fa-plus"></i> Ajouter chauffeur</button>
           <button class="btn btn-s btn-sm" onclick="toggleLiveMap()"><i class="fas fa-map-marked-alt"></i> Carte temps réel</button>
+          <button class="btn btn-s btn-sm" id="btn-notes-ch" style="display:none" onclick="nchOuvrir()">⭐ Notes des clients</button>
           <button class="btn btn-sm" style="background:#0b1538;color:#fff;border:none" onclick="openBroadcastChauffeurs()" title="Envoyer une notification à tous les chauffeurs"><i class="fas fa-bullhorn"></i> Notif à tous</button>
         </div>
 
@@ -1776,10 +1777,11 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px">
           <div style="font-family:'Inter',sans-serif;font-size:20px;font-weight:700"><i class="fas fa-chart-line" style="color:var(--gold)"></i> Mes revenus</div>
           <div style="display:flex;gap:8px;align-items:center">
-            <select id="driver-inv-month" style="background:var(--dark);border:1px solid var(--border2);border-radius:8px;padding:8px 12px;color:var(--white);font-size:13px"></select>
+            <select id="driver-inv-month" style="background:var(--dark);border:1px solid var(--border2);border-radius:8px;padding:8px 12px;color:var(--white);font-size:13px;max-width:160px"></select>
             <button class="btn btn-p btn-sm" onclick="generateDriverInvoice()"><i class="fas fa-file-invoice"></i> Générer ma facture</button>
           </div>
         </div>
+        <div id="driver-inv-info" style="display:none;margin:-6px 0 14px;padding:10px 12px;border-radius:10px;background:var(--gold-dim);border:1px solid rgba(201,168,76,0.3);font-size:12px;line-height:1.5;color:var(--white)"></div>
         <div class="sg" style="grid-template-columns:repeat(3,1fr);margin-bottom:16px">
           <div class="sc cg"><div class="sc-val" id="rev-week">0€</div><div class="sc-lbl">Cette semaine</div></div>
           <div class="sc cgr"><div class="sc-val" id="rev-month">0€</div><div class="sc-lbl">Ce mois</div></div>
@@ -2018,6 +2020,7 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
           <div>
             <div style="font-family:'Inter',sans-serif;font-size:20px;font-weight:800" id="mc-greeting">Bonjour 👋</div>
             <div style="font-size:12px;color:var(--muted)" id="mc-date-now"></div>
+            <div id="mc-note" title="Note globale donnée par vos clients" style="display:none;align-items:center;gap:5px;margin-top:6px;padding:4px 10px;border-radius:999px;background:#fff8e6;border:1px solid #f0d58a;font-size:12px;font-weight:700;color:#7a5200"></div>
           </div>
           <div style="display:flex;align-items:center;gap:8px">
             <div id="gps-status" style="font-size:11px;color:var(--muted)"></div>
