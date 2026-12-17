@@ -849,8 +849,8 @@ function renderAgenda() {
     const codeFactPart = codeFact ? '<span style="opacity:0.85;color:'+txtColor+'">'+E(codeFact)+'</span>' : '';
     return `<div style="position:relative;margin-bottom:8px">
       <input type="checkbox" class="agenda-chk" data-id="${c._id}" onchange="onAgendaChkChange()" onclick="event.stopPropagation()"
-        style="position:absolute;left:12px;top:12px;width:28px;height:28px;cursor:pointer;z-index:2;accent-color:${txtColor}">
-      <div onclick="viewCourseDetail('${c._id}')" style="background:${color};border-radius:12px;padding:12px 14px 12px 12px;cursor:pointer;color:${txtColor};position:relative;overflow:hidden;min-height:72px;box-shadow:0 2px 6px rgba(0,0,0,0.08)${['annulee','noshow'].includes(c.statut)?';opacity:0.55;filter:saturate(0.4)':''}">
+        style="position:absolute;left:12px;top:10px;width:28px;height:28px;cursor:pointer;z-index:2;accent-color:${txtColor}">
+      <div onclick="viewCourseDetail('${c._id}')" style="background:${color};border-radius:12px;padding:10px 14px 10px 12px;cursor:pointer;color:${txtColor};position:relative;overflow:hidden;box-shadow:0 2px 6px rgba(0,0,0,0.08)${['annulee','noshow'].includes(c.statut)?';opacity:0.55;filter:saturate(0.4)':''}">
         <!-- Ligne 1 : Heure + Depart + Arrivee sur UNE SEULE ligne (ellipsis si trop long).
              Padding-left = 44px pour laisser passer la case a cocher (28px a left:12px),
              +2mm d'espace entre case et heure. Taille 16px gras. -->
@@ -858,21 +858,22 @@ function renderAgenda() {
           <span style="font-family:'Inter',sans-serif;font-size:16px;font-weight:800;letter-spacing:-0.3px;line-height:1.2;flex-shrink:0;color:${txtColor}">${time}</span>
           <span style="font-size:16px;font-weight:700;line-height:1.2;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:${txtColor}" title="${E(ligne1)}">${ligne1}</span>
         </div>
-        <!-- Ligne 2 : badge vehicule colle a gauche (aligne avec la case blanche) + code facturation -->
-        <div style="font-size:12px;opacity:0.95;line-height:1.4;padding-right:40px;color:${txtColor};display:flex;align-items:center;flex-wrap:nowrap;overflow:hidden">
-          ${vehBadge}${codeFactPart}
-        </div>
-        <!-- Ligne 3 : nom du chauffeur (ou À assigner) + suivi du transfert en temps réel -->
-        <div style="font-size:13px;margin-top:3px;padding-right:40px;color:${txtColor};line-height:1.3;display:flex;align-items:center;gap:8px;min-width:0">
-          <span style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${c.chauffeur?'<span style="font-weight:500">👤 '+E(c.chauffeur)+'</span>':'<em style="opacity:0.75;color:'+txtColor+';font-weight:500">À assigner</em>'}</span>
+        <!-- Ligne 2 (17/12/2026, demande de Mustafa) : véhicule + chauffeur (ou À assigner) + suivi du transfert sur
+             UNE SEULE ligne, pour gagner de la place et voir plus de transferts à l'écran. Le badge véhicule reste collé
+             à gauche (aligné avec la case blanche) ; le nom du chauffeur prend la place restante (coupé par « … » s'il
+             est trop long) ; le suivi reste entier à droite ; l'éclair (auto-dispatch) est au bout de la ligne.
+             Le petit pictogramme 👤 devant le nom est retiré : sur une seule ligne, ses 20 px coupaient les noms. -->
+        <div class="ag-l2" style="font-size:13px;line-height:1.3;color:${txtColor};display:flex;align-items:center;gap:8px;min-width:0;margin-right:-6px">
+          <span style="flex-shrink:0;margin-right:-6px">${vehBadge}</span>${codeFactPart?'<span style="flex:0 1 auto;min-width:0;max-width:26%;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+codeFactPart+'</span>':''}
+          <span class="ag-l2-ch" style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${c.chauffeur?'<span style="font-weight:600" title="'+E(c.chauffeur)+'">'+E(c.chauffeur)+'</span>':'<em style="opacity:0.75;color:'+txtColor+';font-weight:500">À assigner</em>'}</span>
           ${agendaSuiviBadge(c)}
+          ${!c.chauffeur?`<button onclick="event.stopPropagation();autoDispatch('${c._id}')" title="Auto-dispatch"
+            style="flex-shrink:0;background:${bgContrast};border:none;border-radius:8px;padding:5px 8px;color:${txtColor};font-size:12px;font-weight:700;cursor:pointer;line-height:1">⚡</button>`:''}
         </div>
-        <!-- Boutons empiles VERTICALEMENT (lien + eclair) -->
+        <!-- Bouton lien, en haut à droite (inchangé) -->
         <div style="position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:4px;align-items:flex-end">
           <button onclick="event.stopPropagation();genererLienExterne('${c._id}')" title="Lien chauffeur externe"
             style="background:${bgContrast};border:none;border-radius:8px;padding:5px 8px;color:${txtColor};font-size:12px;font-weight:700;cursor:pointer;line-height:1">🔗</button>
-          ${!c.chauffeur?`<button onclick="event.stopPropagation();autoDispatch('${c._id}')" title="Auto-dispatch"
-            style="background:${bgContrast};border:none;border-radius:8px;padding:5px 8px;color:${txtColor};font-size:12px;font-weight:700;cursor:pointer;line-height:1">⚡</button>`:''}
         </div>
       </div>
     </div>`;
