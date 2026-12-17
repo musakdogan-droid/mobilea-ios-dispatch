@@ -124,6 +124,7 @@ function histoTransfertHtml(c) {
     return '<div style="margin-top:18px;padding:14px 16px;background:#fafafa;border-radius:14px;border:1px solid #ececec">'
       + auteurTransfertHtml(c)
       + modifClientHtml(c)
+      + ((typeof nchCourseHtml === 'function') ? nchCourseHtml(c) : '')
       + '<div style="font-size:11px;font-weight:700;color:#8a8a8a;letter-spacing:0.5px;text-transform:uppercase;margin-bottom:8px">🕘 Historique &amp; suivi du transfert</div>'
       + '<div style="color:#1a1a1a">' + histoFilHtml(fil) + '</div>'
       + '<div style="font-size:11px;color:#8a8a8a;margin-top:8px"><span style="color:#2563eb">●</span> action · <span style="color:#16a34a">●</span> suivi</div>'

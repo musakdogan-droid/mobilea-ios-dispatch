@@ -286,6 +286,8 @@ function renderMesCourses() {
   if(SESSION.role!=='chauffeur') return;
   try { if(Array.isArray(D.courses)) D.courses = fileAppliquer('courses', D.courses); } catch(e){}
   setTimeout(function(){ try { mcSurlignerModifs(); } catch(e){} }, 0);
+  try { if(typeof nchMaNote === 'function') nchMaNote(); } catch(e){}     // note globale donnée par les clients
+  try { factRappelGerant(); } catch(e){}                                 // rappel « facture du mois passé » à partir du 10
   const name = SESSION.name;
 
   // Masquer les prix/revenus si l'admin a désactivé "Voir les prix" pour ce chauffeur
@@ -937,15 +939,90 @@ function populateDriverInvoiceMonths() {
   // Facture réservée aux gérants (décision de Mustafa, 16/12/2026) : un chauffeur
   // simple ne voit ni le choix du mois ni le bouton « Générer ma facture ».
   try { if(sel.parentElement) sel.parentElement.style.display = (SESSION && SESSION.role === 'chauffeur' && !SESSION.gerant) ? 'none' : 'flex'; } catch(e) {}
-  const mois = ['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
-  const now = new Date();
-  let html = '';
+  const mois = FACT_MOIS;
+  const now = factAujourdhui();
+  // Facturation le 10 : un mois n'est proposé qu'à partir du 10 du mois suivant ; le plus récent mois ouvert est
+  // choisi d'office. Le choix déjà fait par le gérant est conservé d'un affichage à l'autre.
+  const avant = sel.dataset.choix || '';        // seulement un choix fait à la main par le gérant
+  let html = '', choisi = false;
   for(let i=0;i<12;i++){
     const d = new Date(now.getFullYear(), now.getMonth()-i, 1);
-    html += `<option value="${d.getFullYear()}-${d.getMonth()}">${mois[d.getMonth()]} ${d.getFullYear()}</option>`;
+    const ouvert = factOuverte(d.getFullYear(), d.getMonth());
+    html += `<option value="${d.getFullYear()}-${d.getMonth()}"${ouvert?'':' disabled'}${(ouvert && !choisi)?' selected':''}>${mois[d.getMonth()]} ${d.getFullYear()}${ouvert?'':' — à partir du '+factOuvertureTexte(d.getFullYear(), d.getMonth())}</option>`;
+    if(ouvert) choisi = true;
   }
   sel.innerHTML = html;
+  if(!sel._factEcoute) { sel._factEcoute = true; sel.addEventListener('change', function(){ sel.dataset.choix = sel.value; }); }
+  try { if(avant) { const o = [...sel.options].find(x => x.value === avant && !x.disabled); if(o) sel.value = avant; } } catch(e) {}
+  try { factInfo(); } catch(e) {}
 }
+
+// ── FACTURATION LE 10 DU MOIS (16/12/2026, décision de Mustafa) ──────────────
+// « Les gérants facturent MOBILEA ou entre eux : facturation tous les 10 du mois pour le mois passé. »
+// La facture d'un mois s'établit à partir du 10 du mois suivant : le mois en cours n'est jamais ouvert, le mois
+// passé s'ouvre le 10 ; les mois plus anciens restent disponibles. Le 10, chaque gérant reçoit un rappel.
+const FACT_JOUR = 10;
+const FACT_MOIS = ['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
+function factAujourdhui() { return new Date(); }
+function factOuvertureDe(annee, mois) { return new Date(annee, mois + 1, FACT_JOUR, 0, 0, 0, 0); }
+function factOuverte(annee, mois) { return factAujourdhui().getTime() >= factOuvertureDe(annee, mois).getTime(); }
+function factOuvertureTexte(annee, mois) {
+  const d = factOuvertureDe(annee, mois);
+  return FACT_JOUR + ' ' + FACT_MOIS[d.getMonth()].toLowerCase() + (d.getFullYear() !== factAujourdhui().getFullYear() ? ' ' + d.getFullYear() : '');
+}
+// Dernier mois dont la facture est ouverte aujourd'hui (le mois passé à partir du 10, sinon celui d'avant).
+function factDernierOuvert() {
+  const n = factAujourdhui();
+  const d = new Date(n.getFullYear(), n.getMonth() - (n.getDate() >= FACT_JOUR ? 1 : 2), 1);
+  return { annee: d.getFullYear(), mois: d.getMonth(), cle: d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') };
+}
+function factNomMois(annee, mois) { return FACT_MOIS[mois].toLowerCase() + ' ' + annee; }
+// « de novembre 2026 », « d'octobre 2026 »
+function factDeMois(annee, mois) { return (/^[aeiouyéèêàâîôû]/i.test(FACT_MOIS[mois]) ? 'd\u2019' : 'de ') + factNomMois(annee, mois); }
+// Ligne d'explication sous « Générer ma facture » (gérants).
+function factInfo() {
+  const el = document.getElementById('driver-inv-info'); if(!el) return;
+  if(!(SESSION && SESSION.role === 'chauffeur' && SESSION.gerant)) { el.style.display = 'none'; return; }
+  const n = factAujourdhui(), dernier = factDernierOuvert();
+  const prochain = new Date(dernier.annee, dernier.mois + 1, 1);
+  el.innerHTML = '🧾 <b>Facturation le ' + FACT_JOUR + ' du mois</b> : la facture d\'un mois s\'établit à partir du ' + FACT_JOUR + ' du mois suivant. '
+    + 'Facture ' + factDeMois(dernier.annee, dernier.mois) + ' : ouverte. '
+    + 'Facture ' + factDeMois(prochain.getFullYear(), prochain.getMonth()) + ' : à partir du ' + factOuvertureTexte(prochain.getFullYear(), prochain.getMonth()) + '.';
+  el.style.display = 'block';
+}
+// Rappel dans l'application du gérant : une fois, à sa première ouverture à partir du 10, s'il n'a pas déjà fait la facture.
+function factRappelGerant() {
+  try {
+    if(!(SESSION && SESSION.role === 'chauffeur' && SESSION.gerant)) return;
+    const n = factAujourdhui(); if(n.getDate() < FACT_JOUR) return;
+    const m = factDernierOuvert();
+    if(localStorage.getItem('mobilea_rappel_facture_' + m.cle) || localStorage.getItem('mobilea_facture_faite_' + m.cle)) return;
+    localStorage.setItem('mobilea_rappel_facture_' + m.cle, new Date().toISOString());
+    showToast('🧾 Facture ' + factDeMois(m.annee, m.mois) + ' : vous pouvez l\'établir dès maintenant (Mes revenus → « Générer ma facture »).');
+  } catch(e) {}
+}
+// Rappel par notification à tous les gérants, le 10 : envoyé UNE fois par mois, par la première application admin ou
+// dispatch ouverte à partir du 10 (repère posé dans la base avant l'envoi, pour ne pas l'envoyer deux fois).
+async function factRappelPush() {
+  try {
+    if(!SESSION || (SESSION.role !== 'admin' && SESSION.role !== 'dispatch') || navigator.onLine === false) return;
+    const n = factAujourdhui(); if(n.getDate() < FACT_JOUR) return;
+    const m = factDernierOuvert();
+    if(window._factRappelVu === m.cle) return;
+    const deja = await fbLireNoeud('settings/rappels_facture/' + m.cle);
+    if(deja === undefined) return;                    // lecture impossible : on n'envoie rien
+    if(deja) { window._factRappelVu = m.cle; return; }
+    const ids = (D.chauffeurs || []).filter(function(c){ return c && c.gerant === true && !c.archived && c.blocked !== true && c._id; }).map(function(c){ return c._id; });
+    if(!ids.length) return;
+    const tok = await getAuthToken();
+    const r = await fetch(FB_URL + '/settings/rappels_facture/' + m.cle + '.json' + authParam(tok), { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ le: new Date().toISOString(), par: String(SESSION.name || '').slice(0, 80), nb: ids.length }) });
+    if(!r.ok) return;
+    window._factRappelVu = m.cle;
+    await sendPushNotification('🧾 Facture ' + factDeMois(m.annee, m.mois), 'Votre facture du mois passé peut être établie dès aujourd\'hui : Mes revenus → « Générer ma facture ».', null, ids);
+  } catch(e) {}
+}
+window.factRappelPush = factRappelPush;
+try { setTimeout(factRappelPush, 40000); setInterval(factRappelPush, 3600000); } catch(e) {}
 
 // Générer la facture du mois pour le chauffeur connecté
 // Détermine À QUI le chauffeur doit facturer une course donnée.
@@ -983,6 +1060,8 @@ window.generateDriverInvoice = async function() {
   const sel = document.getElementById('driver-inv-month');
   const [year, month] = (sel?.value||'').split('-').map(Number);
   if(isNaN(year)||isNaN(month)){ showToast('Choisissez un mois', true); return; }
+  // Facturation le 10 : la facture d'un mois ne s'établit qu'à partir du 10 du mois suivant.
+  if(!factOuverte(year, month)) { showToast('La facture ' + factDeMois(year, month) + ' s\'établit à partir du ' + factOuvertureTexte(year, month) + '.', true); return; }
 
   const me = D.chauffeurs.find(c=>(c.prenom+(c.nom?' '+c.nom:''))===SESSION.name);
   if(!me){ showToast('Chauffeur introuvable', true); return; }
@@ -1076,6 +1155,7 @@ window.generateDriverInvoice = async function() {
     const numFact = `${me.soc_siret?me.soc_siret.slice(0,4):'CH'}-${year}${String(month+1).padStart(2,'0')}-${(me.prenom||'').slice(0,3).toUpperCase()}-${buyer.slug}`;
 
     // Enregistrer dans Firebase pour que l'admin / le gérant la voie
+    try { localStorage.setItem('mobilea_facture_faite_' + year + '-' + String(month + 1).padStart(2, '0'), '1'); } catch(e) {}   // plus de rappel pour ce mois
     try {
       await fbPush('factures_chauffeurs', {
         chauffeur: SESSION.name, chauffeurId: me._id,

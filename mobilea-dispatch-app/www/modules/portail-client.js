@@ -200,7 +200,7 @@ function renderClientPortal() {
     return false;
   });
   // Appliquer les pourboires déclarés (stockés localement) pour l'affichage « merci ».
-  try { var _tips=JSON.parse(localStorage.getItem('mobilea_tips')||'{}'); myCourses.forEach(function(c){ if(_tips[c._id]!=null && c.pourboireClient==null) c.pourboireClient=_tips[c._id]; }); } catch(e){}
+  try { var _tips=JSON.parse(localStorage.getItem('mobilea_tips')||'{}'); myCourses.forEach(function(c){ var t=(parseFloat(_tips[c._id])||0)+(parseFloat(c.pourboireCarte)||0); if(t>0) c.pourboireClient=t; }); } catch(e){}
   const active=myCourses.filter(c=>!['terminee','annulee','noshow','payee'].includes(c.statut));
   const done=myCourses.filter(c=>['terminee','payee'].includes(c.statut));
   const e1=document.getElementById('cp-total');const e2=document.getElementById('cp-active');const e3=document.getElementById('cp-done');
@@ -321,7 +321,7 @@ function renderClientPortal() {
         </div>`;
         const drvInfo = getDriverContactInfo(c);
         const driverCard = (drvInfo && drvInfo.masque) ? `<div style="display:flex;align-items:center;gap:10px;margin-top:10px;padding:10px 12px;background:rgba(255,255,255,0.03);border-radius:var(--r-xs);border:1px dashed ${color}55;font-size:12px;color:var(--muted2);line-height:1.45">
-          <span style="font-size:18px">✅</span><div><b style="color:var(--white2)">Chauffeur assigné</b><br>Son nom, sa plaque et son téléphone s'afficheront dès qu'il sera en route vers vous.</div></div>`
+          <span style="font-size:18px">✅</span><div style="flex:1;min-width:0"><b style="color:var(--white2)">Chauffeur assigné</b><br>${drvInfo.chat ? 'Il a accepté votre course : vous pouvez déjà lui écrire. ' : ''}Son nom, sa plaque et son téléphone s'afficheront dès qu'il sera en route vers vous.</div>${drvInfo.chat ? `<button onclick="openDriverChatFromClient('drv_${drvInfo.id}','Votre chauffeur')" style="flex-shrink:0;width:36px;height:36px;border-radius:50%;background:${color};border:none;color:#fff;cursor:pointer;font-size:14px" title="Message au chauffeur" aria-label="Message au chauffeur">💬</button>` : ''}</div>`
           : drvInfo ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding:10px 12px;background:rgba(255,255,255,0.03);border-radius:var(--r-xs);border:1px solid ${color}33">
           <div style="min-width:0">
             <div style="font-size:13px;font-weight:700">${vehIco} ${E(drvInfo.name)}</div>
@@ -467,34 +467,89 @@ window.clPartagerCourse = async function(id){
 };
 
 // ─── bloc d'origine : lignes 17905 à 17935 de app.js (version du 14/12/2026, 14 modules) ───
-// ── CLIENT : pourboire au chauffeur (déclaratif, transmis au dispatch) ─────
+// ── CLIENT : pourboire au chauffeur — DEUX FAÇONS (16/12/2026, demande de Mustafa) ─────
+//  1. « Par carte » : le montant est débité par Stripe, sur la page de paiement sécurisée. C'est le service de
+//     paiement MOBILEA (worker mobilea-stripe) qui crée le paiement et qui inscrit le pourboire sur la course
+//     une fois payé (champ pourboireCarte). Le bouton n'apparaît que si ce service sait le faire.
+//  2. « En espèces » : le client indique qu'il a remis le pourboire directement au chauffeur. Rien n'est débité ;
+//     le dispatch est prévenu, comme avant.
 function clTips(){ try { return JSON.parse(localStorage.getItem('mobilea_tips')||'{}'); } catch(e){ return {}; } }
+var _tipCarteOk = null;      // null = pas encore demandé au service de paiement
+async function clPourboireCartePossible(){
+  if(_tipCarteOk !== null) return _tipCarteOk;
+  try {
+    var base = (typeof STRIPE_WORKER !== 'undefined') ? STRIPE_WORKER : 'https://paiement.mobilea-app.com';
+    var r = await fetch(base + '/', { method:'GET' });
+    var d = await r.json();
+    _tipCarteOk = !!(d && d.pourboire === true);
+  } catch(e){ return false; }      // service injoignable : on redemandera à la prochaine ouverture
+  return _tipCarteOk;
+}
+window.clPourboireCartePossible = clPourboireCartePossible;
 window.clPourboire = function(id){
   var c = (D.courses||[]).find(function(x){return x._id===id;}); if(!c){ showToast('Course introuvable', true); return; }
+  var old=document.getElementById('tip-overlay'); if(old) old.remove();
   var ov = document.createElement('div');
   ov.id='tip-overlay';
   ov.style.cssText='position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;padding:20px';
-  ov.innerHTML = '<div style="background:#14161b;border:1px solid var(--border2);border-radius:18px;max-width:380px;width:100%;padding:22px;color:var(--white)">'
-    + '<div style="font-family:Inter,sans-serif;font-size:18px;font-weight:800;margin-bottom:4px">💛 Pourboire</div>'
-    + '<div style="font-size:12px;color:var(--muted);margin-bottom:16px">Pour '+E(c.chauffeur||'votre chauffeur')+' — '+E(c.depart||c.lieu||'')+' → '+E(c.arrivee||'')+'</div>'
-    + '<div style="display:flex;gap:8px;margin-bottom:12px">'
-    +   [2,5,10].map(function(v){ return '<button onclick="clPourboireValider(\''+id+'\','+v+')" style="flex:1;background:var(--card2);border:1px solid var(--border2);border-radius:12px;padding:14px;color:var(--white);font-size:16px;font-weight:800;cursor:pointer">'+v+'€</button>'; }).join('')
+  var bMode = 'display:flex;align-items:center;gap:12px;width:100%;text-align:left;border-radius:12px;padding:13px 14px;cursor:pointer;margin-bottom:8px;font-family:inherit;';
+  ov.innerHTML = '<div style="background:var(--card);border:1px solid var(--border2);border-radius:18px;max-width:400px;width:100%;padding:22px;color:var(--white);max-height:92vh;overflow-y:auto">'
+    + '<div style="font-family:Inter,sans-serif;font-size:18px;font-weight:800;margin-bottom:4px">💛 '+E(gphT('Pourboire','Tip'))+'</div>'
+    + '<div style="font-size:12px;color:var(--muted);margin-bottom:16px">'+E(gphT('Pour ','For '))+E(c.chauffeur||gphT('votre chauffeur','your driver'))+' — '+E(c.depart||c.lieu||'')+' → '+E(c.arrivee||'')+'</div>'
+    + '<input type="hidden" id="tip-val" value="5">'
+    + '<div id="tip-montants" style="display:flex;gap:8px;margin-bottom:10px">'
+    +   [2,5,10].map(function(v){ return '<button type="button" data-v="'+v+'" onclick="clPourboireMontant('+v+')" style="flex:1;background:var(--card2);border:2px solid '+(v===5?'var(--gold)':'var(--border2)')+';border-radius:12px;padding:13px;color:var(--white);font-size:16px;font-weight:800;cursor:pointer">'+v+' €</button>'; }).join('')
     + '</div>'
-    + '<div style="display:flex;gap:8px;align-items:center;margin-bottom:16px"><input id="tip-custom" type="number" min="1" max="200" placeholder="Autre montant" style="flex:1;background:var(--dark);border:1px solid var(--border2);border-radius:10px;padding:11px;color:var(--white);font-size:14px"><button onclick="clPourboireValider(\''+id+'\',parseInt(document.getElementById(\'tip-custom\').value)||0)" style="background:var(--gold);border:none;border-radius:10px;padding:11px 16px;color:#111;font-weight:800;cursor:pointer">OK</button></div>'
-    + '<button onclick="document.getElementById(\'tip-overlay\').remove()" style="width:100%;background:transparent;border:none;color:var(--muted);font-size:13px;padding:8px;cursor:pointer">Annuler</button>'
+    + '<input id="tip-custom" type="number" inputmode="numeric" min="1" max="200" placeholder="'+E(gphT('Autre montant (€)','Other amount (€)'))+'" oninput="clPourboireMontant(0)" style="width:100%;box-sizing:border-box;background:var(--dark);border:1px solid var(--border2);border-radius:10px;padding:11px;color:var(--white);font-size:14px;margin-bottom:16px;outline:none">'
+    + '<div style="font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.4px;margin-bottom:8px">'+E(gphT('Comment le donner ?','How would you like to give it?'))+'</div>'
+    + '<button type="button" id="tip-carte" onclick="clPourboireValider(\''+id+'\',\'carte\')" style="'+bMode+'display:none;background:var(--gold);border:none;color:#111">'
+    +   '<span style="font-size:22px">💳</span><span><b style="display:block;font-size:14px">'+E(gphT('Par carte','By card'))+'</b><span style="font-size:12px;opacity:.8">'+E(gphT('Débité sur votre carte, paiement sécurisé Stripe','Charged to your card, secure Stripe payment'))+'</span></span></button>'
+    + '<button type="button" id="tip-especes" onclick="clPourboireValider(\''+id+'\',\'especes\')" style="'+bMode+'background:var(--card2);border:1px solid var(--border2);color:var(--white)">'
+    +   '<span style="font-size:22px">💶</span><span><b style="display:block;font-size:14px">'+E(gphT('En espèces','In cash'))+'</b><span style="font-size:12px;color:var(--muted)">'+E(gphT('Je l\'ai remis directement au chauffeur','I gave it directly to the driver'))+'</span></span></button>'
+    + '<div id="tip-err" style="color:#ef4444;font-size:12px;min-height:16px;margin:2px 0 6px"></div>'
+    + '<button type="button" onclick="document.getElementById(\'tip-overlay\').remove()" style="width:100%;background:transparent;border:none;color:var(--muted);font-size:13px;padding:8px;cursor:pointer">'+E(gphT('Annuler','Cancel'))+'</button>'
     + '</div>';
   document.body.appendChild(ov);
+  ov.onclick=function(e){ if(e.target===ov) ov.remove(); };
+  // Le bouton « Par carte » n'apparaît que si le service de paiement prend les pourboires.
+  clPourboireCartePossible().then(function(ok){ var b=document.getElementById('tip-carte'); if(b && ok) b.style.display='flex'; }).catch(function(){});
 };
-window.clPourboireValider = async function(id, montant){
-  montant = parseInt(montant)||0;
-  if(montant<=0 || montant>200){ showToast('Montant invalide', true); return; }
+// Choix du montant : un des trois boutons, ou le champ « Autre montant ».
+window.clPourboireMontant = function(v){
+  var champ=document.getElementById('tip-custom'), val=document.getElementById('tip-val'); if(!val) return;
+  if(v>0){ val.value=v; if(champ) champ.value=''; }
+  else { val.value = Math.round(parseFloat(String((champ&&champ.value)||'').replace(',','.'))||0); }
+  var choisi = (champ && champ.value) ? 0 : (parseInt(val.value)||0);
+  document.querySelectorAll('#tip-montants button').forEach(function(b){ b.style.borderColor = (parseInt(b.dataset.v)===choisi) ? 'var(--gold)' : 'var(--border2)'; });
+  var e=document.getElementById('tip-err'); if(e) e.textContent='';
+};
+window.clPourboireValider = async function(id, mode){
+  var montant = parseInt((document.getElementById('tip-val')||{}).value)||0;
+  var err = document.getElementById('tip-err');
+  if(montant<=0 || montant>200){ if(err) err.textContent=gphT('Choisissez un montant entre 1 et 200 €.','Choose an amount between 1 and 200 €.'); else showToast('Montant invalide', true); return; }
   var c = (D.courses||[]).find(function(x){return x._id===id;}) || {};
+  // 1) PAR CARTE : Stripe débite la carte ; le pourboire n'est inscrit qu'une fois le paiement confirmé.
+  if(mode==='carte'){
+    var b=document.getElementById('tip-carte'); if(b){ b.disabled=true; b.style.opacity='.6'; }
+    var r = null;
+    try { r = await stripeApi('/pourboire', { courseId:id, montant:montant }); } catch(e){ r = null; }
+    if(!r || !r.url){
+      if(b){ b.disabled=false; b.style.opacity='1'; }
+      if(err) err.textContent = (r && r.error) ? String(r.error) : gphT('Paiement par carte indisponible pour le moment.','Card payment is unavailable right now.');
+      return;
+    }
+    var ov0=document.getElementById('tip-overlay'); if(ov0) ov0.remove();
+    showToast(gphT('Ouverture du paiement sécurisé…','Opening secure payment…'));
+    try { stripeOuvrir(r.url); } catch(e){ try { window.location.href = r.url; } catch(e2){} }
+    return;
+  }
+  // 2) EN ESPÈCES : simple déclaration, rien n'est débité.
   var ov=document.getElementById('tip-overlay'); if(ov) ov.remove();
   try { var t=clTips(); t[id]=montant; localStorage.setItem('mobilea_tips', JSON.stringify(t)); } catch(e){}
   c.pourboireClient = montant;
-  try { await fbPush('messages', _msgClientVersSupport({ type:'pourboire', courseId:id, ref:c.ref||'', client:SESSION.name, chauffeur:c.chauffeur||'', montant:montant, to:'staff', createdAt:new Date().toISOString(), lu:false }, '💛 Pourboire de '+montant+' € pour '+(c.chauffeur||'le chauffeur')+(c.ref?' ('+c.ref+')':''))); } catch(e){}
-  try { await sendPushNotification('💛 Pourboire client', (SESSION.name||'Client')+' laisse '+montant+'€ pour '+(c.chauffeur||'le chauffeur')+(c.ref?' ('+c.ref+')':''), null, null, { key:'role', value:'staff' }); } catch(e){}
-  showToast('💛 Merci ! Votre pourboire de '+montant+'€ a été transmis.');
+  try { await fbPush('messages', _msgClientVersSupport({ type:'pourboire', mode:'especes', courseId:id, ref:c.ref||'', client:SESSION.name, chauffeur:c.chauffeur||'', montant:montant, to:'staff', createdAt:new Date().toISOString(), lu:false }, '💛 Pourboire de '+montant+' € remis en espèces à '+(c.chauffeur||'le chauffeur')+(c.ref?' ('+c.ref+')':''))); } catch(e){}
+  try { await sendPushNotification('💛 Pourboire en espèces', (SESSION.name||'Client')+' indique avoir remis '+montant+' € en espèces à '+(c.chauffeur||'le chauffeur')+(c.ref?' ('+c.ref+')':''), null, null, { key:'role', value:'staff' }); } catch(e){}
+  showToast(gphT('💛 Merci ! Votre pourboire de '+montant+' € en espèces est noté.','💛 Thank you! Your '+montant+' € cash tip has been recorded.'));
   try { renderClientPortal(); } catch(e){}
 };
 
@@ -1528,7 +1583,7 @@ window.openClientCourseDetail = function(courseId) {
       </div>`:''}
 
       ${(drvInfo && drvInfo.masque)?`<div style="margin-top:16px;padding:14px;background:#f7f7f8;border-radius:12px;font-size:13px;color:#555;line-height:1.5">
-        <div style="font-size:12px;color:#999;margin-bottom:6px;font-weight:600">VOTRE CHAUFFEUR</div>✅ Chauffeur assigné. Son nom, sa plaque et son téléphone s'afficheront dès qu'il sera en route vers vous.</div>`
+        <div style="font-size:12px;color:#999;margin-bottom:6px;font-weight:600">VOTRE CHAUFFEUR</div>✅ Chauffeur assigné. ${drvInfo.chat ? 'Il a accepté votre course : vous pouvez déjà lui écrire. ' : ''}Son nom, sa plaque et son téléphone s'afficheront dès qu'il sera en route vers vous.${drvInfo.chat ? `<div style="margin-top:10px"><button onclick="document.getElementById('client-course-detail-ov').remove();openDriverChatFromClient('drv_${drvInfo.id}','Votre chauffeur')" style="background:#b8860b;border:none;border-radius:10px;padding:10px 14px;color:#fff;font-weight:700;font-size:13px;cursor:pointer">💬 Écrire au chauffeur</button></div>` : ''}</div>`
       : drvInfo?`<div style="margin-top:16px;padding:14px;background:#f7f7f8;border-radius:12px">
         <div style="font-size:12px;color:#999;margin-bottom:8px;font-weight:600">VOTRE CHAUFFEUR</div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
@@ -1897,7 +1952,11 @@ window.clGPVers = function (i) {
 function gphChauffeur(c) {
   var d = null; try { d = getDriverContactInfo(c); } catch (e) {}
   if (!d) return '';
-  if (d.masque) return '<div class="gph-msg"><b>' + E(gphT('Chauffeur attribué.', 'Driver assigned.')) + '</b> ' + E(gphT('Son nom, sa plaque et son téléphone s\'affichent dès qu\'il est en route vers vous.', 'Name, plate and phone number appear as soon as the driver is on the way.')) + '</div>';
+  if (d.masque) return '<div class="gph-msg"><b>' + E(gphT('Chauffeur attribué.', 'Driver assigned.')) + '</b> '
+    + (d.chat ? E(gphT('Il a accepté votre course : vous pouvez déjà lui écrire. ', 'Your driver has accepted the ride: you can already message them. ')) : '')
+    + E(gphT('Son nom, sa plaque et son téléphone s\'affichent dès qu\'il est en route vers vous.', 'Name, plate and phone number appear as soon as the driver is on the way.'))
+    + (d.chat ? '<div style="margin-top:10px"><button type="button" id="gph-ecrire" onclick="openDriverChatFromClient(\'drv_' + JA(d.id) + '\',\'' + JA(gphT('Votre chauffeur', 'Your driver')) + '\')" style="display:inline-flex;align-items:center;gap:8px;background:#101828;color:#fff;border:none;border-radius:12px;padding:10px 14px;font-weight:700;font-size:14px;cursor:pointer;font-family:inherit">' + gphI('bulle', 18) + E(gphT('Écrire au chauffeur', 'Message the driver')) + '</button></div>' : '')
+    + '</div>';
   var nom = String(d.name || '').trim(); if (!nom) return '';
   var ini = nom.split(/\s+/).map(function (x) { return x.charAt(0); }).join('').slice(0, 2).toUpperCase();
   var veh = ((d.marque || '') + (d.modele ? ' ' + d.modele : '') + (d.couleur ? ' · ' + d.couleur : '')).trim();

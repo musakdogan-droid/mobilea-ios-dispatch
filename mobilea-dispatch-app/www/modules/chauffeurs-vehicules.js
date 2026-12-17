@@ -7,6 +7,11 @@ function renderChauffeurs() {
   // Bouton "Ajouter chauffeur" : visible pour admin, ou dispatch autorisé
   const btnAdd = document.getElementById('btn-add-chauffeur');
   if(btnAdd) btnAdd.style.display = (SESSION.role==='admin' || (SESSION.role==='dispatch' && SESSION.canAddDrivers)) ? '' : 'none';
+  // Notes des clients (admin) : chargées une première fois à l'ouverture de la page, puis réaffichage.
+  try {
+    const btnNotes = document.getElementById('btn-notes-ch'); if(btnNotes) btnNotes.style.display = (SESSION.role==='admin') ? '' : 'none';
+    if(SESSION.role==='admin' && !NCH.le && !NCH.enCours) nchCharger().then(function(){ try { const p=document.getElementById('page-chauffeurs'); if(p && p.classList.contains('on') && NCH.notes.length) renderChauffeurs(); } catch(e){} });
+  } catch(e){}
   const q=(document.getElementById('ch-q')?.value||'').toLowerCase();
   const s=document.getElementById('ch-s')?.value||'';
   const showArchived = (s === 'archived');
@@ -40,7 +45,7 @@ function renderChauffeurs() {
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:7px;padding-top:10px;border-top:1px solid var(--border);margin-bottom:10px">
         <div style="text-align:center"><div class="text-gold fw7 ff-syne" style="font-size:15px">${courses.length}</div><div style="font-size:10px;color:var(--muted)">Courses</div></div>
         <div style="text-align:center"><div class="text-gold fw7 ff-syne" style="font-size:15px">${ca.toFixed(0)}€</div><div style="font-size:10px;color:var(--muted)">CA TTC</div></div>
-        
+        ${(typeof nchCarteHtml === 'function') ? nchCarteHtml(c) : ''}
       </div>
       <div class="prog"><div class="prog-fill" style="width:${Math.min(100,(courses.length/Math.max(1,D.courses.length))*100).toFixed(0)}%;background:linear-gradient(90deg,var(--gold),var(--orange))"></div></div>
       <div class="ic-foot" onclick="event.stopPropagation()">
@@ -336,3 +341,242 @@ function renderSoustraitants() {
 }
 window.renderSoustraitants = renderSoustraitants;
 
+// ═══════════════════════════════════════════════════════════════════════════
+//  NOTES DES CHAUFFEURS (16/12/2026, demande de Mustafa)
+//  Le client note son chauffeur de 1 à 5 étoiles après un transfert terminé. Jusqu'ici la note partait
+//  seulement dans la messagerie du dispatch et n'était affichée nulle part.
+//   - LE CHAUFFEUR voit sa NOTE GLOBALE (moyenne + nombre d'avis), jamais le détail par transfert.
+//   - L'ADMIN voit le détail : chaque note, transfert par transfert, et la note globale de chaque chauffeur
+//     (page Chauffeurs → « Notes des clients », carte de chaque chauffeur, fiche de chaque transfert).
+//  Fonctionnement : l'application de l'admin ou du dispatch relit les notes reçues (messages
+//  « note_chauffeur »), vérifie chacune (transfert terminé, bien celui de ce client, un seul avis par
+//  transfert : le dernier), les range dans « notes_chauffeurs » et tient à jour la note globale de chaque
+//  chauffeur dans « chauffeur_notes » — la seule chose que le chauffeur peut lire. Un client ne peut donc
+//  pas écrire lui-même une note globale, et un chauffeur ne peut pas lire qui l'a noté.
+// ═══════════════════════════════════════════════════════════════════════════
+const NCH = { notes: [], parCh: {}, le: 0, enCours: null, sansBase: false, _c: {}, ma: undefined, maLe: 0, filtre: '' };
+const NCH_FINI = ['terminee', 'facturee', 'payee'];
+function nchStaff() { try { return !!SESSION && (SESSION.role === 'admin' || SESSION.role === 'dispatch'); } catch (e) { return false; } }
+function nchAdmin() { try { return !!SESSION && SESSION.role === 'admin'; } catch (e) { return false; } }
+function nchTemps(x) { const t = new Date(x || '').getTime(); return isNaN(t) ? 0 : t; }
+function nchCleSure(k) { return typeof k === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(k); }
+function nchVirgule(n) { return String(Math.round((parseFloat(n) || 0) * 10) / 10).replace('.', ','); }
+function nchEtoiles(n) { n = Math.max(0, Math.min(5, Math.floor((parseFloat(n) || 0) + 0.25))); return '★★★★★'.slice(0, n) + '☆☆☆☆☆'.slice(0, 5 - n); }
+async function nchEcrire(methode, chemin, data) {
+  try {
+    const tok = await getAuthToken();
+    const r = await fetch(FB_URL + '/' + chemin + '.json' + authParam(tok), { method: methode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+    return r.ok;
+  } catch (e) { return false; }
+}
+// Notes reçues par la messagerie, rangées par transfert, la plus récente d'abord.
+function nchDepuisMessages() {
+  const par = {};
+  (D.messages || []).forEach(function (m) {
+    if (!m || m.type !== 'note_chauffeur' || !m.courseId || !nchCleSure(String(m.courseId))) return;
+    const n = parseInt(m.note, 10); if (!(n >= 1 && n <= 5)) return;
+    const t = nchTemps(m.createdAt || m.at);
+    (par[m.courseId] = par[m.courseId] || []).push({ courseId: String(m.courseId), note: n, commentaire: String(m.commentaire || '').slice(0, 300), client: String(m.client || m.fromName || '').slice(0, 120),
+      clientUid: String(m.from || ''), clientNom: String(m.clientName || ''), chauffeurNom: String(m.chauffeur || ''), le: m.createdAt || m.at || '', _t: t });
+  });
+  Object.keys(par).forEach(function (k) { par[k].sort(function (a, b) { return b._t - a._t; }); });
+  return par;
+}
+async function nchCourse(id) {
+  const c = (D.courses || []).find(function (x) { return x._id === id; });
+  if (c) return c;
+  if (NCH._c[id] !== undefined) return NCH._c[id];
+  let x = await fbLireNoeud('courses/' + id);
+  if (!x) x = await fbLireNoeud('courses_archive/' + id);
+  NCH._c[id] = (x && typeof x === 'object') ? Object.assign({ _id: id }, x) : null;
+  return NCH._c[id];
+}
+// Une note compte si le transfert est terminé, a un chauffeur, et appartient bien au client qui note.
+function nchValide(n, c) {
+  if (!c || NCH_FINI.indexOf(c.statut) < 0 || !c.chauffeur) return false;
+  const u = n.clientUid;
+  if (u && (u === c.createdByUid || u === c.clientDemandeurUid || u === c.partenaireUid)) return true;
+  const soc = String(c.client || '').trim().toLowerCase();
+  return !!soc && (String(n.clientNom || '').trim().toLowerCase() === soc || String(n.client || '').trim().toLowerCase() === soc);
+}
+function nchChauffeurDe(c) {
+  let f = c.chauffeurId ? (D.chauffeurs || []).find(function (x) { return x._id === c.chauffeurId; }) : null;
+  if (!f) f = (D.chauffeurs || []).find(function (x) { return ((x.prenom || '') + (x.nom ? ' ' + x.nom : '')) === c.chauffeur; }) || null;
+  return { id: (f && f._id) || c.chauffeurId || '', uid: (f && f.uid) || c.chauffeurUid || '', nom: String(c.chauffeur || '') };
+}
+// Admin / dispatch : relit, vérifie, range, et met à jour les notes globales.
+async function nchCharger(force) {
+  if (!nchStaff()) return NCH;
+  if (NCH.enCours) return NCH.enCours;
+  if (!force && NCH.le && Date.now() - NCH.le < 120000) return NCH;
+  NCH.enCours = (async function () {
+    try {
+      // 1) Notes déjà rangées dans la base (elles restent même si la messagerie est nettoyée un jour).
+      let base = await fbLireNoeud('notes_chauffeurs');
+      NCH.sansBase = (base === undefined);          // lecture refusée : règles Firebase pas encore publiées
+      base = (base && typeof base === 'object') ? base : {};
+      // 2) Notes reçues par la messagerie : nouvelles ou plus récentes → vérifiées puis rangées.
+      const recues = nchDepuisMessages();
+      for (const id of Object.keys(recues)) {
+        const b = base[id];
+        if (b && nchTemps(b.le) >= recues[id][0]._t) continue;      // rien de plus récent que ce qui est rangé
+        const c = await nchCourse(id);
+        // la plus récente des notes VALABLES (un autre compte ne peut pas écraser l'avis du vrai client)
+        const n = recues[id].find(function (x) { return nchValide(x, c) && (!b || x._t > nchTemps(b.le)); });
+        if (!n) continue;
+        const ch = nchChauffeurDe(c);
+        const fiche = { note: n.note, commentaire: n.commentaire, client: n.client || String(c.client || ''), clientUid: n.clientUid, chauffeur: ch.nom, chauffeurId: ch.id, chauffeurUid: ch.uid,
+          ref: String(c.ref || ''), depart: String(c.depart || c.lieu || '').slice(0, 200), arrivee: String(c.arrivee || '').slice(0, 200), datetime: c.datetime || '', le: n.le || new Date().toISOString() };
+        base[id] = fiche;
+        if (!NCH.sansBase) await nchEcrire('PUT', 'notes_chauffeurs/' + id, fiche);
+      }
+      // 3) Liste détaillée et note globale par chauffeur.
+      const notes = Object.keys(base).map(function (id) { return Object.assign({ courseId: id }, base[id]); }).filter(function (x) { return x && x.note >= 1 && x.note <= 5; });
+      notes.sort(function (a, b) { return nchTemps(b.le) - nchTemps(a.le); });
+      const par = {};
+      notes.forEach(function (x) {
+        const k = x.chauffeurId || x.chauffeurUid || ('nom:' + x.chauffeur);
+        const g = par[k] || (par[k] = { cle: k, id: x.chauffeurId || '', uid: x.chauffeurUid || '', nom: x.chauffeur || '', somme: 0, nb: 0 });
+        g.somme += x.note; g.nb++; if (!g.uid && x.chauffeurUid) g.uid = x.chauffeurUid;
+      });
+      Object.keys(par).forEach(function (k) { par[k].moyenne = Math.round(par[k].somme / par[k].nb * 10) / 10; });
+      NCH.notes = notes; NCH.parCh = par; NCH.le = Date.now();
+      // 4) Note globale lisible par chaque chauffeur : écrite seulement quand elle a changé.
+      if (!NCH.sansBase) {
+        let glob = await fbLireNoeud('chauffeur_notes'); glob = (glob && typeof glob === 'object') ? glob : {};
+        const parUid = {};
+        Object.keys(par).forEach(function (k) { const g = par[k]; if (!nchCleSure(g.uid)) return; const o = parUid[g.uid] || (parUid[g.uid] = { somme: 0, nb: 0 }); o.somme += g.somme; o.nb += g.nb; });
+        for (const uid of Object.keys(parUid)) {
+          const o = parUid[uid], moy = Math.round(o.somme / o.nb * 10) / 10, a = glob[uid];
+          if (a && a.nb === o.nb && a.moyenne === moy) continue;
+          await nchEcrire('PUT', 'chauffeur_notes/' + uid, { moyenne: moy, nb: o.nb, maj: new Date().toISOString() });
+        }
+      }
+    } catch (e) {}
+    NCH.enCours = null;
+    return NCH;
+  })();
+  return NCH.enCours;
+}
+window.nchCharger = nchCharger;
+// Note globale d'une fiche chauffeur (admin).
+function nchPour(fiche) {
+  if (!fiche) return null;
+  const nom = (fiche.prenom || '') + (fiche.nom ? ' ' + fiche.nom : '');
+  return NCH.parCh[fiche._id] || (fiche.uid && NCH.parCh[fiche.uid]) || NCH.parCh['nom:' + nom] || null;
+}
+// Case « Note » de la carte d'un chauffeur (page Chauffeurs, admin seulement).
+function nchCarteHtml(fiche) {
+  if (!nchAdmin()) return '';
+  const g = nchPour(fiche);
+  if (!g) return '<div style="text-align:center"><div class="fw7 ff-syne" style="font-size:15px;color:var(--muted)">—</div><div style="font-size:10px;color:var(--muted)">Note clients</div></div>';
+  return '<div style="text-align:center;cursor:pointer" title="Voir les notes" onclick="event.stopPropagation();nchOuvrir(\'' + String(fiche._id).replace(/[^A-Za-z0-9_-]/g, '') + '\')">'
+    + '<div class="text-gold fw7 ff-syne" style="font-size:15px">★ ' + nchVirgule(g.moyenne) + '</div><div style="font-size:10px;color:var(--muted)">' + g.nb + ' avis</div></div>';
+}
+window.nchCarteHtml = nchCarteHtml;
+// Fenêtre « Notes des clients » (admin) : note globale par chauffeur + détail transfert par transfert.
+// ficheId (facultatif) : ouvre directement sur les notes de ce chauffeur.
+window.nchOuvrir = async function (ficheId) {
+  if (!nchAdmin()) { showToast('Réservé à l\'administrateur', true); return; }
+  NCH.filtre = '';
+  nchDessiner(true);
+  await nchCharger(true);
+  if (ficheId) { const g = nchPour((D.chauffeurs || []).find(function (x) { return x._id === ficheId; })); NCH.filtre = g ? g.cle : ''; }
+  nchDessiner(false);
+};
+window.nchFiltrerN = function (i) { const g = (NCH._ordre || [])[i]; NCH.filtre = (g && NCH.filtre !== g.cle) ? g.cle : ''; nchDessiner(false); };
+function nchDessiner(attente) {
+  let ov = document.getElementById('nch-ov');
+  if (!ov) {
+    ov = document.createElement('div'); ov.id = 'nch-ov';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:999990;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:14px';
+    ov.addEventListener('click', function (e) { if (e.target === ov) ov.remove(); });
+    document.body.appendChild(ov);
+  }
+  const th = 'text-align:left;padding:8px 10px;font-size:11px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:.4px;border-bottom:1px solid #e5e7eb;white-space:nowrap';
+  const td = 'padding:9px 10px;font-size:13px;color:#111;border-bottom:1px solid #f1f3f5;vertical-align:top';
+  let h = '<div style="background:#fff;color:#111;border-radius:16px;width:100%;max-width:940px;max-height:92vh;display:flex;flex-direction:column;overflow:hidden">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:16px 20px;border-bottom:1px solid #e5e7eb">'
+    + '<div style="font-size:18px;font-weight:800">⭐ Notes des clients</div>'
+    + '<button onclick="document.getElementById(\'nch-ov\').remove()" aria-label="Fermer" style="background:#f1f3f5;border:none;border-radius:50%;width:36px;height:36px;font-size:16px;cursor:pointer">✕</button></div>'
+    + '<div style="padding:16px 20px;overflow-y:auto">';
+  if (attente) { ov.innerHTML = h + '<div style="padding:30px;text-align:center;color:#6b7280">Chargement…</div></div></div>'; return; }
+  if (NCH.sansBase) h += '<div id="nch-avert" style="background:#fff8ed;border:1px solid #f0c674;border-radius:10px;padding:10px 12px;font-size:12px;color:#92400e;margin-bottom:14px;line-height:1.45">Les notes sont lues dans la messagerie. Pour que chaque chauffeur voie sa note globale, les deux règles Firebase « notes_chauffeurs » et « chauffeur_notes » doivent être publiées.</div>';
+  const groupes = Object.keys(NCH.parCh).map(function (k) { return NCH.parCh[k]; }).sort(function (a, b) { return b.nb - a.nb || b.moyenne - a.moyenne; });
+  NCH._ordre = groupes;
+  if (!NCH.notes.length) { ov.innerHTML = h + '<div style="padding:30px;text-align:center;color:#6b7280">Aucune note reçue pour l\'instant.<br><span style="font-size:12px">Un client peut noter son chauffeur depuis son espace, une fois le transfert terminé.</span></div></div></div>'; return; }
+  const total = NCH.notes.reduce(function (s, x) { return s + x.note; }, 0);
+  h += '<div style="font-size:13px;color:#374151;margin-bottom:12px">Note moyenne de tous les chauffeurs : <b style="color:#b8860b">★ ' + nchVirgule(total / NCH.notes.length) + ' / 5</b> sur ' + NCH.notes.length + ' avis.</div>';
+  h += '<div style="font-size:12px;font-weight:800;color:#111;margin:4px 0 6px">Note globale par chauffeur</div>'
+    + '<div style="overflow-x:auto;border:1px solid #e5e7eb;border-radius:10px;margin-bottom:18px"><table id="nch-glob" style="width:100%;border-collapse:collapse"><thead><tr><th style="' + th + '">Chauffeur</th><th style="' + th + '">Note globale</th><th style="' + th + '">Avis</th><th style="' + th + '"></th></tr></thead><tbody>'
+    + groupes.map(function (g, i) {
+      const actif = NCH.filtre === g.cle;
+      return '<tr style="' + (actif ? 'background:#fffbeb' : '') + '"><td style="' + td + ';font-weight:700">' + E(g.nom || '—') + '</td><td style="' + td + '"><span style="color:#b8860b;letter-spacing:1px">' + nchEtoiles(g.moyenne) + '</span> <b>' + nchVirgule(g.moyenne) + '</b> / 5</td><td style="' + td + '">' + g.nb + '</td>'
+        + '<td style="' + td + ';text-align:right"><button onclick="nchFiltrerN(' + i + ')" style="background:' + (actif ? '#111' : '#f1f3f5') + ';color:' + (actif ? '#fff' : '#111') + ';border:none;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer">' + (actif ? 'Voir tous' : 'Ses notes') + '</button></td></tr>';
+    }).join('') + '</tbody></table></div>';
+  const liste = NCH.filtre ? NCH.notes.filter(function (x) { return (x.chauffeurId || x.chauffeurUid || ('nom:' + x.chauffeur)) === NCH.filtre; }) : NCH.notes;
+  const gf = NCH.filtre ? NCH.parCh[NCH.filtre] : null;
+  h += '<div style="font-size:12px;font-weight:800;color:#111;margin:4px 0 6px">Détail par transfert' + (gf ? ' — ' + E(gf.nom) : '') + ' (' + liste.length + ')</div>'
+    + '<div style="overflow-x:auto;border:1px solid #e5e7eb;border-radius:10px"><table id="nch-detail" style="width:100%;border-collapse:collapse"><thead><tr><th style="' + th + '">Noté le</th><th style="' + th + '">Transfert</th><th style="' + th + '">Client</th><th style="' + th + '">Chauffeur</th><th style="' + th + '">Note</th><th style="' + th + '">Commentaire</th></tr></thead><tbody>'
+    + liste.map(function (x) {
+      const enMem = (D.courses || []).some(function (c) { return c._id === x.courseId; });
+      const trajet = E(x.depart || '') + (x.arrivee ? ' → ' + E(x.arrivee) : '');
+      return '<tr><td style="' + td + ';white-space:nowrap">' + (nchTemps(x.le) ? fdt(x.le) : '—') + '</td>'
+        + '<td style="' + td + '">' + (enMem ? '<a href="#" onclick="event.preventDefault();document.getElementById(\'nch-ov\').remove();viewCourseDetail(\'' + String(x.courseId).replace(/[^A-Za-z0-9_-]/g, '') + '\')" style="color:#2563eb;font-weight:700;text-decoration:none">' + E(x.ref || 'Voir') + '</a>' : '<b>' + E(x.ref || '') + '</b>')
+        + (nchTemps(x.datetime) ? ' <span style="color:#6b7280">· ' + fdt(x.datetime) + '</span>' : '') + '<div style="font-size:12px;color:#6b7280">' + trajet + '</div></td>'
+        + '<td style="' + td + '">' + E(x.client || '') + '</td><td style="' + td + '">' + E(x.chauffeur || '') + '</td>'
+        + '<td style="' + td + ';white-space:nowrap"><span style="color:#b8860b;letter-spacing:1px">' + nchEtoiles(x.note) + '</span> <b>' + x.note + '</b>/5</td>'
+        + '<td style="' + td + ';max-width:260px">' + (x.commentaire ? E(x.commentaire) : '<span style="color:#9ca3af">—</span>') + '</td></tr>';
+    }).join('') + '</tbody></table></div>';
+  ov.innerHTML = h + '</div></div>';
+}
+// Fiche d'un transfert (admin) : la note laissée par le client. Fiche (admin + dispatch) : les pourboires.
+function nchCourseHtml(c) {
+  if (!c) return '';
+  let h = '';
+  const ligne = 'font-size:13px;color:#1a1a1a;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid #ececec';
+  try {
+    if (nchAdmin()) {
+      let n = (NCH.notes || []).find(function (x) { return x.courseId === c._id; });
+      if (!n) { n = (nchDepuisMessages()[c._id] || []).find(function (x) { return nchValide(x, c); }); }
+      if (n) h += '<div id="cd-note-client" style="' + ligne + '">⭐ Note du client : <span style="color:#b8860b;letter-spacing:1px">' + nchEtoiles(n.note) + '</span> <strong>' + n.note + '/5</strong>'
+        + (n.commentaire ? ' — « ' + E(n.commentaire) + ' »' : '') + (n.client ? ' <span style="color:#6b7280">· ' + E(n.client) + '</span>' : '') + (nchTemps(n.le) ? ' <span style="color:#6b7280">· ' + fdt(n.le) + '</span>' : '') + '</div>';
+    }
+    if (nchStaff()) {
+      const carte = parseFloat(c.pourboireCarte) || 0;
+      if (carte > 0) h += '<div id="cd-pourboire-carte" style="' + ligne + '">💛 Pourboire payé par carte : <strong>' + nchVirgule(carte) + ' €</strong>' + (nchTemps(c.pourboireCarteLe) ? ' <span style="color:#6b7280">· ' + fdt(c.pourboireCarteLe) + '</span>' : '') + ' <span style="color:#b45309">— à reverser à ' + E(c.chauffeur || 'au chauffeur') + '</span></div>';
+      let esp = null;
+      (D.messages || []).forEach(function (m) { if (m && m.type === 'pourboire' && m.courseId === c._id && m.mode !== 'carte' && (!esp || nchTemps(m.createdAt || m.at) >= nchTemps(esp.createdAt || esp.at))) esp = m; });
+      if (esp && parseFloat(esp.montant) > 0) h += '<div id="cd-pourboire-especes" style="' + ligne + '">💛 Pourboire ' + (esp.mode === 'especes' ? 'en espèces ' : '') + 'déclaré par le client : <strong>' + nchVirgule(esp.montant) + ' €</strong>' + (esp.mode === 'especes' ? ' <span style="color:#6b7280">· remis directement au chauffeur</span>' : '') + '</div>';
+    }
+  } catch (e) {}
+  return h;
+}
+window.nchCourseHtml = nchCourseHtml;
+// LE CHAUFFEUR : sa note globale seulement (lue dans « chauffeur_notes/<son identifiant> »).
+async function nchMaNote() {
+  try {
+    if (!SESSION || SESSION.role !== 'chauffeur') return;
+    const el = document.getElementById('mc-note'); if (!el) return;
+    if (!NCH.maLe || Date.now() - NCH.maLe > 300000) {
+      NCH.maLe = Date.now();
+      let uid = '';
+      try { uid = (window.fbAuth && window.fbAuth.currentUser && window.fbAuth.currentUser.uid) || SESSION.uid || ''; } catch (e) { uid = SESSION.uid || ''; }
+      if (nchCleSure(uid)) { const g = await fbLireNoeud('chauffeur_notes/' + uid); if (g !== undefined) NCH.ma = g; }
+    }
+    const g = NCH.ma;
+    if (g && g.nb > 0 && g.moyenne > 0) {
+      el.innerHTML = '<span style="color:#d39e00;font-size:14px">★</span><b style="font-size:13px">' + nchVirgule(g.moyenne) + '</b><span>/ 5</span><span style="font-weight:600;color:#8a6d1a">· ' + parseInt(g.nb, 10) + ' avis client' + (g.nb > 1 ? 's' : '') + '</span>';
+      el.style.display = 'inline-flex';
+    } else { el.style.display = 'none'; }
+  } catch (e) {}
+}
+window.nchMaNote = nchMaNote;
+// Mise à jour discrète pour l'admin et le dispatch : peu après l'ouverture, puis toutes les 10 minutes.
+function nchAuto() {
+  try {
+    if (!nchStaff() || navigator.onLine === false) return;
+    nchCharger().then(function () { try { const p = document.getElementById('page-chauffeurs'); if (p && p.classList.contains('on') && nchAdmin()) renderChauffeurs(); } catch (e) {} });
+  } catch (e) {}
+}
+try { setTimeout(nchAuto, 25000); setInterval(nchAuto, 600000); } catch (e) {}
