@@ -901,7 +901,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-17-c20';
+const APP_JEU = '2026-12-17-c21';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -9506,10 +9506,12 @@ function gcStyle() {
     'html.gc-mode [data-p="messagerie"],html.gc-mode [data-p="clientcartes"],html.gc-mode [data-p="clientprofil"]{display:none!important}',
     'html.gc-mode #page-clientportal button[onclick^="gp(\'messagerie\'"]{display:none!important}',
     cache + '{display:none!important}',
-    'html.gc-mode #cb-prix-wrap,html.gc-mode #cb-prix-estimate,html.gc-mode #cb-prix-detail,html.gc-mode #cb-recap-prix,html.gc-mode #cb-final-prix,html.gc-mode #cb-paiement-wrap,html.gc-mode #cb-promo,html.gc-mode #cb-promo-res{display:none!important}',
+    'html.gc-mode:not(.gc-prix) #cb-prix-estimate,html.gc-mode:not(.gc-prix) #cb-prix-detail,html.gc-mode:not(.gc-prix) #cb-recap-prix{display:none!important}',
+    'html.gc-mode #cb-prix-wrap,html.gc-mode #cb-final-prix,html.gc-mode #cb-paiement-wrap,html.gc-mode #cb-promo,html.gc-mode #cb-promo-res{display:none!important}',
     'html.gc-mode #cl-tab-signup{display:none!important}',
     // c17 : les cartes véhicule affichaient les tarifs publics MOBILEA au client d'un gérant (prix qui ne sont pas les siens).
-    'html.gc-mode [id^="veh-"][id$="-prix"]{display:none!important}'
+    // 17/12/2026 : avec les tarifs de son gérant (classe gc-prix), le client voit les prix de SON gérant.
+    'html.gc-mode:not(.gc-prix) [id^="veh-"][id$="-prix"]{display:none!important}'
   ].join('\n');
   (document.head || document.body).appendChild(st);
 }
