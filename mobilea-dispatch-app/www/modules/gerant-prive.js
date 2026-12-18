@@ -1435,13 +1435,16 @@ window.gclListe = function() {
 // ═══════════════════════════════════════════════════════════════════════════
 const GC_PAGE = 'https://app.mobilea-app.com/espace-client.html';
 function gcCle(clientId) { const u = gUid(); return (u && clientId) ? u + '_' + clientId : ''; }
-function gcLien() { const soc = (SESSION && SESSION.socNom || '').trim(); return GC_PAGE + (soc ? '?s=' + encodeURIComponent(soc) : ''); }
+// Black Limousine : ses clients se connectent à son adresse, sans paramètre (18/12/2026).
+function gcLien() { const soc = (SESSION && SESSION.socNom || '').trim(); try { if (typeof blContexte === 'function' && blContexte()) return BL_SITE + '/'; } catch (e) {} return GC_PAGE + (soc ? '?s=' + encodeURIComponent(soc) : ''); }
 function gcAcces(clientId) { return (GP.acces || []).filter(function(a){ return a.clientId === clientId; }); }
 function gcClientAAcces(clientId) { return !!clientId && gcAcces(clientId).length > 0; }
 window.gcLien = gcLien;
 
 // Invitation : e-mail « choisir mon mot de passe » qui ramène sur l'espace client.
 async function gcEnvoyerInvitation(auth, email) {
+  // Black Limousine : l'invitation part de Black Limousine (service des comptes) ; sinon envoi habituel ci-dessous.
+  try { if (typeof mdpEnvoyerMarque === 'function' && await mdpEnvoyerMarque(email, 'invitation')) return; } catch (e) {}
   try { auth.languageCode = 'fr'; } catch (e) {}
   try { await auth.sendPasswordResetEmail(email, { url: gcLien(), handleCodeInApp: true }); }
   catch (e) {
@@ -1844,6 +1847,8 @@ window.gcPrixAfficher = gcPrixAfficher;
 
 // ═══ LIEN DE SUIVI PASSAGER (sans compte) ═══════════════════════════════════
 const GS_PAGE = 'https://app.mobilea-app.com/suivi.html';
+// Lien de suivi passager : à l'adresse Black Limousine quand on agit pour elle (18/12/2026).
+function gsPage() { try { if (typeof siteBase === 'function') return siteBase() + '/suivi.html'; } catch (e) {} return GS_PAGE; }
 function gsJeton() {
   const a = new Uint8Array(18); crypto.getRandomValues(a);
   return Array.from(a).map(function(x){ return 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'[x % 57]; }).join('');
@@ -1858,7 +1863,7 @@ window.gaSuivi = async function(id) {
     if (!enregistre) { showToast('Lien non enregistré (connexion ou droits) — réessayez', true); return; }
     c.suiviToken = jeton;
   }
-  const lien = GS_PAGE + '#' + jeton;
+  const lien = gsPage() + '#' + jeton;
   const soc = (SESSION.socNom || 'MOBILEA').trim();
   const msg = soc + ' : suivez votre chauffeur en direct ici ' + lien;
   const pass = (c.passagers && c.passagers[0]) || {};
@@ -1887,7 +1892,7 @@ window.mobSuivi = async function(id) {
     if (!ok) { showToast('Lien non enregistré (connexion ou droits) — réessayez', true); return; }
     c.suiviToken = jeton;
   }
-  const lien = GS_PAGE + '#' + jeton;
+  const lien = gsPage() + '#' + jeton;
   let soc = 'MOBILEA';
   try { if (typeof estMarqueBL === 'function' && estMarqueBL()) soc = 'Black Limousine'; } catch (e) {}
   const msg = soc + ' : suivez votre chauffeur en direct ici ' + lien;

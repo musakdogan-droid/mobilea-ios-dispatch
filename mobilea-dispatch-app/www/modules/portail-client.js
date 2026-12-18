@@ -437,6 +437,8 @@ function clJetonSuivi() {
 }
 window.clJetonSuivi = clJetonSuivi;
 var CL_SUIVI_PAGE = 'https://app.mobilea-app.com/suivi.html';
+// Client du gérant Black Limousine : lien de suivi à l'adresse Black Limousine (18/12/2026).
+function clSuiviPage() { try { if (typeof siteBase === 'function') return siteBase() + '/suivi.html'; } catch (e) {} return CL_SUIVI_PAGE; }
 
 // Suivi (16/12/2026, demande de Mustafa) : le client ou le partenaire envoie à son passager un lien de suivi
 // en direct (chauffeur, véhicule, position sur la carte, heure d'arrivée estimée), sans compte ni application.
@@ -453,7 +455,7 @@ window.clPartagerCourse = async function(id){
   }
   var txt;
   if (jeton) {
-    txt = 'Votre transfert'+(dt?' du '+dt:'')+' : '+dep+' → '+arr+'\nSuivez votre chauffeur en direct (position et heure d\'arrivée estimée) : '+CL_SUIVI_PAGE+'#'+jeton;
+    txt = 'Votre transfert'+(dt?' du '+dt:'')+' : '+dep+' → '+arr+'\nSuivez votre chauffeur en direct (position et heure d\'arrivée estimée) : '+clSuiviPage()+'#'+jeton;
   } else {
     txt = 'Ma course MOBILEA'+(dt?' du '+dt:'')+'\n'+dep+' → '+arr;
     if(c.chauffeur) txt += '\n🚕 Chauffeur : '+c.chauffeur;
