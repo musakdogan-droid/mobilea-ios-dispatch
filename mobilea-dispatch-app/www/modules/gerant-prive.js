@@ -231,6 +231,7 @@ async function gpCharger(force) {
     GP.at = Date.now(); GP.erreur = null;
     try { if (GP.acces.length && typeof gcSurveiller === 'function') gcSurveiller(); } catch(e) {}
     try { if (GP.acces.length && typeof gcTarifsPublier === 'function') gcTarifsPublier(); } catch(e) {}     // prix du gérant pour ses clients
+    try { if (typeof gcTarifsSitePublier === 'function') gcTarifsSitePublier(); } catch(e) {}               // Black Limousine : prix du site web
   } catch(e) {
     GP.erreur = (e && (e.status === 401 || e.status === 403)) ? 'refus' : 'reseau';
   }
@@ -1704,6 +1705,38 @@ async function gcTarifsPublier() {
   } catch (e) { window._gcPubEnCours = false; }
 }
 window.gcTarifsPublier = gcTarifsPublier;
+// ── SITE WEB BLACK LIMOUSINE : le site www.black-limousine.com reprend les tarifs généraux du gérant ──
+// Copie publique (prix client seulement : jamais la part chauffeur, jamais les tarifs propres à un client),
+// déposée auprès du service de réservation du site seulement quand elle a changé (ou une fois par jour).
+// Le service n'accepte que le compte du gérant Black Limousine : pour tout autre compte, rien n'est envoyé.
+const BL_SITE_API = 'https://blacklimousine-reservation.mus-akdogan.workers.dev/';
+function gcTarifsSitePaquet() {
+  const t = gcTarifsPour('');
+  const d = (typeof RESA_DELAIS === 'object' && RESA_DELAIS) || {};
+  t.delais = { sprinter: parseInt(d.sprinter, 10) || 0, classes: parseInt(d.classes, 10) || 0, limousine: parseInt(d.limousine, 10) || 0 };
+  return t;
+}
+async function gcTarifsSitePublier(force) {
+  try {
+    if (!gUid() || !gOpt('clients') || navigator.onLine === false) return null;
+    if (!(typeof compteBlackLimousine === 'function' && compteBlackLimousine(SESSION))) return null;
+    if (window._gcSiteRefus || window._gcSiteEnCours) return null;
+    window._gcSiteEnCours = true;
+    try {
+      try { if (typeof resaDelaisCharger === 'function') await resaDelaisCharger(); } catch (e) {}
+      const t = gcTarifsSitePaquet();
+      const h = gcHash(JSON.stringify(t)), cle = 'gc_site_h_' + gUid(), jour = new Date().toISOString().slice(0, 10);
+      let deja = ''; try { deja = localStorage.getItem(cle) || ''; } catch (e) {}
+      if (!force && deja === h + '|' + jour) return 'inchange';
+      const r = await fetch(BL_SITE_API, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ action: 'app_tarifs', idToken: await getAuthToken(), tarifs: t }) });
+      const j = await r.json();
+      if (j && j.ok) { try { localStorage.setItem(cle, h + '|' + jour); } catch (e) {} return 'depose'; }
+      if (j && j.erreur === 'acces') window._gcSiteRefus = true;      // ce compte n'est pas celui du site : on n'insiste pas
+      return 'refus';
+    } finally { window._gcSiteEnCours = false; }
+  } catch (e) { window._gcSiteEnCours = false; return null; }
+}
+window.gcTarifsSitePublier = gcTarifsSitePublier;
 // Demande d'un client sans prix : le prix que SON application lui a affiché (mêmes tarifs, même calcul).
 async function gaPrixDemande(c) {
   try {
