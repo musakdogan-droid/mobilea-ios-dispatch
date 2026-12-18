@@ -901,7 +901,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-17-c21';
+const APP_JEU = '2026-12-18-c22';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -3751,6 +3751,7 @@ function _doLogoutMaintenant() {
   try { localStorage.removeItem(SESSION_ACTIVITE_CLE); } catch(e){}
   try { sessionStorage.clear(); } catch(e){}
   try { Object.keys(D).forEach(function(k){ if (Array.isArray(D[k])) D[k] = []; }); } catch(e){}
+  try { if (typeof marqueWebRetour === 'function') marqueWebRetour(); } catch(e){}
   // Revenir au login
   document.getElementById('app').style.display = 'none';
   document.getElementById('login').style.display = 'flex';
@@ -3793,6 +3794,32 @@ function marqueVariante() {
   catch (e) { return ''; }
 }
 function estMarqueBLDispatch() { return estMarqueBL() && marqueVariante() === 'dispatch'; }
+// Adresse web de Black Limousine (18/12/2026, demande de Mustafa) : https://app.black-limousine.com ouvre la même
+// application, à la marque Black Limousine, pour ses clients, ses chauffeurs et son gérant (variante « web » :
+// les deux balises sont posées par index.html quand la page est ouverte à cette adresse).
+var BL_SITE = 'https://app.black-limousine.com';
+var MOBILEA_SITE = 'https://app.mobilea-app.com';
+function estMarqueBLWeb() { return estMarqueBL() && marqueVariante() === 'web'; }
+function socEstBL(nom) { return /black\s*-?\s*limousine/i.test(String(nom || '')); }
+// Vrai quand on agit pour Black Limousine : application ou adresse Black Limousine, compte de la société
+// (gérant, chauffeur) ou client de son gérant. Les liens envoyés partent alors avec l'adresse Black Limousine.
+function blContexte() {
+  try { if (estMarqueBL()) return true; } catch (e) {}
+  try { if (SESSION && (compteBlackLimousine(SESSION) || (SESSION.isGClient && socEstBL(SESSION.socNom)))) return true; } catch (e) {}
+  return false;
+}
+function siteBase() { return blContexte() ? BL_SITE : MOBILEA_SITE; }
+window.estMarqueBLWeb = estMarqueBLWeb; window.blContexte = blContexte; window.siteBase = siteBase;
+// Adresse web : après la déconnexion d'un client, l'écran de connexion reprend l'habillage commun
+// (sinon le compte suivant ouvert dans le même onglet garderait les masquages de l'espace client).
+function marqueWebRetour() {
+  if (!estMarqueBLWeb()) return;
+  try { document.documentElement.classList.remove('gc-mode', 'gc-prix'); } catch (e) {}
+  const txt = function(sel, t){ document.querySelectorAll(sel).forEach(function(e){ e.textContent = t; }); };
+  txt('#login .llogo .sub', 'Chauffeur privé'); txt('.sb-sub', 'Chauffeur privé');
+  try { document.title = 'Black Limousine'; } catch (e) {}
+}
+window.marqueWebRetour = marqueWebRetour;
 function compteBlackLimousine(s) {
   return !!(s && s.role === 'chauffeur' && /black\s*-?\s*limousine/i.test(String(s.socNom || '')));
 }
@@ -3801,6 +3828,8 @@ function marqueAppliquer() {
   const html = document.documentElement;
   if (html.classList.contains('marque-bl')) return;
   html.classList.add('marque-bl');
+  const web = estMarqueBLWeb();
+  if (web) html.classList.add('marque-bl-web');
   if (!document.getElementById('bl-style')) {
     const st = document.createElement('style');
     st.id = 'bl-style';
@@ -3813,7 +3842,14 @@ function marqueAppliquer() {
       'html.marque-bl #login .llogo .sub{color:#bdbdbd!important}',
       'html.marque-bl #login .llogo a,html.marque-bl #rgpd-login-footer{color:#9e9e9e!important}',
       'html.marque-bl .sb-brand{letter-spacing:2px}',
-      'html.marque-bl #bl-logo{width:150px;height:150px;display:block;margin:0 auto 12px;border-radius:28px;object-fit:cover}'
+      'html.marque-bl #bl-logo{width:150px;height:150px;display:block;margin:0 auto 12px;border-radius:28px;object-fit:cover}',
+      // adresse web : pas d'inscription libre (les accès clients sont créés par Black Limousine)
+      'html.marque-bl-web #cl-tab-signup{display:none!important}',
+      'html.marque-bl-web #login .llogo{margin-bottom:20px}',
+      'html.marque-bl-web #bl-logo{width:132px;height:132px}',
+      'html.marque-bl-web #lt-client{order:-1}',
+      // boutons principaux en noir (le style général les peint en doré, quelle que soit la marque)
+      'html.marque-bl-web body:not([data-driver-skin="premium"]) .btn-p{background:linear-gradient(180deg,#2b2b2b,#111111)!important;color:#fff!important;box-shadow:0 1px 2px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.12)!important}'
     ].join('\n');
     (document.head || document.body).appendChild(st);
   }
@@ -3836,14 +3872,21 @@ function marqueAppliquer() {
     brand.parentNode.insertBefore(img, brand);
   }
   const pied = document.getElementById('rgpd-login-footer');
-  if (pied) pied.innerHTML = 'En vous connectant, vous acceptez notre <a href="https://app.mobilea-app.com/privacy-black-limousine.html" target="_blank" style="text-decoration:underline">politique de confidentialité</a>.<br>Black Limousine · 28 rue Paul Barennes, 77100 Meaux';
+  if (pied) pied.innerHTML = 'En vous connectant, vous acceptez notre <a href="' + (web ? '' : 'https://app.mobilea-app.com') + '/privacy-black-limousine.html" target="_blank" style="text-decoration:underline">politique de confidentialité</a>.<br>Black Limousine · 28 rue Paul Barennes, 77100 Meaux';
   try {
     const t = document.querySelector('#pane-chauffeur > div');
     if (t && /Connexion Chauffeur/.test(t.textContent)) t.textContent = 'Connexion';
     const t2 = t && t.nextElementSibling;
     if (t2 && /Email et mot de passe/.test(t2.textContent)) t2.textContent = dsp ? 'Gérant Black Limousine — email et mot de passe' : 'Gérant ou chauffeur Black Limousine — email et mot de passe';
   } catch (e) {}
-  try { document.title = dsp ? 'Black Limousine — Dispatch' : 'Black Limousine — Chauffeur privé'; } catch (e) {}
+  try { document.title = dsp ? 'Black Limousine — Dispatch' : (web ? 'Black Limousine' : 'Black Limousine — Chauffeur privé'); } catch (e) {}
+  if (web) {
+    // Adresse web : confidentialité, couleur de barre, nom et icône d'écran d'accueil de Black Limousine.
+    try { window.MOBILEA_PRIVACY_URL = '/privacy-black-limousine.html'; } catch (e) {}
+    try { document.querySelectorAll('meta[name="theme-color"]').forEach(function(m){ m.setAttribute('content', '#000000'); }); } catch (e) {}
+    try { document.querySelectorAll('meta[name="apple-mobile-web-app-title"],meta[name="application-name"]').forEach(function(m){ m.setAttribute('content', 'Black Limousine'); }); } catch (e) {}
+    try { document.querySelectorAll('link[rel="apple-touch-icon"]').forEach(function(l){ l.setAttribute('href', 'icons/bl-180.png'); }); } catch (e) {}
+  }
 }
 window.estMarqueBL = estMarqueBL;
 window.compteBlackLimousine = compteBlackLimousine;
@@ -3857,10 +3900,12 @@ function marqueRefuserCompte() {
   const estGerantBL = estBL && (SESSION.gerant === true || SESSION.gerantPro === true);
   // App Dispatch : gérant seulement. App chauffeur : gérant et chauffeurs.
   if (estMarqueBLDispatch() ? estGerantBL : estBL) return false;
+  // Adresse web : aussi les clients du gérant Black Limousine (leur espace client).
+  if (estMarqueBLWeb() && SESSION && SESSION.isGClient && socEstBL(SESSION.socNom)) return false;
   try { _doLogoutMaintenant(); } catch (e) {}
   const msg = (estBL && estMarqueBLDispatch())
     ? 'Black Limousine Dispatch est réservée au gérant. Chauffeurs : utilisez l\'application Black Limousine.'
-    : 'Ce compte n\'appartient pas à Black Limousine. Utilisez l\'application MOBILEA.';
+    : (estMarqueBLWeb() ? 'Ce compte n\'appartient pas à Black Limousine.' : 'Ce compte n\'appartient pas à Black Limousine. Utilisez l\'application MOBILEA.');
   try {
     const box = document.querySelector('#login .lbody');
     let el = document.getElementById('bl-refus');
@@ -9552,6 +9597,15 @@ function gcMarque(soc, tel) {
   try { document.title = soc + ' — Espace client'; } catch (e) {}
 }
 function gcAccueil() {
+  // Adresse web de Black Limousine : l'habillage est déjà fait par la marque ; on reprend seulement l'e-mail du lien.
+  if (typeof estMarqueBLWeb === 'function' && estMarqueBLWeb()) {
+    try {
+      const em = (new URLSearchParams(location.search).get('e') || '').trim().slice(0, 100);
+      const el = document.getElementById('cl-login-email');
+      if (em && el && !el.value) el.value = em;
+    } catch (e) {}
+    return;
+  }
   const s = gcEntree();
   if (!s) return;
   gcMarque(s, '');
@@ -9648,9 +9702,10 @@ window.doClientLogin = async function() {
     const _gs = await gcSession(firebaseUid, (firebaseUser.email || email));
     if (_gs) { SESSION = _gs; localStorage.setItem(ADMIN_KEY, JSON.stringify(SESSION)); sessionActivite(true); startApp(); return; }
   } catch (e) { console.warn('[client gérant] session:', e); }
-  if (gcEntree()) {
+  const _blWeb = (typeof estMarqueBLWeb === 'function' && estMarqueBLWeb());
+  if (gcEntree() || _blWeb) {
     await window.fbAuth.signOut();
-    err.textContent = 'Ce compte n\'a pas accès à cet espace client.';
+    err.textContent = _blWeb ? 'Ce compte n\'a pas d\'espace client Black Limousine. Chauffeur ou gérant : utilisez l\'onglet « Chauffeur / Gérant ».' : 'Ce compte n\'a pas accès à cet espace client.';
     return;
   }
   const byUid = await fbQueryEq('client_accounts', 'uid', firebaseUid) || [];
@@ -9771,7 +9826,7 @@ window.clShowTab = function(tab) {
       note = document.createElement('div');
       note.id = 'cl-partenaire-note';
       note.style.cssText = 'margin-top:14px;padding:12px 14px;background:rgba(200,169,110,0.08);border-left:3px solid var(--gold);border-radius:6px;font-size:12px;color:var(--white);line-height:1.5';
-      note.innerHTML = gcEntree() ? ('📝 Votre accès est créé par <b>' + E(gcEntree()) + '</b>. Pour toute question, contactez-les directement.') : '📝 <b>Nouveau partenaire ?</b><br>'
+      note.innerHTML = (typeof estMarqueBLWeb === 'function' && estMarqueBLWeb()) ? '📝 Votre accès est créé par <b>Black Limousine</b>. Pour ouvrir un compte, écrivez-nous : <a href="mailto:contact@black-limousine.com" style="color:inherit;text-decoration:underline">contact@black-limousine.com</a>.' : gcEntree() ? ('📝 Votre accès est créé par <b>' + E(gcEntree()) + '</b>. Pour toute question, contactez-les directement.') : '📝 <b>Nouveau partenaire ?</b><br>'
         + 'La création d\'un compte partenaire se fait par MOBILEA directement. '
         + 'Contactez-nous pour ouvrir votre accès : '
         + '<a href="mailto:contact@mobilea.fr" style="color:var(--gold);text-decoration:underline">contact@mobilea.fr</a>.';
@@ -12482,9 +12537,32 @@ window.mdpEnvoyerLien = mdpEnvoyerLien;
 // ci-dessous (les modèles d'e-mail ne sont pas modifiables sur ce projet).
 // Si Firebase refuse ces réglages, envoi classique.
 const MDP_ACS = { url: 'https://app.mobilea-app.com/', handleCodeInApp: true };
+// Black Limousine (application, adresse ou compte) : le lien de l'e-mail ouvre l'adresse Black Limousine.
+// Si Firebase refuse cette adresse (domaine pas encore autorisé), l'envoi classique ci-dessous prend le relais.
+function mdpAcs() { try { if (typeof blContexte === 'function' && blContexte()) return { url: BL_SITE + '/', handleCodeInApp: true }; } catch (e) {} return MDP_ACS; }
+window.mdpAcs = mdpAcs;
+// Black Limousine : l'e-mail (mot de passe oublié, invitation) part de Black Limousine, par le service des comptes
+// (expéditeur contact@black-limousine.com). Vrai = le service s'en est chargé. Dans tous les autres cas
+// (autre société, service pas encore installé, panne, délai dépassé) : envoi habituel par Firebase, comme avant.
+async function mdpEnvoyerMarque(email, type) {
+  try {
+    if (!(typeof blContexte === 'function' && blContexte())) return false;
+    const ctl = (typeof AbortController === 'function') ? new AbortController() : null;
+    const minuteur = ctl ? setTimeout(function(){ try { ctl.abort(); } catch (e) {} }, 8000) : null;
+    try {
+      const r = await fetch(CHAUFFEUR_AUTH_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctl ? ctl.signal : undefined,
+        body: JSON.stringify({ action: 'mail_marque', marque: 'blacklimousine', type: type === 'invitation' ? 'invitation' : 'mdp', email: String(email || '').trim().toLowerCase() }) });
+      if (!r.ok) return false;
+      const d = await r.json();
+      return !!(d && d.ok === true);
+    } finally { if (minuteur) clearTimeout(minuteur); }
+  } catch (e) { return false; }
+}
+window.mdpEnvoyerMarque = mdpEnvoyerMarque;
 async function mdpEnvoyerVia(auth, email) {
+  if (await mdpEnvoyerMarque(email, 'mdp')) return;
   try { auth.languageCode = 'fr'; } catch (e) {}
-  try { await auth.sendPasswordResetEmail(email, MDP_ACS); }
+  try { await auth.sendPasswordResetEmail(email, mdpAcs()); }
   catch (e) {
     if (e && /user-not-found|invalid-email|too-many-requests|network/.test(e.code || '')) throw e;
     await auth.sendPasswordResetEmail(email);
@@ -12517,10 +12595,13 @@ const MDP_TXT_ENVOI = ' — ouvrez le lien du DERNIER e-mail reçu (pensez aux s
   const monter = function(){ if (!document.body) { setTimeout(monter, 30); return; } document.body.appendChild(ov); };
   monter();
   const IN = 'width:100%;box-sizing:border-box;padding:12px 14px;border:1px solid #d1d5db;border-radius:10px;font-size:16px;margin-top:6px;background:#fff;color:#111';
-  const BTN = 'width:100%;padding:13px;border:none;border-radius:10px;background:#c9a227;color:#fff;font-size:15px;font-weight:700;margin-top:16px;cursor:pointer';
-  const tete = '<div style="font-size:22px;font-weight:800;letter-spacing:-.3px;color:#b8860b">MOBILEA</div>';
+  const _mdpBL = (function(){ try { return typeof estMarqueBL === 'function' && estMarqueBL(); } catch (e) { return false; } })();
+  const BTN = 'width:100%;padding:13px;border:none;border-radius:10px;background:' + (_mdpBL ? '#111111' : '#c9a227') + ';color:#fff;font-size:15px;font-weight:700;margin-top:16px;cursor:pointer';
+  const tete = _mdpBL ? '<div style="font-size:20px;font-weight:800;letter-spacing:2px;color:#111111">BLACK LIMOUSINE</div>' : '<div style="font-size:22px;font-weight:800;letter-spacing:-.3px;color:#b8860b">MOBILEA</div>';
   const afficher = function(html){ carte.innerHTML = tete + html; };
-  const fermer = function(email){ try { if (email) localStorage.setItem('mobilea_dernier_email', email); } catch (e) {} oublier(); window._mdpActif = false; ov.remove(); };
+  const fermer = function(email){ try { if (email) localStorage.setItem('mobilea_dernier_email', email); } catch (e) {} oublier(); window._mdpActif = false; ov.remove();
+    // Black Limousine : l'e-mail est repris dans le formulaire de connexion.
+    try { if (_mdpBL && email) ['cl-login-email', 'chl-email'].forEach(function(id){ const el = document.getElementById(id); if (el && !el.value) el.value = email; }); } catch (e) {} };
   afficher('<div style="margin-top:18px;color:#6b7280">Vérification du lien…</div>');
   const auth = async function(){ let t = 0; while (!window.fbAuth && t < 50) { await new Promise(function(r){ setTimeout(r, 200); }); t++; } return window.fbAuth; };
   const lienPerime = function(texte){
@@ -13553,6 +13634,22 @@ function applyLoginMode() {
   // Reset
   [ltAdmin, ltDispatch, ltChauffeur, ltClient].forEach(t=>{if(t)t.style.display='';});
 
+  // Adresse web de Black Limousine : deux entrées seulement — « Espace client » (par défaut) et « Chauffeur / Gérant ».
+  if (typeof estMarqueBLWeb === 'function' && estMarqueBLWeb()) {
+    if (ltAdmin) ltAdmin.style.display = 'none';
+    if (ltDispatch) ltDispatch.style.display = 'none';
+    if (ltClient) ltClient.textContent = 'Espace client';
+    if (ltChauffeur) ltChauffeur.textContent = 'Chauffeur / Gérant';
+    tabs.style.display = 'flex';
+    if (hash === 'chauffeur' || hash === 'gerant' || hash === 'equipe') { switchTab('chauffeur'); }
+    else {
+      switchTab('client');
+      window._clientType = 'partner';
+      setTimeout(()=>{ if(window.clShowTab) clShowTab('login'); }, 150);
+    }
+    return;
+  }
+
   if(hash === 'admin') {
     tabs.style.display = 'flex';
     switchTab('admin');
@@ -13654,7 +13751,7 @@ try {
     if (typeof estMarqueBL === 'function' && estMarqueBL()) {
       const mEl = document.getElementById('pwa-manifest'); if (mEl) mEl.href = 'manifest-bl.json';
       const iEl = document.querySelector('link[rel="icon"][sizes="192x192"]'); if (iEl) iEl.href = 'icons/bl-192.png';
-      document.title = (typeof estMarqueBLDispatch === 'function' && estMarqueBLDispatch()) ? 'Black Limousine — Dispatch' : 'Black Limousine — Chauffeur privé';
+      document.title = (typeof estMarqueBLDispatch === 'function' && estMarqueBLDispatch()) ? 'Black Limousine — Dispatch' : ((typeof estMarqueBLWeb === 'function' && estMarqueBLWeb()) ? 'Black Limousine' : 'Black Limousine — Chauffeur privé');
       return;
     }
     const hash = (location.hash || '').replace('#', '').toLowerCase();

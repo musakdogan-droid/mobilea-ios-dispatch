@@ -6,6 +6,20 @@
 // Ne concerne ni les applications iPhone/Android ni les adresses d'aperçu.
 if (location.hostname === 'mobilea-6tg.pages.dev') { location.replace('https://app.mobilea-app.com' + location.pathname + location.search + location.hash); }
 </script>
+<script>
+// Adresse web de Black Limousine (18/12/2026) : même application, à la marque Black Limousine.
+// app.js lit ces deux balises (bloc « MARQUE BLACK LIMOUSINE »). Sans effet aux autres adresses et dans les applications.
+if (location.hostname === 'app.black-limousine.com') { (function(){
+  var m = function(n, c){ var e = document.createElement('meta'); e.name = n; e.content = c; document.head.appendChild(e); };
+  m('mobilea-marque', 'blacklimousine'); m('mobilea-marque-app', 'web');
+  document.title = 'Black Limousine';
+  document.documentElement.className += ' bl-web';
+  // Fond noir tout de suite et nom masqué jusqu'à l'habillage : jamais de « MOBILEA » à l'écran, même une seconde.
+  var s = document.createElement('style');
+  s.textContent = 'html.bl-web #loading,html.bl-web #login{background:#000!important}html.bl-web:not(.marque-bl) #loading>div:not(.ld-ring),html.bl-web:not(.marque-bl) #login .llogo{visibility:hidden}';
+  document.head.appendChild(s);
+})(); }
+</script>
 <!-- Tueur automatique de vieux Service Workers (évite "ça mouline" après update) -->
 <script>
 (function(){
@@ -40,6 +54,8 @@ if (location.hostname === 'mobilea-6tg.pages.dev') { location.replace('https://a
 <script>
 (function(){
   try {
+    // Adresse Black Limousine : rien n'est ajouté à l'adresse (son écran de connexion a ses deux entrées).
+    if (location.hostname === 'app.black-limousine.com') return;
     var h = (location.hash||'').toLowerCase();
     // Routes valides : on garde ce que l'utilisateur a demandé (admin.html,
     // partner.html, dispatch.html, lien chauffeur externe #c/..., etc.)
