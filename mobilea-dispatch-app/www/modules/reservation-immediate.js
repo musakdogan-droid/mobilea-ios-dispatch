@@ -222,7 +222,7 @@ window.startOfferCycle = async function(courseId, departLat, departLng) {
   if(!course) return false;
   // Sécurité capacité : ne pas auto-dispatcher une berline surchargée. Ce cas
   // doit être géré manuellement par admin/dispatch (choix du bon véhicule).
-  const cap = { berline:4, eco:3, van:8, sprinter:16, bus:60 }[course.vehicule] || 99;
+  const cap = { berline:4, eco:3, van:8, sprinter:19, bus:60 }[course.vehicule] || 99;
   const paxC = parseInt(course.pax) || 1;
   if(paxC > cap) {
     console.warn(`Auto-dispatch bloqué : ${paxC} passagers pour une ${course.vehicule} (max ${cap}). Gestion manuelle requise.`);

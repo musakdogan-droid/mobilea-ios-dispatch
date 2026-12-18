@@ -577,7 +577,7 @@ window.cbSelectVeh = async function(veh) {
 };
 
 // Capacités maximales par type de véhicule (côté client)
-const VEH_CAPACITY = { berline: 4, eco: 3, van: 8, sprinter: 16, bus: 60, classes: 3, limousine: 8 };
+const VEH_CAPACITY = { berline: 4, eco: 3, van: 8, sprinter: 19, bus: 60, classes: 3, limousine: 8 };
 
 // Vérifie que le nombre de passagers est compatible avec le véhicule choisi.
 // Pour un CLIENT : au-delà de la capacité berline, on bloque et on suggère un
