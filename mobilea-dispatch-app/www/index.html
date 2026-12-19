@@ -806,6 +806,7 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
       <div class="nsec">Gestion</div>
       <button class="ni admin-only" data-p="clients" onclick="gp('clients',this)"><i style="width:16px;text-align:center" class="fas fa-users"></i> Clients</button>
       <button class="ni admin-only" data-p="tarifs" onclick="gp('tarifs',this)"><i style="width:16px;text-align:center" class="fas fa-tags"></i> Tarifs</button>
+      <button class="ni admin-only" data-p="abonnements" onclick="gp('abonnements',this)"><i style="width:16px;text-align:center" class="fas fa-crown"></i> Abonnements gérants</button>
       <div class="nsec">Communication</div>
       <button class="ni" data-p="messagerie" onclick="gp('messagerie',this)"><i style="width:16px;text-align:center" class="fas fa-comments"></i> Messagerie <span class="nb b" id="nb-msg">0</span></button>
       <div class="nsec">Finance</div>
@@ -1237,8 +1238,8 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
                 <span><strong style="font-size:13px;color:var(--white)">🚙 Gamme ÉCO proposée à ce partenaire</strong><span style="display:block;font-size:11px;color:var(--muted);margin-top:2px">Décoché : ce partenaire ne voit pas la gamme Éco dans sa réservation. Les prix Éco se saisissent dans les lignes « Éco » ci-dessous. Réservé à l'administrateur, enregistré tout de suite.</span></span>
               </label>
               <div id="cg-min-wrap" style="margin:0 0 12px;padding:12px 14px;background:var(--card2);border:1px solid var(--border);border-radius:10px">
-                <strong style="font-size:13px;color:var(--white)">💶 Minimum de facturation hors zone pour ce partenaire, par gamme</strong>
-                <span style="display:block;font-size:11px;color:var(--muted);margin:2px 0 10px">Pour ses trajets facturés au kilomètre (hors de sa grille et hors zones fixes) : jamais moins que ce montant pour la gamme. Case vide : le minimum général du tarif hors zone s'applique. Réservé à l'administrateur, enregistré tout de suite.</span>
+                <strong style="font-size:13px;color:var(--white)">💶 Prix minimum pour ce partenaire, par gamme</strong>
+                <span style="display:block;font-size:11px;color:var(--muted);margin:2px 0 10px">Pour tous ses trajets (sa grille, zones fixes et tarif au kilomètre) : jamais moins que ce montant pour la gamme. Case vide : pas de minimum propre (au kilomètre, le minimum général du tarif hors zone s'applique). Réservé à l'administrateur, enregistré tout de suite.</span>
                 <div style="display:flex;flex-wrap:wrap;gap:10px">
                   <label style="flex:1 1 92px;min-width:0;display:block;margin:0"><span style="display:block;font-size:11px;font-weight:700;color:var(--muted);margin-bottom:3px">Éco</span><span style="display:flex;align-items:center;gap:4px"><input type="number" id="cg-min-eco" min="0" max="1000" step="1" inputmode="decimal" placeholder="—" aria-label="Minimum hors zone Éco pour ce partenaire, en euros" onchange="cgMinEnregistrer('eco',this.value)" style="width:100%;min-width:0;background:var(--dark);border:1px solid var(--border2);border-radius:8px;padding:8px 8px;color:var(--white);font-size:14px;font-weight:700;text-align:right"><span style="font-size:12px;color:var(--muted)">€</span></span></label>
                   <label style="flex:1 1 92px;min-width:0;display:block;margin:0"><span style="display:block;font-size:11px;font-weight:700;color:var(--muted);margin-bottom:3px">Berline</span><span style="display:flex;align-items:center;gap:4px"><input type="number" id="cg-min-berline" min="0" max="1000" step="1" inputmode="decimal" placeholder="—" aria-label="Minimum hors zone Berline pour ce partenaire, en euros" onchange="cgMinEnregistrer('berline',this.value)" style="width:100%;min-width:0;background:var(--dark);border:1px solid var(--border2);border-radius:8px;padding:8px 8px;color:var(--white);font-size:14px;font-weight:700;text-align:right"><span style="font-size:12px;color:var(--muted)">€</span></span></label>
@@ -1323,8 +1324,26 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
               </div>
               <button class="btn btn-p" style="margin-top:12px" onclick="saveDelaisResa()"><i class="fas fa-save"></i> Enregistrer les délais</button>
             </div>
+            <div id="mp-bloc" style="margin-top:20px;padding-top:16px;border-top:1px solid var(--border)">
+              <div style="font-size:14px;font-weight:800;color:var(--white);margin-bottom:4px"><i class="fas fa-euro-sign" style="margin-right:6px;color:var(--gold)"></i> Prix minimum par gamme — clients particuliers</div>
+              <div style="font-size:12px;color:var(--muted);margin-bottom:12px;line-height:1.5">Pour tous les trajets d'un client particulier (zone fixe ou au km) : jamais moins que ce montant pour la gamme. Case vide : pas de minimum (le « Min. de facturation » ci-dessus reste appliqué au tarif au km). Les partenaires ont leur propre minimum, dans leur grille tarifaire.</div>
+              <div class="fg3">
+                <div class="fld"><label>🚙 Éco (€)</label><input type="number" id="mp-eco" step="1" min="0" max="1000" inputmode="decimal" placeholder="—" aria-label="Prix minimum Éco pour les clients particuliers, en euros" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none"></div>
+                <div class="fld"><label>🚗 Berline (€)</label><input type="number" id="mp-berline" step="1" min="0" max="1000" inputmode="decimal" placeholder="—" aria-label="Prix minimum Berline pour les clients particuliers, en euros" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none"></div>
+                <div class="fld"><label>🚐 Van (€)</label><input type="number" id="mp-van" step="1" min="0" max="1000" inputmode="decimal" placeholder="—" aria-label="Prix minimum Van pour les clients particuliers, en euros" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none"></div>
+                <div class="fld"><label>🚌 Sprinter (€)</label><input type="number" id="mp-sprinter" step="1" min="0" max="1000" inputmode="decimal" placeholder="—" aria-label="Prix minimum Sprinter pour les clients particuliers, en euros" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none"></div>
+                <div class="fld"><label>🖤 Classe S (€)</label><input type="number" id="mp-classes" step="1" min="0" max="1000" inputmode="decimal" placeholder="—" aria-label="Prix minimum Classe S pour les clients particuliers, en euros" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none"></div>
+                <div class="fld"><label>🥂 Limousine (€)</label><input type="number" id="mp-limousine" step="1" min="0" max="1000" inputmode="decimal" placeholder="—" aria-label="Prix minimum Limousine pour les clients particuliers, en euros" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none"></div>
+              </div>
+              <button class="btn btn-p" style="margin-top:12px" onclick="saveMinParticulier()"><i class="fas fa-save"></i> Enregistrer les prix minimum</button>
+            </div>
           </div>
         </div>
+      </div>
+
+      <!-- ABONNEMENTS GÉRANTS (admin, 19/12/2026) -->
+      <div class="page" id="page-abonnements">
+        <div id="abg-root"></div>
       </div>
 
       <!-- FACTURATION -->
