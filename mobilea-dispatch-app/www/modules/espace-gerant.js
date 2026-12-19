@@ -1282,8 +1282,105 @@ window.renderGerantAbo = async function() {
           + ligne('<b>Total</b>', '<b>' + aboEur(c.ttc) + ' TTC</b>') + ligne('dont HT', aboEur(c.ht)) + ligne('dont TVA ' + (c.tvaTaux || 20) + ' %', aboEur(c.tva))))
     + gCarte('<div style="font-size:13px;font-weight:700;color:var(--white);margin-bottom:6px">Fonctions incluses</div>'
       + '<div style="font-size:13px;color:var(--white);line-height:1.7">' + (e.fonctions || []).map(f => '✓ ' + E(f)).join('<br>') + '</div>'
-      + '<div style="font-size:11px;color:var(--muted);margin-top:10px;line-height:1.5">Pour changer de forfait ou ajouter des chauffeurs, contactez MOBILEA. Le paiement en ligne arrive bientôt.</div>');
+      + (e.source === 'manuel' ? '<div style="font-size:11px;color:var(--muted);margin-top:10px;line-height:1.5">Votre forfait est offert par MOBILEA. Pour le modifier, contactez MOBILEA.</div>' : ''))
+    + (e.source === 'manuel' ? '' : aboChoixHtml(e))
+    + ((e.source === 'manuel' || (e.paiement && e.paiement.carte)) ? '<div id="abo-prio"></div>' : '');
+  window._aboEtat = e;
+  if (e.source !== 'manuel') { try { aboChoixMaj(); } catch(x) {} }
+  if (document.getElementById('abo-prio')) { try { await aboPrioDessiner(e); } catch(x) {} }
 };
+
+// ── LOT 3 : choisir / changer son forfait et payer par carte (prix de SA société, calculés par le service) ──
+function aboChoixHtml(e) {
+  const px = e.prixSociete, ch = e.choix || {}, pay = e.paiement || {};
+  if (!px) return '';
+  const pal = (liste, mot) => liste.map(p => [String(p.max), p.max === 1 ? '1 ' + mot + ' (inclus)' : 'jusqu\'à ' + p.max + ' ' + mot + 's (+' + aboEur(p.ttc) + ')']);
+  const sel = (id, liste, val) => '<select id="' + id + '" onchange="aboChoixMaj()" style="' + G_IN + ';font-size:14px;padding:9px">' + liste.map(o => '<option value="' + E(o[0]) + '"' + (String(val) === o[0] ? ' selected' : '') + '>' + E(o[1]) + '</option>').join('') + '</select>';
+  const plans = [['START', 'START — gratuit'], ['PRO', 'PRO — ' + aboEur(px.plans.PRO) + ' TTC / mois'], ['BUSINESS', 'BUSINESS — ' + aboEur(px.plans.BUSINESS) + ' TTC / mois']];
+  return gCarte('<div style="font-size:13px;font-weight:700;color:var(--white);margin-bottom:4px">' + (pay.carte ? 'Changer mon forfait' : 'Choisir mon forfait') + '</div>'
+    + gChamp('Forfait', sel('abo-g-plan', plans, ch.plan || e.plan || 'START'))
+    + gChamp('Chauffeurs', sel('abo-g-pc', pal(px.packsChauffeurs, 'chauffeur'), ch.packChauffeurs || 1))
+    + gChamp('Véhicules', sel('abo-g-pv', pal(px.packsVehicules, 'véhicule'), ch.packVehicules || 1))
+    + '<label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:13px;color:var(--white)"><input type="checkbox" id="abo-g-pt" onchange="aboChoixMaj()"' + (ch.pointeuse ? ' checked' : '') + '> Pointeuse (+' + aboEur(px.pointeuse) + ' TTC / mois)</label>'
+    + '<div id="abo-g-devis" style="font-size:13px;color:var(--white);margin-top:10px;line-height:1.6"></div>'
+    + '<div id="abo-g-msg" style="font-size:12px;margin-top:6px;font-weight:600"></div>'
+    + '<div style="margin-top:10px">' + (pay.disponible ? gBtn(pay.carte ? '✅ Valider le changement' : '💳 Payer par carte', 'aboPayer()', '#16a34a', true) : '<div style="font-size:12px;color:var(--muted)">Le paiement en ligne arrive bientôt. Pour changer de forfait maintenant, contactez MOBILEA.</div>') + '</div>'
+    + (pay.client && pay.disponible ? '<div style="margin-top:8px">' + gBtn('🧾 Ma carte, mes factures, résiliation', 'aboPortail()', '#475569', true) + '</div>' : '')
+    + '<div style="font-size:11px;color:var(--muted);margin-top:10px;line-height:1.5">🔒 Paiement sécurisé par Stripe, prélevé chaque mois. Une hausse s\'applique tout de suite (au prorata du mois en cours) ; une baisse s\'applique à la prochaine échéance. Résiliation : effet à la fin du mois payé, retour au forfait START, aucune donnée supprimée.' + (pay.mode === 'test' ? '<br><b>Mode essai : aucune vraie carte n\'est débitée.</b>' : '') + '</div>');
+}
+function aboChoixLire() {
+  const v = id => (document.getElementById(id) || {}).value;
+  return { plan: v('abo-g-plan'), packChauffeurs: parseInt(v('abo-g-pc'), 10) || 1, packVehicules: parseInt(v('abo-g-pv'), 10) || 1, pointeuse: !!(document.getElementById('abo-g-pt') || {}).checked };
+}
+let _aboDevisNo = 0;
+window.aboChoixMaj = async function() {
+  const z = document.getElementById('abo-g-devis'); if (!z) return;
+  const no = ++_aboDevisNo, c = aboChoixLire();
+  z.textContent = 'Calcul…';
+  try {
+    const r = await aboService(Object.assign({ action: 'devis' }, c));
+    if (no !== _aboDevisNo) return;
+    const ch = r.changement || {}, d = r.devisMaintenant || {}, f = r.devisApresEcheance;
+    let h = 'Total : <b>' + aboEur(d.ttc) + ' TTC / mois</b> (' + aboEur(d.ht) + ' HT + ' + aboEur(d.tva) + ' TVA)';
+    if (ch.sens === 'identique') h = 'C\'est votre forfait actuel : ' + h;
+    if (ch.prorata && ch.prorata.aPayerMaintenantTtc > 0) h += '<br>À payer maintenant (prorata du mois) : <b>' + aboEur(ch.prorata.aPayerMaintenantTtc) + ' TTC</b>';
+    if (f && ch.aVenir) h += '<br>À partir du ' + aboDate(ch.aVenir.le) + ' : <b>' + aboEur(f.ttc) + ' TTC / mois</b>';
+    z.innerHTML = h;
+  } catch(ex) { if (no === _aboDevisNo) z.textContent = aboTexte(ex); }
+};
+function aboOuvrirUrl(url) { if (typeof stripeOuvrir === 'function') stripeOuvrir(url); else { try { window.location.href = url; } catch(e) {} } }
+window.aboPayer = async function() {
+  const m = document.getElementById('abo-g-msg'), c = aboChoixLire();
+  const dire = (t, ok) => { if (m) { m.textContent = t; m.style.color = ok ? '#16a34a' : '#dc2626'; } };
+  dire('Un instant…', true);
+  try {
+    const r = await aboService(Object.assign({ action: 'paiement', retour: location.origin }, c));
+    if (r.url) { dire('Ouverture de la page de paiement sécurisée…', true); aboOuvrirUrl(r.url); return; }
+    if (r.inchange) { dire('C\'est déjà votre forfait.', true); return; }
+    showToast(r.sens === 'baisse' ? '✅ Changement prévu à la prochaine échéance' : '✅ Forfait mis à jour');
+    try { await gOptsCharger(); gNavConstruire(); } catch(e) {}
+    renderGerantAbo();
+  } catch(ex) { dire(aboTexte(ex)); }
+};
+window.aboPortail = async function() {
+  try { const r = await aboService({ action: 'portail', retour: location.origin }); if (r.url) aboOuvrirUrl(r.url); }
+  catch(ex) { showToast(aboTexte(ex), true); }
+};
+// Chauffeurs prioritaires ⭐ (29,90 € TTC / mois chacun aux prix par défaut ; payé par carte, ou offert)
+async function aboPrioDessiner(e) {
+  const z = document.getElementById('abo-prio'); if (!z) return;
+  let g = null; try { g = await loadGerantData(); } catch(x) {}
+  const liste = ((g && g.mesChauffeurs) || []).filter(c => !c.archived);
+  const prix = e.prixSociete ? aboEur(e.prixSociete.prioritaire) : '';
+  z.innerHTML = gCarte('<div style="font-size:13px;font-weight:700;color:var(--white);margin-bottom:4px">⭐ Chauffeurs prioritaires</div>'
+    + '<div style="font-size:11px;color:var(--muted);margin-bottom:6px">' + (e.source === 'manuel' ? 'Offerts par MOBILEA.' : prix + ' TTC / mois par chauffeur, ajouté à votre abonnement (prorata le premier mois).') + ' Ils voient les offres prioritaires 15 minutes avant les autres ; la priorité ne garantit pas l\'attribution.</div>'
+    + (liste.length ? liste.map(c => '<label style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 0;border-top:1px solid var(--border2);font-size:13px;color:var(--white)"><span>' + E(((c.prenom || '') + ' ' + (c.nom || '')).trim()) + '</span><input type="checkbox" ' + (c.prioritaire === true ? 'checked ' : '') + 'onchange="aboPrio(\'' + E(c._id) + '\', this)"></label>').join('') : '<div style="font-size:13px;color:var(--muted)">Aucun chauffeur.</div>'));
+}
+window.aboPrio = async function(id, cb) {
+  const actif = !!cb.checked; cb.disabled = true;
+  try { await aboService({ action: 'priorite', chauffeurId: id, actif: actif }); showToast(actif ? '⭐ Chauffeur prioritaire ajouté' : 'Priorité retirée'); try { fbInvalidate('chauffeurs'); } catch(e) {} renderGerantAbo(); }
+  catch(ex) { cb.checked = !actif; cb.disabled = false; showToast(aboTexte(ex), true); }
+};
+// Retour de la page de paiement Stripe : ouvrir « Mon abonnement ».
+(function() {
+  const h = String(location.hash || '');
+  if (!/^#abonnement/.test(h)) return;
+  let essais = 0;
+  const ouvrir = function() {
+    essais++;
+    try {
+      if (typeof SESSION !== 'undefined' && SESSION && SESSION.gerant === true && document.querySelector('[data-p="gerant-abo"]')) {
+        gp('gerant-abo', document.querySelector('[data-p="gerant-abo"]')); renderGerantAbo();
+        if (h === '#abonnement-paye') showToast('✅ Paiement reçu — votre forfait est activé dans quelques secondes');
+        if (h === '#abonnement-annule') showToast('Paiement annulé : rien n\'a été débité');
+        try { history.replaceState(null, '', location.pathname); } catch(e) {}
+        return;
+      }
+    } catch(e) {}
+    if (essais < 30) setTimeout(ouvrir, 1000);
+  };
+  setTimeout(ouvrir, 1500);
+})();
 
 // Le menu « Mon abonnement » est visible pour tout gérant (même sans option cochée).
 (function() {
