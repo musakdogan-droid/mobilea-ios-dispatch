@@ -866,7 +866,7 @@ function renderAgenda() {
         <div class="ag-l2" style="font-size:13px;line-height:1.3;color:${txtColor};display:flex;align-items:center;gap:8px;min-width:0;margin-right:-6px">
           <span style="flex-shrink:0;margin-right:-6px">${vehBadge}</span>${codeFactPart?'<span style="flex:0 1 auto;min-width:0;max-width:26%;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+codeFactPart+'</span>':''}
           <span class="ag-l2-ch" style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${c.chauffeur?'<span style="font-weight:600" title="'+E(c.chauffeur)+'">'+E(c.chauffeur)+'</span>':'<em style="opacity:0.75;color:'+txtColor+';font-weight:500">À assigner</em>'}</span>
-          ${agendaSuiviBadge(c)}
+          ${agendaSuiviBadge(c)}${paiementBadge(c)}
           ${!c.chauffeur?`<button onclick="event.stopPropagation();autoDispatch('${c._id}')" title="Auto-dispatch"
             style="flex-shrink:0;background:${bgContrast};border:none;border-radius:8px;padding:5px 8px;color:${txtColor};font-size:12px;font-weight:700;cursor:pointer;line-height:1">⚡</button>`:''}
         </div>
@@ -912,6 +912,23 @@ const AGENDA_SUIVI = {
   noshow:            ['🚫', 'No-show', '#dc2626'],
   refusee:           ['✕', 'Refusé', '#dc2626']
 };
+// Paiement d'une réservation client (c33) : 💳 Payé (carte en ligne), ⏳ carte en attente, 💵 à bord.
+function paiementBadge(c) {
+  try {
+    if(!c) return '';
+    const paye = (typeof stripeCoursePayee === 'function') ? (c.statut !== 'payee' && stripeCoursePayee(c)) : ['paye','payé','en_ligne'].indexOf(c.paiement_statut) >= 0;
+    const st = 'display:inline-block;font-size:10.5px;font-weight:700;border-radius:20px;padding:2px 8px;margin-left:4px;white-space:nowrap;';
+    if(paye && (c.paiement_mode === 'carte_en_ligne' || c.paiement_methode === 'carte' || c.mode_paiement === 'carte' || c.stripe_payment_intent))
+      return '<span title="Payé par carte en ligne" style="' + st + 'background:#dcfce7;color:#166534">💳 Payé</span>';
+    if(c.mode_paiement === 'carte' && c.paiement_statut === 'en_attente')
+      return '<span title="Le client n\'a pas encore payé en ligne" style="' + st + 'background:#fef3c7;color:#92400e">⏳ Paiement carte en attente</span>';
+    if(c.source === 'client' && c.mode_paiement === 'onboard')
+      return '<span title="Le client paiera le chauffeur" style="' + st + 'background:#f3f4f6;color:#374151">💵 À bord</span>';
+    return '';
+  } catch(e) { return ''; }
+}
+window.paiementBadge = paiementBadge;
+
 function agendaSuiviBadge(c) {
   try {
     const s = AGENDA_SUIVI[c && c.statut];
@@ -1051,6 +1068,7 @@ window.viewCourseDetail = function(id) {
         <div style="padding:14px 16px;background:#fafafa;border-radius:14px;border:1px solid #ececec">
           <div style="font-size:11px;font-weight:700;color:#8a8a8a;letter-spacing:0.5px;text-transform:uppercase;margin-bottom:6px">💶 Prix client TTC</div>
           <div style="font-size:22px;color:#1a1a1a;font-weight:700">${totalClient!=null?totalClient.toFixed(2)+'€':'—'}</div>
+          ${paiementBadge(c) ? '<div style="margin-top:6px;margin-left:-4px">' + paiementBadge(c) + '</div>' : ''}
           ${ventilationClient}
         </div>
         <div style="padding:14px 16px;background:#fafafa;border-radius:14px;border:1px solid #ececec">
