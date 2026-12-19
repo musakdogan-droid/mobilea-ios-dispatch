@@ -1221,3 +1221,274 @@ window.gerantSetVan = async function(chauffeurId, vanVal) {
     showToast(vanVal ? 'Véhicule du jour mis à jour ✓' : 'Véhicule retiré ✓');
   } catch(e) { showToast('Erreur d\'enregistrement', true); }
 };
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  REFONTE GÉRANTS — LOT 2 : abonnement de la SOCIÉTÉ (START / PRO / BUSINESS)
+//  Tout passe par le service sécurisé « mobilea-abonnements » : l'application
+//  n'écrit jamais elle-même un plan, un prix, une capacité ou une priorité.
+//   • Gérant : page « Mon abonnement » (plan, capacité, coût, fonctions incluses).
+//   • Admin  : dans la fiche du gérant, un seul choix START / PRO / BUSINESS,
+//              capacités (paliers ou illimité), pointeuse, raison, historique.
+// ═══════════════════════════════════════════════════════════════════════════
+const ABO_PLANS = [['START', 'START — gratuit'], ['PRO', 'PRO — 14,90 € TTC / mois'], ['BUSINESS', 'BUSINESS — 24,90 € TTC / mois']];
+function aboEur(centimes) { return gEur((parseInt(centimes, 10) || 0) / 100); }
+function aboTexte(ex) { return (ex && ex.status && ex.message) ? ex.message : aboMessage(ex); }
+function aboDate(x) { try { return x ? new Date(x).toLocaleDateString('fr-FR') : ''; } catch(e) { return ''; } }
+function aboCapTexte(cap, mot) {
+  if (!cap) return '';
+  if (cap.illimite) return cap.utilises + ' ' + mot + (cap.utilises > 1 ? 's' : '') + ' · illimité';
+  return cap.utilises + ' / ' + cap.max + ' ' + mot + (cap.max > 1 ? 's' : '');
+}
+const ABO_TYPES = { prix_modifies: 'Prix de la société modifiés', prix_par_defaut: 'Retour aux prix par défaut', activation_manuelle: 'Forfait offert', retrait_manuel: 'Offre retirée', gerant_conduit_active: '« Le gérant conduit » coché', gerant_conduit_desactive: '« Le gérant conduit » décoché',
+  chauffeur_cree: 'Chauffeur créé', vehicule_cree: 'Véhicule créé', gerant_rattache: 'Gérant rattaché', priorite_activee: '⭐ ajoutée', priorite_retiree: '⭐ retirée' };
+function aboTypeTexte(t) { return ABO_TYPES[t] || (/^stripe|^customer|^invoice/.test(String(t)) ? 'Paiement : ' + t : String(t || '')); }
+function aboSourceTexte(e) {
+  if (!e) return '';
+  if (e.source === 'manuel') return '🎁 Offert par MOBILEA';
+  if (e.source === 'stripe') return e.etat === 'active' ? '💳 Payé par carte' : (e.etat === 'past_due' ? '⚠️ Paiement en retard' : '💳 ' + e.etat);
+  return 'Gratuit';
+}
+
+// ── GÉRANT : page « Mon abonnement » ────────────────────────────────────────
+window.renderGerantAbo = async function() {
+  const root = document.getElementById('gab-root'); if (!root) return;
+  gCharg(root);
+  let e;
+  try { e = await aboService({ action: 'etat' }); }
+  catch(ex) {
+    root.innerHTML = gCarte('<div style="font-size:13px;color:var(--white)">' + E(ex && ex.code === 'pas_de_societe' ? 'Votre compte n\'est pas encore rattaché à une société. Contactez MOBILEA.' : aboMessage(ex)) + '</div>');
+    return;
+  }
+  const al = e.alerte;
+  const alerte = !al ? '' : al.type === 'retard' ? '⚠️ Paiement en retard : vos fonctions restent ouvertes encore ' + al.joursRestants + ' jour(s).'
+    : al.type === 'impaye' ? '⚠️ Abonnement impayé : retour aux fonctions START. Vos données sont conservées.'
+    : al.type === 'baisse_programmee' ? 'ℹ️ Changement de forfait prévu le ' + aboDate(al.le) + '.'
+    : al.type === 'manuel_expire' ? 'ℹ️ Offre valable jusqu\'au ' + aboDate(al.le) + '.' : '';
+  const ligne = (g, d) => '<div style="display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-top:1px solid var(--border2);font-size:13px;color:var(--white)"><span>' + g + '</span><span style="text-align:right">' + d + '</span></div>';
+  const c = e.cout || {};
+  root.innerHTML = gCarte('<div style="font-size:12px;color:var(--muted)">' + E((e.societe && e.societe.nom) || '') + '</div>'
+      + '<div style="font-size:22px;font-weight:800;color:var(--white);margin:2px 0">' + E(e.plan || 'START') + '</div>'
+      + '<div style="font-size:13px;color:var(--white)">' + E(aboSourceTexte(e)) + (e.prochaineEcheance ? ' · prochaine échéance ' + aboDate(e.prochaineEcheance) : '') + '</div>'
+      + (alerte ? '<div style="margin-top:8px;font-size:13px;color:#f59e0b;font-weight:600">' + E(alerte) + '</div>' : ''))
+    + gCarte('<div style="font-size:13px;font-weight:700;color:var(--white);margin-bottom:4px">Ma capacité</div>'
+      + ligne('👥 Chauffeurs', E(aboCapTexte(e.capacite && e.capacite.chauffeurs, 'chauffeur')))
+      + ligne('🚐 Véhicules', E(aboCapTexte(e.capacite && e.capacite.vehicules, 'véhicule')))
+      + ligne('⭐ Chauffeurs prioritaires', String(e.prioritaires || 0))
+      + ligne('⏱️ Pointeuse', e.pointeuse ? 'incluse' : 'non incluse')
+      + ((e.capacite && e.capacite.chauffeurs && e.capacite.chauffeurs.message) ? '<div style="font-size:12px;color:var(--muted);margin-top:8px">' + E(e.capacite.chauffeurs.message) + '</div>' : ''))
+    + gCarte('<div style="font-size:13px;font-weight:700;color:var(--white);margin-bottom:4px">Coût mensuel</div>'
+      + (c.offert ? '<div style="font-size:13px;color:var(--white)">0,00 € — offert par MOBILEA</div>'
+        : (c.lignes || []).map(l => ligne(E(l.libelle) + (l.quantite > 1 ? ' × ' + l.quantite : ''), aboEur(l.ttc) + ' TTC')).join('')
+          + ligne('<b>Total</b>', '<b>' + aboEur(c.ttc) + ' TTC</b>') + ligne('dont HT', aboEur(c.ht)) + ligne('dont TVA ' + (c.tvaTaux || 20) + ' %', aboEur(c.tva))))
+    + gCarte('<div style="font-size:13px;font-weight:700;color:var(--white);margin-bottom:6px">Fonctions incluses</div>'
+      + '<div style="font-size:13px;color:var(--white);line-height:1.7">' + (e.fonctions || []).map(f => '✓ ' + E(f)).join('<br>') + '</div>'
+      + '<div style="font-size:11px;color:var(--muted);margin-top:10px;line-height:1.5">Pour changer de forfait ou ajouter des chauffeurs, contactez MOBILEA. Le paiement en ligne arrive bientôt.</div>');
+};
+
+// Le menu « Mon abonnement » est visible pour tout gérant (même sans option cochée).
+(function() {
+  const base = window.gNavConstruire || (typeof gNavConstruire === 'function' ? gNavConstruire : null);
+  if (!base) return;
+  const avecAbo = function() {
+    base.apply(this, arguments);
+    try {
+      if (!(SESSION && SESSION.role === 'chauffeur' && SESSION.gerant === true)) return;
+      const nav = document.getElementById('main-nav'); if (!nav || nav.querySelector('[data-p="gerant-abo"]')) return;
+      gPagesCreer();
+      if (!document.getElementById('page-gerant-abo')) return;
+      const ancre = nav.querySelector('.dyn-nav[data-p="messagerie"]');
+      const b = gNavBtn('gerant-abo', 'fa-credit-card', 'Mon abonnement');
+      if (ancre) ancre.insertAdjacentElement('beforebegin', b); else nav.appendChild(b);
+    } catch(e) {}
+  };
+  window.gNavConstruire = avecAbo;
+  try { gNavConstruire = avecAbo; } catch(e) {}
+})();
+
+// ── ADMIN : abonnement de la société dans la fiche du gérant ────────────────
+const ABO_ADM = { uid: '', ficheId: '', soc: '', etat: null, cat: null };
+function aboAdmBloc() {
+  let z = document.getElementById('g-admin-plan');
+  if (z) return z;
+  const opts = document.getElementById('g-admin-opts'); if (!opts) return null;
+  z = document.createElement('div'); z.id = 'g-admin-plan';
+  z.style.cssText = 'margin-top:10px;padding:12px;background:#f0f9ff;border:1px solid #7dd3fc;border-radius:var(--r-sm);font-size:12px;color:#0f172a;line-height:1.5';
+  opts.insertAdjacentElement('beforebegin', z);
+  return z;
+}
+function aboPlansPrix(prix) {
+  if (!prix) return ABO_PLANS;
+  return ABO_PLANS.map(p => [p[0], p[0] + (p[0] === 'START' ? ' — gratuit' : ' — ' + aboEur(prix.plans[p[0]]) + ' TTC / mois')]);
+}
+// Prix propres à la société : modifiables par l'admin seulement (le service vérifie et journalise).
+function aboEuroVal(c) { return ((parseInt(c, 10) || 0) / 100).toFixed(2).replace('.', ','); }
+function aboPrixEditeur(prix) {
+  if (!prix) return '';
+  const champ = (id, lib, c) => '<label style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0"><span>' + lib + '</span><span><input type="text" inputmode="decimal" id="' + id + '" value="' + aboEuroVal(c) + '" style="' + G_IN + ';width:90px;font-size:13px;padding:6px;text-align:right"> €</span></label>';
+  return '<details id="abo-adm-prix" style="margin-top:10px;border-top:1px solid #bae6fd;padding-top:6px"><summary style="cursor:pointer;font-weight:700;color:#075985">💶 Prix pour cette société' + (prix.propres ? ' (personnalisés)' : ' (prix par défaut)') + '</summary>'
+    + '<div style="color:#64748b;margin:4px 0">Prix TTC par mois. La TVA (20 %) est calculée automatiquement. START et le premier chauffeur / véhicule restent gratuits.</div>'
+    + champ('abo-px-PRO', 'Forfait PRO', prix.plans.PRO) + champ('abo-px-BUSINESS', 'Forfait BUSINESS', prix.plans.BUSINESS)
+    + champ('abo-px-pointeuse', 'Pointeuse', prix.pointeuse) + champ('abo-px-prioritaire', 'Chauffeur prioritaire (par chauffeur)', prix.prioritaire)
+    + '<div style="font-weight:700;margin-top:6px">Chauffeurs supplémentaires</div>' + prix.packsChauffeurs.filter(p => p.max !== 1).map(p => champ('abo-px-pc-' + p.max, 'jusqu\'à ' + p.max, p.ttc)).join('')
+    + '<div style="font-weight:700;margin-top:6px">Véhicules supplémentaires</div>' + prix.packsVehicules.filter(p => p.max !== 1).map(p => champ('abo-px-pv-' + p.max, 'jusqu\'à ' + p.max, p.ttc)).join('')
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button type="button" class="btn btn-p btn-xs" onclick="aboAdmPrix(false)">💾 Enregistrer les prix</button>'
+    + (prix.propres ? '<button type="button" class="btn btn-ghost btn-xs" onclick="aboAdmPrix(true)">Revenir aux prix par défaut</button>' : '') + '</div>'
+    + '<div style="color:#64748b;margin-top:4px">La raison (champ ci-dessus) est obligatoire.</div></details>';
+}
+function aboLireEuro(id) {
+  const v = String(gVal(id) || '').trim().replace(/\s/g, '').replace(',', '.');
+  if (!/^\d+(\.\d{1,2})?$/.test(v)) return NaN;
+  return Math.round(parseFloat(v) * 100);
+}
+window.aboAdmPrix = async function(defaut) {
+  if (!(SESSION && SESSION.role === 'admin') || !ABO_ADM.soc) return;
+  const raison = String(gVal('abo-adm-raison') || '').trim();
+  if (raison.length < 3) { aboAdmMsg('Indiquez la raison (au moins 3 caractères).'); return; }
+  const base = ABO_ADM.cat || {}; let tarifs = {};
+  if (!defaut) {
+    // Seuls les prix différents des prix par défaut sont enregistrés pour la société.
+    const diff = (id, def, mettre) => { const v = aboLireEuro(id); if (isNaN(v)) throw new Error('Montant invalide : ' + id.replace('abo-px-', '')); if (v !== def) mettre(v); };
+    try {
+      ['PRO', 'BUSINESS'].forEach(k => diff('abo-px-' + k, base.plans && base.plans[k] && base.plans[k].ttc, v => { (tarifs.plans = tarifs.plans || {})[k] = v; }));
+      diff('abo-px-pointeuse', base.pointeuse && base.pointeuse.ttc, v => { tarifs.pointeuse = v; });
+      diff('abo-px-prioritaire', base.prioritaire && base.prioritaire.ttc, v => { tarifs.prioritaire = v; });
+      [['packsChauffeurs', 'pc'], ['packsVehicules', 'pv']].forEach(([k, c]) => (base[k] || []).filter(p => p.max !== 1).forEach(p => diff('abo-px-' + c + '-' + p.max, p.ttc, v => { (tarifs[k] = tarifs[k] || {})[p.max] = v; })));
+    } catch(ex) { aboAdmMsg(ex.message); return; }
+  }
+  aboAdmMsg('Enregistrement des prix…', true);
+  try {
+    const r = await aboService({ action: 'tarifs_societe', societeId: ABO_ADM.soc, tarifs: tarifs, raison: raison });
+    showToast(defaut || !Object.keys(tarifs).length ? '✅ Prix par défaut pour cette société' : '✅ Prix de la société enregistrés — coût actuel : ' + (r.cout && r.cout.offert ? 'offert' : aboEur(r.cout && r.cout.ttc) + ' TTC'));
+    await aboAdmOuvrir(ABO_ADM.ficheId);
+  } catch(ex) { aboAdmMsg(aboTexte(ex)); }
+};
+function aboPaliers(liste) {
+  return (liste || []).map(p => [String(p.max), p.max === 1 ? '1 (inclus)' : 'jusqu\'à ' + p.max + (p.ttc ? ' (+' + aboEur(p.ttc) + ')' : '')]).concat([['illimite', 'Illimité']]);
+}
+function aboSelect(id, liste, val) {
+  return '<select id="' + id + '" style="' + G_IN + ';font-size:13px;padding:8px">' + liste.map(o => '<option value="' + E(o[0]) + '"' + (String(val) === o[0] ? ' selected' : '') + '>' + E(o[1]) + '</option>').join('') + '</select>';
+}
+async function aboAdmOuvrir(chauffeurId) {
+  const z = aboAdmBloc(); if (!z) return;
+  if (!(SESSION && SESSION.role === 'admin')) { z.style.display = 'none'; return; }
+  const c = chauffeurId ? (D.chauffeurs || []).find(x => x._id === chauffeurId) : null;
+  ABO_ADM.uid = (c && c.uid) || ''; ABO_ADM.ficheId = chauffeurId || ''; ABO_ADM.soc = ''; ABO_ADM.etat = null;
+  if (!c || c.gerant !== true) { z.style.display = 'none'; aboAdmCases(false); return; }
+  z.style.display = '';
+  z.innerHTML = '<b>🏢 Abonnement de la société</b> — chargement…';
+  if (!c.uid) { z.innerHTML = '<b>🏢 Abonnement de la société</b><br>Ce gérant ne s\'est pas encore connecté : l\'abonnement se règle après sa première connexion.'; aboAdmCases(false); return; }
+  let soc = null; try { soc = await gRest('GET', 'societe_de/' + c.uid); } catch(e) {}
+  if (ABO_ADM.ficheId !== (chauffeurId || '')) return;
+  if (!soc) {
+    z.innerHTML = '<b>🏢 Abonnement de la société</b><br>Ce gérant n\'est rattaché à aucune société.'
+      + '<div style="margin-top:8px"><button type="button" class="btn btn-ghost btn-xs" onclick="aboAdmRattacher()">🔗 Le rattacher à « ' + E(c.soc_nom || '') + ' »</button></div>'
+      + '<div id="abo-adm-msg" style="margin-top:6px;color:#b45309"></div>';
+    aboAdmCases(false); return;
+  }
+  ABO_ADM.soc = soc;
+  let e;
+  try { e = await aboService({ action: 'etat', societeId: soc }); } catch(ex) { z.innerHTML = '<b>🏢 Abonnement de la société</b><br>' + E(aboTexte(ex)); aboAdmCases(false); return; }
+  if (ABO_ADM.ficheId !== (chauffeurId || '')) return;
+  try { ABO_ADM.cat = ABO_ADM.cat || await gRest('GET', 'catalogue_abonnement'); } catch(e2) {}
+  ABO_ADM.etat = e;
+  const a = e.abonnement || {}, choix = (a.manualOverride && a.override) ? a.override : a;
+  const cat = ABO_ADM.cat || {};
+  const c2 = e.cout || {};
+  const journal = Object.values(e.journal || {}).sort((x, y) => String(y.le).localeCompare(String(x.le))).slice(0, 8);
+  const geree = !!(a.optionsSynchro === true);
+  z.innerHTML = '<div style="font-size:13px;font-weight:800;color:#075985;margin-bottom:4px">🏢 Abonnement de la société « ' + E((e.societe && e.societe.nom) || '') + ' »</div>'
+    + '<div>Plan actuel : <b>' + E(e.plan) + '</b> · ' + E(aboSourceTexte(Object.assign({}, e, { etat: e.etat }))) + (a.overrideReason ? ' — « ' + E(a.overrideReason) + ' »' : '') + '</div>'
+    + '<div>Chauffeurs : <b>' + E(aboCapTexte(e.capacite.chauffeurs, 'chauffeur')) + '</b> · Véhicules : <b>' + E(aboCapTexte(e.capacite.vehicules, 'véhicule')) + '</b> · ⭐ ' + (e.prioritaires || 0) + ' · Pointeuse : ' + (e.pointeuse ? 'oui' : 'non') + '</div>'
+    + '<div>Coût : <b>' + (c2.offert ? '0,00 € (offert)' : aboEur(c2.ttc) + ' TTC') + '</b>' + (c2.offert ? '' : ' = ' + aboEur(c2.ht) + ' HT + ' + aboEur(c2.tva) + ' TVA ' + (c2.tvaTaux || 20) + ' %') + '</div>'
+    + '<div style="margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:8px">'
+    +   '<div style="grid-column:1/-1">' + gChamp('Forfait', aboSelect('abo-adm-plan', aboPlansPrix(e.prix), choix.plan || 'START')) + '</div>'
+    +   '<div>' + gChamp('Chauffeurs', aboSelect('abo-adm-pc', aboPaliers((e.prix && e.prix.packsChauffeurs) || cat.packsChauffeurs), choix.packChauffeurs || 1)) + '</div>'
+    +   '<div>' + gChamp('Véhicules', aboSelect('abo-adm-pv', aboPaliers((e.prix && e.prix.packsVehicules) || cat.packsVehicules), choix.packVehicules || 1)) + '</div>'
+    + '</div>'
+    + '<label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="abo-adm-pt"' + (choix.pointeuse ? ' checked' : '') + '> Pointeuse (' + aboEur(e.prix ? e.prix.pointeuse : 490) + ' TTC / mois)</label>'
+    + '<label style="display:flex;gap:8px;align-items:flex-start;margin-top:6px"><input type="checkbox" id="abo-adm-acces"' + (geree ? ' checked' : '') + '> <span>Ouvrir au gérant exactement les pages de ce forfait<br><span style="color:#64748b">' + (geree ? 'Déjà le cas : les accès suivent le forfait.' : 'Décoché : ses accès actuels ne changent pas.') + '</span></span></label>'
+    + gChamp('Raison (obligatoire)', '<input type="text" id="abo-adm-raison" maxlength="200" placeholder="ex. offert en attendant le paiement en ligne" style="' + G_IN + ';font-size:13px;padding:8px">')
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">'
+    +   '<button type="button" class="btn btn-p btn-xs" onclick="aboAdmEnregistrer()">🎁 Enregistrer le forfait (offert)</button>'
+    +   (a.manualOverride ? '<button type="button" class="btn btn-ghost btn-xs" onclick="aboAdmRetirer()">Retirer l\'offre</button>' : '')
+    + '</div>'
+    + '<div id="abo-adm-msg" style="margin-top:6px;font-weight:600"></div>'
+    + aboPrixEditeur(e.prix)
+    + (journal.length ? '<div style="margin-top:10px;border-top:1px solid #bae6fd;padding-top:6px"><b>Historique</b>' + journal.map(j => '<div style="color:#334155">' + aboDate(j.le) + ' — ' + E(aboTypeTexte(j.type)) + (j.avant && j.apres ? ' : ' + E((j.avant.override || j.avant).plan || '') + ' → ' + E((j.apres.override || j.apres).plan || '') : '') + (j.raison && !/^-|^[A-Za-z0-9]{20,}$/.test(j.raison) ? ' — ' + E(j.raison) : '') + '</div>').join('') + '</div>' : '');
+  aboAdmCases(geree);
+}
+// Accès gérés par le forfait : les 12 cases deviennent un simple affichage.
+function aboAdmCases(geree) {
+  try {
+    G_OPTIONS.forEach(o => { const cb = document.getElementById('ch-gopt-' + o.k); if (cb) cb.disabled = geree ? true : cb.disabled; });
+    const info = document.getElementById('g-admin-opts-info');
+    const bloc = document.getElementById('g-admin-opts'); if (bloc) bloc.dataset.plan = geree ? '1' : '0';
+    if (info && geree) info.textContent = 'ℹ️ Accès gérés par le forfait de la société (bloc ci-dessus).';
+    const ancien = document.getElementById('g-admin-abo'); if (ancien) ancien.style.display = 'none';
+  } catch(e) {}
+}
+function aboAdmMsg(t, ok) { const m = document.getElementById('abo-adm-msg'); if (m) { m.textContent = t; m.style.color = ok ? '#15803d' : '#b91c1c'; } }
+window.aboAdmEnregistrer = async function() {
+  if (!(SESSION && SESSION.role === 'admin') || !ABO_ADM.soc) return;
+  const raison = String(gVal('abo-adm-raison') || '').trim();
+  if (raison.length < 3) { aboAdmMsg('Indiquez la raison (au moins 3 caractères).'); return; }
+  const pal = v => v === 'illimite' ? 'illimite' : parseInt(v, 10);
+  const corps = { action: 'activer_manuel', societeId: ABO_ADM.soc, plan: gVal('abo-adm-plan'), packChauffeurs: pal(gVal('abo-adm-pc')), packVehicules: pal(gVal('abo-adm-pv')),
+    pointeuse: !!(document.getElementById('abo-adm-pt') || {}).checked, ecrireOptions: !!(document.getElementById('abo-adm-acces') || {}).checked, raison: raison };
+  aboAdmMsg('Enregistrement…', true);
+  try {
+    const r = await aboService(corps);
+    const ch = (r.options || []).map(o => (o.gagne.length ? '+' + o.gagne.length : '') + (o.perd.length ? ' −' + o.perd.length : '')).filter(Boolean).join(', ');
+    showToast('✅ Forfait ' + corps.plan + ' enregistré' + (corps.ecrireOptions && ch ? ' — accès du gérant : ' + ch : ''));
+    await aboAdmOuvrir(ABO_ADM.ficheId);
+    try { await gAdminOptsOuvrirBaseCases(ABO_ADM.ficheId); } catch(e) {}
+  } catch(ex) { aboAdmMsg(aboTexte(ex)); }
+};
+window.aboAdmRetirer = async function() {
+  if (!(SESSION && SESSION.role === 'admin') || !ABO_ADM.soc) return;
+  const raison = String(gVal('abo-adm-raison') || '').trim();
+  if (raison.length < 3) { aboAdmMsg('Indiquez la raison du retrait (au moins 3 caractères).'); return; }
+  const b = document.querySelector('#g-admin-plan [onclick="aboAdmRetirer()"]');
+  if (b && b.dataset.sur !== '1') { b.dataset.sur = '1'; b.textContent = 'Confirmer : retour au forfait payé ou START'; return; }
+  try {
+    await aboService({ action: 'retirer_manuel', societeId: ABO_ADM.soc, raison: raison, ecrireOptions: !!(document.getElementById('abo-adm-acces') || {}).checked });
+    showToast('Offre retirée'); await aboAdmOuvrir(ABO_ADM.ficheId);
+  } catch(ex) { aboAdmMsg(aboTexte(ex)); }
+};
+window.aboAdmRattacher = async function() {
+  if (!(SESSION && SESSION.role === 'admin') || !ABO_ADM.ficheId) return;
+  try { const r = await aboService({ action: 'rattacher_gerant', ficheId: ABO_ADM.ficheId }); showToast(r.societeCreee ? '✅ Société créée et gérant rattaché' : '✅ Gérant rattaché à sa société'); await aboAdmOuvrir(ABO_ADM.ficheId); }
+  catch(ex) { aboAdmMsg(aboTexte(ex)); }
+};
+// Relit les cases (affichage) après un changement de forfait.
+async function gAdminOptsOuvrirBaseCases(chauffeurId) {
+  const c = chauffeurId ? (D.chauffeurs || []).find(x => x._id === chauffeurId) : null; if (!c || !c.uid) return;
+  const o = await gRest('GET', 'gerant_options/' + c.uid);
+  G_OPTIONS.forEach(x => { const cb = document.getElementById('ch-gopt-' + x.k); if (cb) cb.checked = !!(o && o[x.k] === true); });
+}
+(function() {
+  const ouvrir = window.gAdminOptsOuvrir, lire = window.gAdminOptsLire;
+  if (typeof ouvrir === 'function') {
+    const n = async function(chauffeurId) { await ouvrir(chauffeurId); try { await aboAdmOuvrir(chauffeurId); } catch(e) {} };
+    window.gAdminOptsOuvrir = n; try { gAdminOptsOuvrir = n; } catch(e) {}
+  }
+  if (typeof lire === 'function') {
+    // Accès gérés par le forfait : l'enregistrement de la fiche ne réécrit pas les cases.
+    const l = function() { const bloc = document.getElementById('g-admin-opts'); return (bloc && bloc.dataset.plan === '1') ? { _forfait: true } : lire(); };
+    window.gAdminOptsLire = l; try { gAdminOptsLire = l; } catch(e) {}
+  }
+  const enr = window.gAdminOptsEnregistrer;
+  if (typeof enr === 'function') {
+    // Si l'admin retire « Gérant » (fiche enregistrée sans gérant), les accès sont retirés comme avant ;
+    // sinon, rien n'est écrit : le forfait de la société décide.
+    const e2 = async function(chauffeurId, data, saisie) {
+      if (saisie && saisie._forfait === true) {
+        if (data && data.gerant === true) return;
+        const vide = {}; G_OPTIONS.forEach(x => { vide[x.k] = false; });
+        return enr(chauffeurId, data, vide);
+      }
+      return enr(chauffeurId, data, saisie);
+    };
+    window.gAdminOptsEnregistrer = e2; try { gAdminOptsEnregistrer = e2; } catch(e) {}
+  }
+})();
