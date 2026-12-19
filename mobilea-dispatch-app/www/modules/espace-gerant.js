@@ -1348,14 +1348,25 @@ window.aboPortail = async function() {
   try { const r = await aboService({ action: 'portail', retour: location.origin }); if (r.url) aboOuvrirUrl(r.url); }
   catch(ex) { showToast(aboTexte(ex), true); }
 };
+// Chauffeurs actifs d'une société (19/12/2026, c30) : fiches seules, 8 s au plus, jamais d'attente sans fin.
+async function aboChauffeursSociete(e, depuisMemoire) {
+  const soc = (e && e.societe) || {}, nomSoc = String(soc.nom || '').trim(), monSoc = String((typeof SESSION !== 'undefined' && SESSION && SESSION.socNom) || '').trim();
+  let toutes = [];
+  if (depuisMemoire) toutes = (typeof D !== 'undefined' && D.chauffeurs) || [];
+  else {
+    try { toutes = await Promise.race([fbGet('chauffeurs'), new Promise(ok => setTimeout(() => ok(null), 8000))]) || []; } catch(x) { toutes = []; }
+    if (!toutes.length && typeof D !== 'undefined' && D.chauffeurs) toutes = D.chauffeurs;
+  }
+  return toutes.filter(c => c && !c.archived && (c.societeId ? c.societeId === soc.id : ((c.soc_nom || '').trim() && ((c.soc_nom || '').trim() === nomSoc || (!depuisMemoire && (c.soc_nom || '').trim() === monSoc)))));
+}
 // Chauffeurs prioritaires ⭐ — TOUJOURS PAYANTS (19/12/2026, décision de Mustafa), même quand le forfait est offert.
 // Prix du prioritaire de SA société, par chauffeur et par mois, payé par carte. Sans abonnement par carte en cours,
 // cocher un chauffeur ouvre la page de paiement Stripe ; la ⭐ est posée dès que le paiement est reçu. Une ⭐ offerte
 // par MOBILEA est affichée comme telle et ne se retire que par MOBILEA.
 async function aboPrioDessiner(e) {
   const z = document.getElementById('abo-prio'); if (!z) return;
-  let g = null; try { g = await loadGerantData(); } catch(x) {}
-  const liste = ((g && g.mesChauffeurs) || []).filter(c => !c.archived);
+  z.innerHTML = gCarte('<div style="font-size:13px;font-weight:700;color:var(--white)">⭐ Chauffeurs prioritaires</div><div style="font-size:12px;color:var(--muted);margin-top:4px">Chargement de vos chauffeurs…</div>');
+  const liste = await aboChauffeursSociete(e);
   const pl = e.prioritairesListe || {}, pay = e.paiement || {};
   const prix = (e.prixSociete && e.prixSociete.prioritaire != null) ? aboEur(e.prixSociete.prioritaire) : '29,90 €';
   const ligneCh = c => {
@@ -1536,10 +1547,59 @@ async function aboAdmOuvrir(chauffeurId) {
     +   (a.manualOverride ? '<button type="button" class="btn btn-ghost btn-xs" onclick="aboAdmRetirer()">Retirer l\'offre</button>' : '')
     + '</div>'
     + '<div id="abo-adm-msg" style="margin-top:6px;font-weight:600"></div>'
+    + '<div id="abo-adm-prio" style="margin-top:10px;border-top:1px solid #bae6fd;padding-top:6px"></div>'
     + aboPrixEditeur(e.prix)
     + (journal.length ? '<div style="margin-top:10px;border-top:1px solid #bae6fd;padding-top:6px"><b>Historique</b>' + journal.map(j => '<div style="color:#334155">' + aboDate(j.le) + ' — ' + E(aboTypeTexte(j.type)) + (j.avant && j.apres ? ' : ' + E((j.avant.override || j.avant).plan || '') + ' → ' + E((j.apres.override || j.apres).plan || '') : '') + (j.raison && !/^-|^[A-Za-z0-9]{20,}$/.test(j.raison) ? ' — ' + E(j.raison) : '') + '</div>').join('') + '</div>' : '');
   aboAdmCases(geree);
+  try { await aboAdmPrioDessiner(e); } catch(x) {}
 }
+// ⭐ Prioritaires de la société, côté admin (c30) : offrir (gratuit pour la société) ou retirer. Une ⭐ payée par le
+// gérant peut aussi être retirée par l'admin (le service met la facture Stripe à jour).
+async function aboAdmPrioDessiner(e) {
+  const z = document.getElementById('abo-adm-prio'); if (!z) return;
+  const pl = e.prioritairesListe || {}, prix = (e.prixSociete && e.prixSociete.prioritaire != null) ? aboEur(e.prixSociete.prioritaire) : '29,90 €';
+  const liste = await aboChauffeursSociete(e, true);
+  const ligne = c => {
+    const p = pl[c._id], nom = E(((c.prenom || '') + ' ' + (c.nom || '')).trim() || c._id), id = E(c._id);
+    const etat = !p ? (c.prioritaire === true ? '<span style="color:#b45309">⭐ posée sur la fiche (hors abonnement)</span>' : '<span style="color:#64748b">non prioritaire</span>')
+      : p.source === 'admin' ? '<span style="color:#15803d">⭐ 🎁 offert par MOBILEA</span>'
+      : p.actif === false ? '<span style="color:#b45309">⭐ ⚠️ paiement en attente</span>' : '<span style="color:#075985">⭐ 💳 payé par le gérant (' + prix + '/mois)</span>';
+    const bouton = (p || c.prioritaire === true)
+      ? '<button type="button" class="btn btn-ghost btn-xs" data-prio="' + id + '" onclick="aboAdmPrio(\'' + id + '\', false, this)">Retirer</button>'
+      : '<button type="button" class="btn btn-p btn-xs" data-prio="' + id + '" onclick="aboAdmPrio(\'' + id + '\', true, this)">🎁 Offrir ⭐</button>';
+    return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-top:1px solid #e0f2fe"><span>' + nom + '<br><span style="font-size:11px">' + etat + '</span></span>' + bouton + '</div>';
+  };
+  z.innerHTML = '<b>⭐ Chauffeurs prioritaires</b><div style="color:#64748b;font-size:11px;margin:2px 0 4px">« 🎁 Offrir » : gratuit pour la société, le gérant ne peut pas le retirer. Sinon le gérant le paie ' + prix + ' TTC / mois par chauffeur.</div>'
+    + (liste.length ? liste.map(ligne).join('') : '<div style="color:#64748b">Aucun chauffeur actif dans cette société.</div>');
+}
+window.aboAdmPrio = async function(id, actif, bouton) {
+  if (!(SESSION && SESSION.role === 'admin') || !ABO_ADM.soc) return;
+  if (!actif && bouton && bouton.dataset.sur !== '1') { bouton.dataset.sur = '1'; bouton.textContent = 'Confirmer le retrait'; return; }
+  if (bouton) bouton.disabled = true;
+  try {
+    await aboService({ action: 'priorite', societeId: ABO_ADM.soc, chauffeurId: id, actif: actif, offert: true });
+    const c = (D.chauffeurs || []).find(x => x._id === id); if (c) c.prioritaire = actif;
+    if (ABO_ADM.ficheId === id) { const cb = document.getElementById('ch-prioritaire'); if (cb) cb.checked = actif; }
+    try { fbInvalidate('chauffeurs'); } catch(x) {}
+    showToast(actif ? '🎁 Chauffeur prioritaire offert' : 'Priorité retirée');
+    await aboAdmOuvrir(ABO_ADM.ficheId);
+  } catch(ex) { if (bouton) bouton.disabled = false; aboAdmMsg(aboTexte(ex)); }
+};
+// Case « ⭐ Chauffeur prioritaire » de la fiche (admin) : pour un chauffeur rattaché à une société, elle passe par le
+// service (⭐ offerte, comptée dans l'abonnement) au lieu d'écrire seulement le drapeau.
+document.addEventListener('change', async function(ev) {
+  const cb = ev.target; if (!cb || cb.id !== 'ch-prioritaire') return;
+  if (!(typeof SESSION !== 'undefined' && SESSION && SESSION.role === 'admin')) return;
+  const c = ABO_ADM.ficheId ? (D.chauffeurs || []).find(x => x._id === ABO_ADM.ficheId) : null;
+  if (!c || !c.societeId) return;
+  const actif = !!cb.checked; cb.disabled = true;
+  try {
+    await aboService({ action: 'priorite', societeId: c.societeId, chauffeurId: c._id, actif: actif, offert: true });
+    c.prioritaire = actif; try { fbInvalidate('chauffeurs'); } catch(x) {}
+    showToast(actif ? '🎁 Chauffeur prioritaire offert' : 'Priorité retirée');
+  } catch(ex) { cb.checked = !actif; showToast(aboTexte(ex), true); }
+  cb.disabled = false;
+});
 // Accès gérés par le forfait : les 12 cases deviennent un simple affichage.
 function aboAdmCases(geree) {
   try {
