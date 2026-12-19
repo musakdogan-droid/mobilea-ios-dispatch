@@ -2424,7 +2424,16 @@ window.gvehEnregistrer = async function(id) {
   Object.assign(data, co2LireChamps('gveh'), { km: gVal('gveh-km') });
   try {
     if(id) await gRest('PATCH', 'vehicules/' + id, data);
-    else { data.statut = 'actif'; data.createdAt = data.updatedAt; data.createdByUid = gUid(); data.createdByGerant = SESSION.name; await gRest('POST', 'vehicules', data); }
+    else {
+      // CRÉATION par le service sécurisé : il vérifie la société, l'abonnement et la capacité (faille F3 fermée).
+      if(typeof window.aboService !== 'function') { showToast('Service indisponible — réessayez', true); return; }
+      let cree;
+      try { cree = await window.aboService({ action: 'creer_vehicule', vehicule: { marque: data.marque, modele: data.modele, immat: data.immat, annee: data.annee, type: data.type } }); }
+      catch(ex) { showToast('⚠️ ' + (typeof window.aboMessage === 'function' ? window.aboMessage(ex) : 'Création refusée'), true); return; }
+      // Les autres informations (kilométrage, motorisation, CO₂) sont ajoutées ensuite comme une modification.
+      const reste = Object.assign({}, data); ['marque','modele','immat','annee','type','societe'].forEach(function(k){ delete reste[k]; });
+      if(cree && cree.vehiculeId) { try { await gRest('PATCH', 'vehicules/' + cree.vehiculeId, reste); } catch(e) {} }
+    }
     try { fbInvalidate('vehicules'); } catch(e){}
     gSheetFermer('gveh-sheet'); gJT('Véhicule enregistré ✓');
     renderGerantVehicules();
