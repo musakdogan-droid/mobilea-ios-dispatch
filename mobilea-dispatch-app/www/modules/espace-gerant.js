@@ -1302,7 +1302,7 @@ function aboChoixHtml(e) {
   const plans = [['START', 'START — gratuit'], ['PRO', 'PRO — ' + aboEur(px.plans.PRO) + ' TTC / mois'], ['BUSINESS', 'BUSINESS — ' + aboEur(px.plans.BUSINESS) + ' TTC / mois']];
   return gCarte('<div style="font-size:13px;font-weight:700;color:var(--white);margin-bottom:4px">' + (pay.carte ? 'Changer mon forfait' : 'Choisir mon forfait') + '</div>'
     + gChamp('Forfait', sel('abo-g-plan', plans, ch.plan || e.plan || 'START'))
-    + '<div id="abo-g-contenu" style="font-size:12px;color:var(--muted);line-height:1.5;margin:-2px 0 6px">' + E(aboContenuTexte(ch.plan || e.plan || 'START')) + '</div>'
+    + '<div id="abo-g-contenu" style="font-size:12.5px;line-height:1.45;margin:-2px 0 8px;border:1px solid var(--border2);border-radius:10px;padding:8px 10px">' + aboContenuCasesHtml(ch.plan || e.plan || 'START') + '</div>'
     + gChamp('Chauffeurs', sel('abo-g-pc', pal(px.packsChauffeurs, 'chauffeur'), ch.packChauffeurs || 1))
     + gChamp('Véhicules', sel('abo-g-pv', pal(px.packsVehicules, 'véhicule'), ch.packVehicules || 1))
     + '<label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:13px;color:var(--white)"><input type="checkbox" id="abo-g-pt" onchange="aboChoixMaj()"' + (ch.pointeuse ? ' checked' : '') + '> Pointeuse (+' + aboEur(px.pointeuse) + ' TTC / mois)</label>'
@@ -1320,7 +1320,7 @@ let _aboDevisNo = 0;
 window.aboChoixMaj = async function() {
   const z = document.getElementById('abo-g-devis'); if (!z) return;
   const no = ++_aboDevisNo, c = aboChoixLire();
-  try { const zc = document.getElementById('abo-g-contenu'); if (zc) zc.textContent = aboContenuTexte(c.plan); } catch(x) {}
+  try { const zc = document.getElementById('abo-g-contenu'); if (zc) zc.innerHTML = aboContenuCasesHtml(c.plan); } catch(x) {}
   z.textContent = 'Calcul…';
   try {
     const r = await aboService(Object.assign({ action: 'devis' }, c));
@@ -1365,6 +1365,38 @@ const ABO_CONTENU = {
     ['Facturation clients', 'factures à vos clients'], ['Partenaires / sous-traitants', 'vos sous-traitants et leurs chauffeurs'], ['Rapports et statistiques', 'chiffres détaillés de l\'activité'],
     ['Export CSV', 'vos données dans Excel'], ['Import Excel', 'importer vos courses ou clients'], ['Historique / audit', 'qui a fait quoi dans votre espace'], ['Paramètres société', 'préfixe, délais, réglages']]
 };
+// Ce que comprend un forfait, en cases (c34) : ✓ compris, — pas dans ce forfait. Liste cumulée START → PRO → BUSINESS.
+function aboContenuCasesHtml(plan) {
+  const rang = { START: 0, PRO: 1, BUSINESS: 2 }, r = rang[plan] != null ? rang[plan] : 0;
+  return ['START', 'PRO', 'BUSINESS'].map(p => (ABO_CONTENU[p] || []).map(x => {
+    const ok = rang[p] <= r;
+    return '<label style="display:flex;gap:8px;align-items:flex-start;padding:3px 0;color:' + (ok ? 'var(--white)' : 'var(--muted)') + ';opacity:' + (ok ? '1' : '.55') + '">'
+      + '<input type="checkbox" disabled' + (ok ? ' checked' : '') + ' style="margin-top:2px;flex-shrink:0">'
+      + '<span><b>' + E(x[0]) + '</b> — ' + E(x[1]) + (ok ? '' : ' <span style="font-size:11px">(' + p + ')</span>') + '</span></label>';
+  }).join('')).join('');
+}
+// Accès du gérant (les 12 cases de sa fiche) qui vont avec un forfait — même règle que le service des abonnements.
+const ABO_ACCES_PLAN = { START: ['chauffeurs', 'vehicules'], PRO: ['suivi', 'agenda', 'planning'], BUSINESS: ['clients', 'facturation', 'soustraitants', 'rapports', 'historique', 'parametres'] };
+function aboAccesDuPlan(plan, pointeuse) {
+  const rang = { START: 0, PRO: 1, BUSINESS: 2 }, r = rang[plan] != null ? rang[plan] : 0, o = {};
+  ['START', 'PRO', 'BUSINESS'].forEach(p => { if (rang[p] <= r) ABO_ACCES_PLAN[p].forEach(k => { o[k] = true; }); });
+  if (pointeuse) o.pointage = true;
+  return o;
+}
+window.aboAccesDuPlan = aboAccesDuPlan;
+// Admin : forfait ou pointeuse changés → cases d'accès cochées selon le forfait, et application à l'enregistrement.
+document.addEventListener('change', function (ev) {
+  const id = ev.target && ev.target.id;
+  if (id !== 'abo-adm-plan' && id !== 'abo-adm-pt') return;
+  if (!(typeof SESSION !== 'undefined' && SESSION && SESSION.role === 'admin')) return;
+  try {
+    const o = aboAccesDuPlan(gVal('abo-adm-plan'), !!(document.getElementById('abo-adm-pt') || {}).checked);
+    G_OPTIONS.forEach(x => { const cb = document.getElementById('ch-gopt-' + x.k); if (cb) cb.checked = !!o[x.k]; });
+    const ac = document.getElementById('abo-adm-acces'); if (ac) ac.checked = true;
+    aboAdmMsg('Accès du gérant cochés selon le forfait ' + gVal('abo-adm-plan') + ' — appliqués à l\'enregistrement.', true);
+  } catch (x) {}
+});
+
 function aboContenuTexte(plan) {
   const l = ABO_CONTENU[plan] || []; const n = l.map(x => x[0]).join(', ');
   return plan === 'START' ? n : (plan === 'PRO' ? 'Tout START, plus : ' : 'Tout PRO, plus : ') + n;
