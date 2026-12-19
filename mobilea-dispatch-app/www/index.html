@@ -1321,6 +1321,7 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
                 <div class="fld"><label>🚌 Sprinter (heures)</label><input type="number" id="dl-sprinter" step="1" min="0" max="720" placeholder="48" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none"></div>
                 <div class="fld"><label>🖤 Classe S (heures)</label><input type="number" id="dl-classes" step="1" min="0" max="720" placeholder="12" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none"></div>
                 <div class="fld"><label>🥂 Limousine (heures)</label><input type="number" id="dl-limousine" step="1" min="0" max="720" placeholder="0" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none"></div>
+                <div class="fld"><label>♿ Fauteuil roulant PMR (heures)</label><input type="number" id="dl-pmr" step="1" min="0" max="720" placeholder="48" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none"></div>
               </div>
               <button class="btn btn-p" style="margin-top:12px" onclick="saveDelaisResa()"><i class="fas fa-save"></i> Enregistrer les délais</button>
             </div>
@@ -2749,7 +2750,7 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
       <input type="hidden" id="cb-pax-notes" value="">
       <div class="fld" style="display:flex;align-items:center;gap:10px;background:#fff8ed;border:1px solid #e6c36a;border-radius:10px;padding:10px 12px;min-height:44px">
         <input type="checkbox" id="cb-immediate" style="width:18px;height:18px;flex-shrink:0">
-        <label for="cb-immediate" style="margin:0;font-size:13px;font-weight:600;color:#111;cursor:pointer;text-transform:none;letter-spacing:0;line-height:1.35">J'ai besoin d'un chauffeur immédiatement — proposer en priorité au chauffeur disponible le plus proche</label>
+        <label for="cb-immediate" style="margin:0;font-size:13px;font-weight:600;color:#111;cursor:pointer;text-transform:none;letter-spacing:0;line-height:1.35">J'ai besoin d'un chauffeur immédiatement — proposé d'abord à nos chauffeurs prioritaires, puis à tous</label>
       </div>
       <input type="hidden" id="cb-paiement-ligne" value="">
       <input type="hidden" id="cb-prix-stripe" value="">
@@ -3483,9 +3484,15 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
       </div>
     </div>
 
+    <!-- Cartes enregistrées (c33) -->
+    <div id="mb-cartes" style="display:none;margin-bottom:12px;"></div>
+
     <!-- Carte bancaire -->
+    <div id="mb-nouvelle-carte">
     <label style="font-size:12px;color:#666;display:block;margin-bottom:5px;">Carte bancaire</label>
     <div id="mb-card-element" style="border:1px solid #ddd;border-radius:8px;padding:11px 12px;background:#fff;"></div>
+    <label id="mb-save-wrap" style="display:none;align-items:center;gap:8px;margin-top:10px;font-size:13px;color:#333;cursor:pointer;"><input type="checkbox" id="mb-save-card" checked style="width:18px;height:18px;flex-shrink:0;"> Enregistrer cette carte pour mes prochaines réservations</label>
+    </div>
     <div id="mb-card-errors" style="color:#e53935;font-size:12px;margin-top:6px;min-height:18px;"></div>
 
     <button id="mb-pay-btn" onclick="submitMbPay()" style="width:100%;margin-top:14px;padding:12px;background:#c8a96e;color:#0f1117;border:none;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;">🔒 Payer <span id="mb-pay-btn-amt"></span></button>
@@ -3515,6 +3522,42 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
   }
 
   let stripe, cardElement, currentCourse = {};
+  // Cartes enregistrées (c33) : proposées seulement quand le service de paiement les accepte (« cartes: true »).
+  let _mbCartesOk = null, _mbCarteChoisie = '';
+  async function mbCartesPossible() {
+    if (_mbCartesOk !== null) return _mbCartesOk;
+    try { const r = await fetch(WORKER_URL.replace('/create-payment-intent', '/'), { method: 'GET' }); const d = await r.json(); _mbCartesOk = !!(d && d.cartes === true); }
+    catch (e) { return false; }
+    return _mbCartesOk;
+  }
+  function mbChoisirCarte(id) {
+    _mbCarteChoisie = id || '';
+    document.querySelectorAll('#mb-cartes [data-pm]').forEach(function (b) { const on = b.getAttribute('data-pm') === _mbCarteChoisie; b.style.borderColor = on ? '#c8a96e' : '#ddd'; b.style.background = on ? '#fffaf0' : '#fff'; const k = b.querySelector('.mb-ck'); if (k) k.style.opacity = on ? '1' : '0'; });
+    const nv = document.getElementById('mb-nouvelle-carte'); if (nv) nv.style.display = _mbCarteChoisie ? 'none' : '';
+    const er = document.getElementById('mb-card-errors'); if (er) er.textContent = '';
+  }
+  window.mbChoisirCarte = mbChoisirCarte;
+  async function mbChargerCartes() {
+    const zone = document.getElementById('mb-cartes'), save = document.getElementById('mb-save-wrap');
+    _mbCarteChoisie = ''; if (zone) { zone.style.display = 'none'; zone.innerHTML = ''; } if (save) save.style.display = 'none';
+    const nv = document.getElementById('mb-nouvelle-carte'); if (nv) nv.style.display = '';
+    const client = (typeof SESSION !== 'undefined') && !!SESSION && SESSION.role === 'client';
+    if (!client || !(await mbCartesPossible())) return;
+    if (save) save.style.display = 'flex';
+    if (typeof _ccApi !== 'function' || !zone) return;
+    let cartes = [];
+    try { const d = await _ccApi('list'); cartes = (d && d.cards) || []; } catch (e) { return; }
+    cartes = cartes.filter(function (c) { return c && /^pm_/.test(c.id || ''); });
+    if (!cartes.length) return;
+    const esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (x) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[x]; }); };
+    const nom = function (b) { return ({ visa: 'Visa', mastercard: 'Mastercard', amex: 'American Express', cartes_bancaires: 'Carte Bancaire' })[String(b || '').toLowerCase()] || 'Carte'; };
+    const btn = 'display:flex;align-items:center;justify-content:space-between;width:100%;padding:11px 12px;border:2px solid #ddd;border-radius:10px;background:#fff;cursor:pointer;font-size:13px;color:#1a1a1a;text-align:left;margin-bottom:6px;';
+    zone.innerHTML = '<div style="font-size:12px;color:#666;margin-bottom:6px;">Mes cartes enregistrées</div>'
+      + cartes.map(function (c) { return '<button type="button" data-pm="' + esc(c.id) + '" onclick="mbChoisirCarte(this.getAttribute(\'data-pm\'))" style="' + btn + '"><span>💳 ' + esc(nom(c.brand)) + ' •••• ' + esc(c.last4) + (c.exp ? ' · exp. ' + esc(c.exp) : '') + '</span><span class="mb-ck" style="color:#c8a96e;opacity:0">✓</span></button>'; }).join('')
+      + '<button type="button" data-pm="" onclick="mbChoisirCarte(\'\')" style="' + btn + '"><span>➕ Utiliser une autre carte</span><span class="mb-ck" style="color:#c8a96e;opacity:0">✓</span></button>';
+    zone.style.display = 'block';
+    mbChoisirCarte(cartes[0].id);
+  }
 
   let paymentRequest = null;
 
@@ -3685,7 +3728,7 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
     const fmt = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" }).format(amount);
     document.getElementById("mb-pay-desc").textContent = desc ?? courseId;
     document.getElementById("mb-pay-amt").textContent = fmt;
-    document.getElementById("mb-pay-btn-amt").textContent = fmt;
+    { const _amtEl = document.getElementById("mb-pay-btn-amt"); if (_amtEl) _amtEl.textContent = fmt; }
     document.getElementById("mb-pay-btn").disabled = false;
     document.getElementById("mb-pay-btn").innerHTML = "🔒 Payer " + fmt;
     document.getElementById("mb-card-errors").textContent = "";
@@ -3699,6 +3742,7 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
       initStripe();
       await initPaymentRequest(currentCourse.amount);
       initPayPal(currentCourse.amount);
+      try { await mbChargerCartes(); } catch (e) {}
     }, 50);
   };
 
@@ -3719,15 +3763,19 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
     const btn = document.getElementById("mb-pay-btn");
     btn.disabled = true; btn.textContent = "⏳ Traitement…";
     try {
+      // c33 : carte enregistrée choisie, ou nouvelle carte à enregistrer (case cochée)
+      const saveEl = document.getElementById("mb-save-card"), saveWrap = document.getElementById("mb-save-wrap");
+      const extra = _mbCarteChoisie ? { paymentMethodId: _mbCarteChoisie }
+        : ((saveEl && saveEl.checked && saveWrap && saveWrap.style.display !== "none") ? { saveCard: true } : {});
       const res = await fetch(WORKER_URL, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idToken: await _stripeIdToken(), amount: currentCourse.amount, courseId: currentCourse.courseId, clientName: currentCourse.clientName }),
+        body: JSON.stringify(Object.assign({ idToken: await _stripeIdToken(), amount: currentCourse.amount, courseId: currentCourse.courseId, clientName: currentCourse.clientName }, extra)),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Erreur Worker");
-      const { error, paymentIntent } = await stripe.confirmCardPayment(data.clientSecret, {
-        payment_method: { card: cardElement, billing_details: { name: currentCourse.clientName } },
-      });
+      const { error, paymentIntent } = await stripe.confirmCardPayment(data.clientSecret, _mbCarteChoisie
+        ? { payment_method: _mbCarteChoisie }
+        : { payment_method: { card: cardElement, billing_details: { name: currentCourse.clientName } } });
       if (error) {
         document.getElementById("mb-card-errors").textContent = error.message;
         btn.disabled = false;
