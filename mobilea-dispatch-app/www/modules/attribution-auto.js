@@ -7,39 +7,57 @@
 // (aucune réponse de l'admin/dispatch), on l'attribue automatiquement au
 // chauffeur disponible le plus proche du lieu de prise en charge.
 async function checkAutoDispatchFallback(courses) {
-  // NOTE : le dispatch automatique de secours passe désormais par le CYCLE
-  // D'OFFRE (startOfferCycle → offre 60s Accepter/Refuser), géré par
-  // checkExpiredOffers. Cette fonction ne fait donc plus d'attribution directe
-  // pour les demandes déjà prises en charge par une offre. Elle sert uniquement
-  // de filet pour les demandes client qui n'ont JAMAIS reçu d'offre (ex: créées
-  // sans coche "immédiate") et restées sans réponse > 1 min.
+  // DEMANDE IMMÉDIATE (19/12/2026, c33, règle de Mustafa) — réservation d'un client dont la prise en charge est dans
+  // moins de 30 min, encore sans chauffeur :
+  //   1. proposée d'abord aux chauffeurs PRIORITAIRES (⭐) ;
+  //   2. si aucun n'accepte en 5 min, ouverte à TOUS (bascule de verifierOffresPrioritairesExpirees) ;
+  //   3. si toujours personne 5 min plus tard, notification au dispatch « toujours personne ».
+  // Une réservation « carte bancaire » n'est proposée qu'une fois payée. Seuls admin et dispatch font ces écritures
+  // (les règles de la base ne les permettent pas aux autres comptes) : il faut une application dispatch ou admin ouverte.
+  if(!SESSION || !['admin','dispatch'].includes(SESSION.role)) return;
+  const IMMEDIAT_MIN = 30, PRIO_MIN = 5, ALERTE_MIN = 5;
   const now = Date.now();
-  const pending = courses.filter(c =>
-    c.statut === 'nouvelle' &&
-    c.source === 'client' &&
-    !c.chauffeur &&
-    !c.autoDispatchDone &&
-    !c.offerCandidateIds &&      // pas déjà dans un cycle d'offre
-    c.createdAt &&
-    (now - new Date(c.createdAt).getTime()) >= 60000 &&
-    // RÈGLE DES 20 MIN : ne dispatcher automatiquement que si le trajet est
-    // imminent (≤ 20 min). Sinon, on laisse le dispatch/admin gérer à la main.
-    c.datetime && ((new Date(c.datetime).getTime() - now) / 60000) <= 20
-  );
-  if(!pending.length) return;
-  for(const c of pending) {
-    // VERROU ANTI-BOUCLE : on marque la course AVANT de tenter quoi que ce soit,
-    // pour qu'elle ne soit jamais retraitée (et donc jamais re-SMS) au passage
-    // suivant, même si l'attribution échoue.
-    await fbUpdate('courses', c._id, { autoDispatchDone: true });
-    const started = await startOfferCycle(c._id, c.pickupLat||null, c.pickupLng||null);
-    if(started) {
-      await addLog(`🤖 Aucune réponse dispatch en 1 min — proposition automatique au chauffeur le plus proche`);
-    } else {
-      await addLog(`🤖 Demande sans réponse en 1 min mais aucun chauffeur disponible`);
-    }
+  const payee = c => { try { return (typeof stripeCoursePayee === 'function') ? stripeCoursePayee(c) : ['paye','payé','en_ligne'].indexOf(c.paiement_statut) >= 0; } catch(e) { return false; } };
+  const aLancer = (courses || []).filter(c => {
+    if(!c || c.statut !== 'nouvelle' || c.source !== 'client' || c.chauffeur || c.autoDispatchDone || c.offerCandidateIds || c.gClient) return false;
+    if(c.mode_paiement === 'carte' && !payee(c)) return false;          // paiement en ligne pas encore accepté
+    const t0 = c.datetime ? new Date(c.datetime).getTime() : NaN;
+    if(isNaN(t0)) return false;
+    const min = (t0 - now) / 60000;
+    return min <= IMMEDIAT_MIN && min > -60;
+  });
+  for(const c of aLancer) {
+    const prios = (D.chauffeurs || []).filter(ch => ch.prioritaire === true && !ch.archived && !ch.blocked);
+    const lieu = `${c.client||''} — ${(c.depart||c.lieu||'')} → ${(c.arrivee||'')}`;
+    const base = { chauffeur:'', offerChauffeurId:null, autoDispatchDone:true, immediatAuto:true, immediatPrio:prios.length > 0, ouverteLe:new Date(now).toISOString(), ouvertePar:'Automatique (demande immédiate)' };
+    try {
+      if(prios.length) {
+        const maj = Object.assign({ statut:'offre_prioritaire', prioritaireExpire:new Date(now + PRIO_MIN*60000).toISOString() }, base);
+        await fbUpdate('courses', c._id, maj); Object.assign(c, maj);
+        await addLog(`⚡ Demande immédiate proposée aux ${prios.length} chauffeur(s) prioritaire(s) — ouverte à tous dans ${PRIO_MIN} min si personne n'accepte : ${lieu}`, c._id);
+        await notifierOffreChauffeurs([c], 'prio');
+      } else {
+        const maj = Object.assign({ statut:'offre_ouverte', prioritaireExpire:null }, base);
+        await fbUpdate('courses', c._id, maj); Object.assign(c, maj);
+        await addLog(`⚡ Demande immédiate ouverte à tous les chauffeurs (aucun prioritaire) : ${lieu}`, c._id);
+        await notifierOffreChauffeurs([c], 'tous');
+      }
+    } catch(e) {}
+  }
+  const sansPersonne = (courses || []).filter(c => c && c.immediatAuto && !c.alerteSansChauffeur && !c.chauffeur
+    && ['offre_prioritaire','offre_ouverte'].includes(c.statut) && c.ouverteLe
+    && (now - new Date(c.ouverteLe).getTime()) >= ((c.immediatPrio ? PRIO_MIN : 0) + ALERTE_MIN) * 60000);
+  for(const c of sansPersonne) {
+    try {
+      const quand = new Date(now).toISOString();
+      await fbUpdate('courses', c._id, { alerteSansChauffeur: quand }); c.alerteSansChauffeur = quand;
+      const lieu = `${c.client||''} — ${(c.depart||c.lieu||'')} → ${(c.arrivee||'')}`;
+      await addLog(`⚠️ Demande immédiate : toujours aucun chauffeur — ${lieu}`, c._id);
+      await notifierStaff('⚠️ Toujours personne pour ce transfert', `${lieu} — ${fdt(c.datetime)} · à attribuer à la main`, 'https://app.mobilea-app.com/#dispatch');
+    } catch(e) {}
   }
 }
+
 
 // ★ OPTI : filet de sécurité très lent (60 s). Le listener Firebase temps réel
 // (startMessagesListener) gère déjà toutes les mises à jour instantanément —
