@@ -901,7 +901,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-19-c32';
+const APP_JEU = '2026-12-19-c33';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -5343,10 +5343,10 @@ const PAX_CAP = {berline:3,eco:3,van:8,sprinter:19,bus:35,pmr:4,limousine:8,clas
 // s'il est déjà dans le délai), la saisie après coup d'un transfert passé par le dispatch, les imports
 // (Excel, LogiPax). Depuis le 16/12/2026 au soir (c17), la règle vaut aussi pour l'espace privé des gérants
 // (nouveau transfert, modification, copie) et pour les réservations de leurs clients.
-const RESA_DELAIS_DEFAUT = { sprinter: 48, classes: 12, limousine: 0 };
+const RESA_DELAIS_DEFAUT = { sprinter: 48, classes: 12, limousine: 0, pmr: 48 };
 const RESA_DELAIS = Object.assign({}, RESA_DELAIS_DEFAUT);
-const RESA_DELAIS_CHAMPS = { sprinter: 'delaiSprinter', classes: 'delaiClasses', limousine: 'delaiLimousine' };
-const RESA_GAMMES_NOM = { sprinter: 'Sprinter', classes: 'Classe S', limousine: 'Limousine' };
+const RESA_DELAIS_CHAMPS = { sprinter: 'delaiSprinter', classes: 'delaiClasses', limousine: 'delaiLimousine', pmr: 'delaiPmr' };
+const RESA_GAMMES_NOM = { sprinter: 'Sprinter', classes: 'Classe S', limousine: 'Limousine', pmr: 'Fauteuil roulant (PMR)' };
 let _resaDelaisLe = 0;
 // Reprend les délais enregistrés avec les tarifs hors zone (fiche « config_tarif », lisible par tous les comptes).
 function resaDelaisAppliquer(cfg) {
@@ -5414,15 +5414,16 @@ window.saveDelaisResa = async function() {
     delaiSprinter: lireChamp('dl-sprinter', RESA_DELAIS_DEFAUT.sprinter),
     delaiClasses: lireChamp('dl-classes', RESA_DELAIS_DEFAUT.classes),
     delaiLimousine: lireChamp('dl-limousine', RESA_DELAIS_DEFAUT.limousine),
+    delaiPmr: lireChamp('dl-pmr', RESA_DELAIS_DEFAUT.pmr),
     updatedAt: new Date().toISOString(),
   };
   const existing = await fbGet('config_tarif');
   if(existing && existing[0]) { await fbUpdate('config_tarif', existing[0]._id, data); }
   else { await fbPush('config_tarif', Object.assign({}, DEFAULT_HORS_ZONE, data)); }
   resaDelaisAppliquer(data); _resaDelaisLe = Date.now();
-  ['sprinter','classes','limousine'].forEach(v => { const el = document.getElementById('dl-'+v); if(el) el.value = RESA_DELAIS[v]; });
-  showToast(`Délais enregistrés ✓ — Sprinter ${resaDelaiTexte(RESA_DELAIS.sprinter)} · Classe S ${resaDelaiTexte(RESA_DELAIS.classes)} · Limousine ${resaDelaiTexte(RESA_DELAIS.limousine)}`);
-  try { await addLog(`Délais de réservation : Sprinter ${RESA_DELAIS.sprinter} h, Classe S ${RESA_DELAIS.classes} h, Limousine ${RESA_DELAIS.limousine} h`); } catch(e){}
+  ['sprinter','classes','limousine','pmr'].forEach(v => { const el = document.getElementById('dl-'+v); if(el) el.value = RESA_DELAIS[v]; });
+  showToast(`Délais enregistrés ✓ — Sprinter ${resaDelaiTexte(RESA_DELAIS.sprinter)} · Classe S ${resaDelaiTexte(RESA_DELAIS.classes)} · Limousine ${resaDelaiTexte(RESA_DELAIS.limousine)} · PMR ${resaDelaiTexte(RESA_DELAIS.pmr)}`);
+  try { await addLog(`Délais de réservation : Sprinter ${RESA_DELAIS.sprinter} h, Classe S ${RESA_DELAIS.classes} h, Limousine ${RESA_DELAIS.limousine} h, PMR ${RESA_DELAIS.pmr} h`); } catch(e){}
 };
 
 window.updatePaxMax = function() {
@@ -10684,7 +10685,7 @@ window.loadHorsZoneForm = async function() {
   const disp = document.getElementById('hz-tarif-display');
   if(disp) disp.textContent = `${parseFloat(hz.eco)>0?'Éco '+hz.eco+'€/km · ':''}Berline ${hz.berline||1.8}€/km · Van ${hz.van||2.2}€/km · Sprinter ${hz.sprinter||2.8}€/km`;
   // Délais minimum de réservation (Sprinter, Classe S, Limousine)
-  try { resaDelaisAppliquer(hz); ['sprinter','classes','limousine'].forEach(v => { const el = document.getElementById('dl-'+v); if(el) el.value = RESA_DELAIS[v]; }); } catch(e){}
+  try { resaDelaisAppliquer(hz); ['sprinter','classes','limousine','pmr'].forEach(v => { const el = document.getElementById('dl-'+v); if(el) el.value = RESA_DELAIS[v]; }); } catch(e){}
   // Prix minimum par gamme des clients particuliers (19/12/2026)
   try { const mp = (hz && hz.minParticulier && typeof hz.minParticulier === 'object') ? hz.minParticulier : {}; MP_GAMMES.forEach(k => { const el = document.getElementById('mp-'+k); if(el) { const n = parseFloat(mp[k]); el.value = n > 0 ? String(n) : ''; el.disabled = SESSION.role !== 'admin'; } }); } catch(e){}
 };
@@ -10722,6 +10723,20 @@ window.renderTarifs = async function() {
   loadHorsZoneForm();
 };
 
+// Client particulier (19/12/2026, c33) : inscription libre, ou compte « particulier » dont la société est son propre nom.
+// Partenaires, clients d'un gérant et comptes société (société ≠ nom de la personne) n'en sont pas.
+function cbEstParticulier() {
+  try {
+    if(!SESSION || SESSION.role !== 'client' || SESSION.isPartenaire || SESSION.isGClient || SESSION.isSecurite) return false;
+    if(window._clientType === 'partner' || SESSION.type === 'partner') return false;
+    if(SESSION.source === 'auto_inscription') return true;
+    if(SESSION.type !== 'particulier' && window._clientType !== 'particulier') return false;
+    const n = s => String(s || '').trim().replace(/\s+/g, ' ').toUpperCase();
+    return !n(SESSION.societe) || n(SESSION.societe) === n(SESSION.name);
+  } catch(e) { return false; }
+}
+window.cbEstParticulier = cbEstParticulier;
+
 // Sélection du mode de paiement (particulier) : carte / paypal / onboard
 window.cbSelectPaiement = function(mode) {
   const el = document.getElementById('cb-mode-paiement');
@@ -10745,7 +10760,9 @@ window.cbSelectPaiement = function(mode) {
 };
 
 window.submitClientBooking=async function(){
-  const dep=document.getElementById('cb-dep').value.trim();const arr=document.getElementById('cb-arr').value.trim();const dt=document.getElementById('cb-dt').value;
+  const dep=document.getElementById('cb-dep').value.trim();const arr=document.getElementById('cb-arr').value.trim();let dt=document.getElementById('cb-dt').value;
+  // « J'ai besoin d'un chauffeur immédiatement » : la prise en charge est maintenant (c33).
+  if(document.getElementById('cb-immediate')?.checked) { const _n = new Date(); _n.setMinutes(_n.getMinutes() - _n.getTimezoneOffset()); dt = _n.toISOString().slice(0,16); }
   if(!dep||!arr||!dt){showToast('Départ, arrivée et date obligatoires',true);return;}
   // Un client ne peut pas réserver dans le passé (admin/dispatch ne sont pas concernés par cette limite)
   const now = new Date(); now.setMinutes(now.getMinutes()-now.getTimezoneOffset());
@@ -10755,6 +10772,8 @@ window.submitClientBooking=async function(){
   const _vehRes = document.getElementById('cb-veh')?.value || cbCurrentVeh;
   try { await resaDelaisCharger(); } catch(e){}
   if(resaTropTot(_vehRes, dt, false)) { showToast(resaMessage(_vehRes, true), true); return; }
+  // Fauteuil roulant (PMR) : délai minimum réglé par l'admin (48 h par défaut) — c33.
+  if(document.getElementById('cb-opt-pmr')?.checked && resaTropTot('pmr', dt, false)) { showToast(resaMessage('pmr', true), true); return; }
   // Gammes Éco, Classe S, Limousine : seulement si elles sont proposées à ce compte et qu'un prix existe pour ce trajet.
   // Client d'un gérant : pas de prix affiché (c'est le gérant qui fixe son prix), donc pas de condition de prix.
   if(CB_GAMMES_OPTION.includes(_vehRes) && (!cbGammeAutorisee(_vehRes) || (!SESSION.isGClient && !(cbCurrentPrix > 0)))) { showToast('Cette gamme n\'est pas disponible pour ce trajet.', true); return; }
@@ -10844,7 +10863,7 @@ window.submitClientBooking=async function(){
 
   // Mode de paiement (particuliers) : carte / paypal / onboard.
   // Par défaut "onboard" (paiement au chauffeur) — aucun paiement en ligne déclenché.
-  const isParticulier = SESSION?.type === 'particulier' || SESSION?.source === 'auto_inscription' || window._clientType === 'particulier';
+  const isParticulier = cbEstParticulier();
   const modePaiement = isParticulier ? (document.getElementById('cb-mode-paiement')?.value || 'onboard') : 'facture';
   const paiementLigneEl = document.getElementById('cb-paiement-ligne');
   const prixStripeEl = document.getElementById('cb-prix-stripe');
@@ -10960,7 +10979,7 @@ window.submitClientBooking=async function(){
   // ne se déclenche QUE si le trajet est dans moins de 20 min. Au-delà, la
   // course reste en "nouvelle" pour que le dispatch/admin l'assigne à la main.
   // (Le bouton "immédiate" n'a plus d'effet : c'est l'heure du trajet qui décide.)
-  const DISPATCH_AUTO_THRESHOLD_MIN = 20;
+  const DISPATCH_AUTO_THRESHOLD_MIN = 30;   // c33 : demande immédiate = moins de 30 min
   const minutesUntilTrip = (new Date(dt).getTime() - Date.now()) / 60000;
   const autoDispatch = minutesUntilTrip <= DISPATCH_AUTO_THRESHOLD_MIN;
 
@@ -10973,7 +10992,7 @@ window.submitClientBooking=async function(){
       // secours automatique (chauffeur le plus proche sous 1 min) qui s'en
       // charge. On prévient le staff et on informe le client honnêtement.
       notifierStaff('🆕 Nouvelle réservation (urgente)', `${E(SESSION.societe||SESSION.name)} — ${dep} → ${arr} — ${fdt(dt)}`, 'https://app.mobilea-app.com/#dispatch');
-      showToast('✓ Demande urgente reçue — nous recherchons le chauffeur le plus proche, vous serez prévenu dès qu\'il accepte');
+      showToast('✓ Demande immédiate reçue — elle est proposée à nos chauffeurs, vous serez prévenu dès qu\'un chauffeur accepte');
     } else if(autoDispatch && newId) {
       showToast('🔍 Recherche du chauffeur le plus proche...');
       notifierStaff('🆕 Nouvelle réservation (urgente)', `${E(SESSION.societe||SESSION.name)} — ${dep} → ${arr} — ${fdt(dt)}`, 'https://app.mobilea-app.com/#dispatch');
