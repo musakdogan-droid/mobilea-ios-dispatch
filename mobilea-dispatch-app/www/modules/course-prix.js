@@ -398,6 +398,9 @@ async function autoFillPrix() {
     // 1) ZONES PERSONNALISÉES du client (mots-clés définis par l'admin) —
     //    prioritaires car les plus spécifiques.
     const gridC = clientGrids[client] || (await (async()=>{ try{ await getClientGridPrice(client,'R','berline',1);}catch(e){} return clientGrids[client]||{}; })());
+    // Prix minimum de ce partenaire pour la gamme (19/12/2026) : appliqué à tous ses trajets.
+    const _minP = (typeof cbMinPartenaire === 'function') ? cbMinPartenaire(client, veh) : 0;
+    const _pl = function(x) { return (typeof cbPlancher === 'function') ? cbPlancher(x, _minP) : x; };
     const customZones = Array.isArray(gridC._custom) ? gridC._custom : [];
     for(const zone of customZones) {
       const kwDep = zone.kwDep||[], kwArr = zone.kwArr||[];
@@ -415,7 +418,7 @@ async function autoFillPrix() {
         const elPrix = document.getElementById('fc-prix');
         const elCh = document.getElementById('fc-prix-chauffeur');
         const ps = document.getElementById('prix-suggest');
-        if(elPrix) elPrix.value = pc.client + extra*(pc.suppClient||0);
+        if(elPrix) elPrix.value = _pl(pc.client + extra*(pc.suppClient||0));
         if(elCh) elCh.value = pc.chauffeur + extra*(pc.suppChauffeur||0);
         calcMarge();
         if(ps) { ps.style.display='block'; ps.innerHTML = `💡 Tarif ${E(client)} : <strong>${elPrix.value}€</strong> client | <strong>${elCh.value}€</strong> chauffeur (${E(zone.label||'trajet')})`; }
@@ -456,6 +459,7 @@ async function autoFillPrix() {
       const elPrix = document.getElementById('fc-prix');
       const elCh = document.getElementById('fc-prix-chauffeur');
       const ps = document.getElementById('prix-suggest');
+      dp.client = _pl(dp.client);
       if(elPrix) elPrix.value = dp.client;
       if(elCh) elCh.value = dp.chauffeur;
       calcMarge();
@@ -533,6 +537,8 @@ async function autoFillPrix() {
   if(prixMin > 0 && prixClient > 0 && prixClient < prixMin) {
     prixClient = prixMin;
   }
+  // Prix minimum du partenaire pour la gamme (19/12/2026), saisi dans sa grille tarifaire.
+  if(typeof cbPlancher === 'function' && typeof cbMinPartenaire === 'function') prixClient = cbPlancher(prixClient, cbMinPartenaire(client, veh));
 
   const elPrix = document.getElementById('fc-prix');
   const elCh = document.getElementById('fc-prix-chauffeur');
