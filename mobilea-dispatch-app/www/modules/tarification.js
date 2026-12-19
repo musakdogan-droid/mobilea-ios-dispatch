@@ -248,6 +248,19 @@ async function cbGrillePartenaire(soc) {
   try { if(soc && !clientGrids[soc]) await getClientGridPrice(soc, 'R', 'berline', 1); } catch(e) {}
 }
 window.cbMinPartenaire = cbMinPartenaire; window.cbHorsZonePour = cbHorsZonePour;
+// ── Prix minimum par gamme sur TOUS les trajets (19/12/2026, demande de Mustafa) ─────────────────────────────────
+// Partenaire : minimum de sa grille (« _min », saisi par l'admin). Client particulier : minimum général par gamme
+// (« minParticulier » de la fiche config_tarif, saisi par l'admin). Client d'un gérant : minimum de son gérant
+// (voir gcPrix). Grille, zone fixe ou tarif au km : un prix plus bas monte au minimum de la gamme. Un trajet sans
+// prix reste sans prix (le minimum ne crée jamais un prix).
+function cbMinParticulier(horsZone, veh) {
+  try { const o = horsZone && horsZone.minParticulier; const m = (o && typeof o === 'object') ? parseFloat(o[veh]) : 0; return m > 0 ? m : 0; } catch(e) { return 0; }
+}
+function cbPlancher(prix, min) {
+  const p = parseFloat(prix) || 0, m = parseFloat(min) || 0;
+  return (p > 0 && m > 0 && p < m) ? m : p;
+}
+window.cbMinParticulier = cbMinParticulier; window.cbPlancher = cbPlancher;
 // 3) La distance facturée est celle du trajet le plus COURT (avant : le trajet le plus rapide du moment, qui peut
 //    faire un détour). Renvoie { km, min, res } ou null si Google ne répond pas (on garde alors l'ancien calcul).
 function cbItineraireCourt(dep, arr) {
@@ -295,6 +308,8 @@ function cbMajSelonDate() {
     if(nuit !== i.nuit) {
       const pr = calcPrixVeh(cbCurrentVeh, i.zones, cbHorsZonePour(i.horsZone, i.soc, cbCurrentVeh), i.dep, i.arr, i.dist, nuit);
       if(!(pr.prix > 0)) return;
+      // prix minimum de la gamme (19/12/2026) : partenaire → le sien ; client particulier → le minimum général
+      pr.prix = cbPlancher(pr.prix, i.soc ? cbMinPartenaire(i.soc, cbCurrentVeh) : (i.part ? cbMinParticulier(i.horsZone, cbCurrentVeh) : 0));
       cbCurrentPrix = pr.prix; i.nuit = nuit;
       const fmt = new Intl.NumberFormat('fr-FR', { style:'currency', currency:'EUR', minimumFractionDigits:0 }).format(cbCurrentPrix);
       ['cb-recap-prix', 'cb-final-prix', 'cb-prix-label'].forEach(function(id) { const e = document.getElementById(id); if(e) e.textContent = fmt; });
@@ -403,6 +418,9 @@ async function cbUpdatePrixUI(prix, distKm, dureeMin, zoneName, zones, horsZone,
   // Minimum de facturation hors zone propre à ce partenaire, par gamme (17/12/2026) : il remplace le minimum général.
   if(isPartner && partnerClient) await cbGrillePartenaire(partnerClient);
   const _socMin = (isPartner && partnerClient) ? partnerClient : '';
+  // Prix minimum de la gamme sur tous les trajets (19/12/2026) : partenaire → le sien ; client particulier → le
+  // minimum général des particuliers ; client d'un gérant → aucun ici (c'est le prix du gérant qui s'affiche).
+  const _minDe = function(v) { return _gcC ? 0 : (isPartner ? (partnerClient ? cbMinPartenaire(partnerClient, v) : 0) : cbMinParticulier(horsZone, v)); };
 
   // Mettre à jour les cartes véhicule (Éco, Berline, Van, Sprinter, Classe S, Limousine)
   const vehs = CB_GAMMES;
@@ -420,6 +438,7 @@ async function cbUpdatePrixUI(prix, distKm, dureeMin, zoneName, zones, horsZone,
       if(_zoneFixe) { const match = matchZone(zones, dep, arr); p = match ? (match.zone[v]||0) : 0; }
       else { p = distKm ? calcPrixVeh(v, zones, cbHorsZonePour(horsZone, _socMin, v), dep, arr, distKm, isNuit).prix : 0; }
     }
+    p = cbPlancher(p, _minDe(v));
     prixVeh[v] = p;
     const el = document.getElementById(`veh-${v}-prix`);
     if(el && !_gcC) el.textContent = p ? fmt(p) : '—';
@@ -444,6 +463,8 @@ async function cbUpdatePrixUI(prix, distKm, dureeMin, zoneName, zones, horsZone,
   if(isPartner && prixGrille[cbCurrentVeh]) { prix = prixGrille[cbCurrentVeh]; zoneName = zoneName || 'Tarif société'; }
   else if(CB_GAMMES_OPTION.includes(cbCurrentVeh)) { prix = prixVeh[cbCurrentVeh]; }
   else if(!_zoneFixe && cbMinPartenaire(_socMin, cbCurrentVeh) > 0 && prixVeh[cbCurrentVeh] > 0) { prix = prixVeh[cbCurrentVeh]; }   // tarif au km avec le minimum du partenaire pour cette gamme
+  // Prix minimum de la gamme (19/12/2026) : le prix retenu ne descend jamais sous le minimum, quelle que soit sa source.
+  if(!_gcC) prix = (prixVeh[cbCurrentVeh] > 0) ? prixVeh[cbCurrentVeh] : cbPlancher(prix, _minDe(cbCurrentVeh));
 
   // Afficher l'estimation
   const estWrap = document.getElementById('cb-prix-estimate');
@@ -465,7 +486,7 @@ async function cbUpdatePrixUI(prix, distKm, dureeMin, zoneName, zones, horsZone,
 
   cbCurrentPrix = prix;
   // Comment ce prix a été obtenu : sert à l'étape 2, quand la date de la course change (majoration nuit / week-end).
-  cbPrixInfo = { source: (isPartner && prixGrille[cbCurrentVeh]) ? 'grille' : (_zoneFixe ? 'zone' : 'km'), nuit: !!isNuit, dist: dk, dep: dep, arr: arr, zones: zones, horsZone: horsZone, soc: _socMin };
+  cbPrixInfo = { source: (isPartner && prixGrille[cbCurrentVeh]) ? 'grille' : (_zoneFixe ? 'zone' : 'km'), nuit: !!isNuit, dist: dk, dep: dep, arr: arr, zones: zones, horsZone: horsZone, soc: _socMin, part: (!isPartner && !_gcC) };
   if(_gcC) { try { if(typeof gcPrixAfficher === 'function') gcPrixAfficher(); } catch(e) {} }
 }
 
