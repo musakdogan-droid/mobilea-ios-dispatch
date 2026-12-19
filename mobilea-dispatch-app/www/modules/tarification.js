@@ -227,6 +227,8 @@ function cbDateCourse() {
 function cbSocPartenaire() {
   try {
     if(!SESSION || SESSION.role !== 'client') return '';
+    // c33 : le particulier (société = son nom) n'a pas de minimum « partenaire ».
+    if(typeof cbEstParticulier === 'function' && cbEstParticulier()) return '';
     const _hasSoc = !!(SESSION.societe && String(SESSION.societe).trim());
     const isPartner = window._clientType === 'partner' || SESSION.type === 'partner' || _hasSoc;
     return isPartner ? (SESSION.societe || SESSION.client || '') : '';
@@ -413,7 +415,7 @@ async function cbUpdatePrixUI(prix, distKm, dureeMin, zoneName, zones, horsZone,
 
   // Partenaire : on privilégie SA grille tarifaire (prix négociés société).
   const _hasSoc = !!(SESSION && SESSION.societe && String(SESSION.societe).trim());
-  const isPartner = window._clientType === 'partner' || SESSION?.type === 'partner' || _hasSoc;
+  const isPartner = !(typeof cbEstParticulier === 'function' && cbEstParticulier()) && (window._clientType === 'partner' || SESSION?.type === 'partner' || _hasSoc);
   const partnerClient = isPartner ? (SESSION?.societe || SESSION?.client || '') : '';
   // Minimum de facturation hors zone propre à ce partenaire, par gamme (17/12/2026) : il remplace le minimum général.
   if(isPartner && partnerClient) await cbGrillePartenaire(partnerClient);
@@ -540,6 +542,7 @@ function cbEcoAutorisee() {
   try {
     if(!SESSION || SESSION.role !== 'client' || SESSION.isSecurite) return false;
     if(SESSION.isGClient) return true;
+    if(typeof cbEstParticulier === 'function' && cbEstParticulier()) return true;     // c33 : Éco pour tous les particuliers
     const _hasSoc = !!(SESSION.societe && String(SESSION.societe).trim());
     const isPartner = window._clientType === 'partner' || SESSION.type === 'partner' || _hasSoc;
     if(!isPartner) return true;
@@ -657,9 +660,9 @@ window.cbStep2 = function() {
   // Type de client — un partenaire a une SOCIÉTÉ (Value Retail...) ou vient
   // du portail #partner. On ne se fie PAS seulement à SESSION.type qui peut
   // être mal renseigné ('particulier' alors que c'est un compte société).
-  const _hasSociete = !!(SESSION && SESSION.societe && String(SESSION.societe).trim());
-  const isPartner = window._clientType === 'partner' || SESSION?.type === 'partner' || _hasSociete;
-  const isParticulier = !isPartner && (SESSION?.type === 'particulier' || SESSION?.source === 'auto_inscription' || window._clientType === 'particulier');
+  // c33 : un particulier inscrit a une « société » égale à son nom — ce n'est pas un compte société.
+  const isParticulier = (typeof cbEstParticulier === 'function') ? cbEstParticulier() : false;
+  const isPartner = !isParticulier;
   const paiementWrap = document.getElementById('cb-paiement-wrap');
   const submitLabel = document.getElementById('cb-submit-label');
   const submitBtn = document.getElementById('cb-submit-btn');
@@ -683,8 +686,10 @@ window.cbStep2 = function() {
     if(pmPaypal) pmPaypal.style.display = 'none'; // PayPal désactivé (pas de Client ID) — pour réactiver : remettre '' + décommenter le SDK PayPal en tête de fichier
     if(pmOnboard) pmOnboard.style.display = '';
     if(pmCompte) pmCompte.style.display = 'none';
-    if(submitLabel) submitLabel.textContent = 'Réserver et payer';
-    if(submitBtn) submitBtn.innerHTML = '<i class="fas fa-lock" style="margin-right:6px"></i> Réserver et payer';
+    // Le mode choisi (à bord par défaut) décide du libellé du bouton ; jamais « compte société » pour un particulier.
+    const _mp = document.getElementById('cb-mode-paiement');
+    const _modeP = (_mp && ['carte','onboard'].includes(_mp.value)) ? _mp.value : 'onboard';
+    if(typeof cbSelectPaiement === 'function') { try { cbSelectPaiement(_modeP); } catch(e){} }
   } else {
     // Partenaire : afficher le bloc paiement, mais seulement Compte + PAB.
     if(paiementWrap) paiementWrap.style.display = 'block';
@@ -709,6 +714,12 @@ window.cbStep2 = function() {
     if(submitBtn) submitBtn.innerHTML = '<i class="fas fa-paper-plane" style="margin-right:6px"></i> Envoyer la demande';
   }
 
+  window._cbImmPossible = !isPartner;
+  try {
+    const _pmr = document.getElementById('cb-opt-pmr');
+    if(_pmr && !_pmr.dataset.delai) { _pmr.dataset.delai = '1'; _pmr.addEventListener('change', cbDelaiEtape2); }
+    if(_pmr && _pmr.checked) cbDelaiEtape2();
+  } catch(e){}
   document.getElementById('cb-step1').style.display = 'none';
   document.getElementById('cb-step2').style.display = 'block';
   // Majoration nuit / week-end du tarif au km : d'après la date de la course saisie ici (17/12/2026).
@@ -720,6 +731,32 @@ window.cbStep2 = function() {
   } catch(e){}
   cbMajSelonDate();
 };
+
+// c33 : délai minimum de l'étape 2 = le plus grand de la gamme choisie et, si « Fauteuil roulant (PMR) » est coché,
+// du délai PMR (48 h par défaut). Date proposée et date minimum suivent ; « chauffeur immédiatement » est retiré.
+function cbDelaiEtape2() {
+  try {
+    const dtEl = document.getElementById('cb-dt'); if(!dtEl) return;
+    const pmr = !!document.getElementById('cb-opt-pmr')?.checked;
+    const hVeh = resaDelaiH(cbCurrentVeh), hPmr = pmr ? resaDelaiH('pmr') : 0, h = Math.max(hVeh, hPmr);
+    const m = new Date(Date.now() + h * 3600000); if(h > 0) m.setMinutes(m.getMinutes() + 10);
+    m.setMinutes(m.getMinutes() - m.getTimezoneOffset());
+    const mStr = m.toISOString().slice(0,16);
+    dtEl.setAttribute('min', mStr);
+    if(h > 0 && (!dtEl.value || dtEl.value < mStr)) dtEl.value = mStr;
+    const imm = document.getElementById('cb-immediate'), immWrap = imm && imm.closest('.fld');
+    if(h > 0 && imm) imm.checked = false;
+    if(immWrap) immWrap.style.display = (h > 0 || !window._cbImmPossible) ? 'none' : '';
+    let note = document.getElementById('cb-pmr-note');
+    if(!note) {
+      const pmrEl = document.getElementById('cb-opt-pmr'), zone = pmrEl && pmrEl.closest('.fld');
+      if(zone) { note = document.createElement('div'); note.id = 'cb-pmr-note'; note.style.cssText = 'display:none;margin-top:8px;padding:8px 10px;background:#fffaeb;border:1px solid #fedf89;border-radius:10px;font-size:12.5px;color:#93370d;font-weight:600'; zone.appendChild(note); }
+    }
+    if(note) { if(pmr && hPmr > 0) { note.textContent = '♿ ' + resaMessage('pmr', true); note.style.display = 'block'; } else note.style.display = 'none'; }
+    try { cbMajSelonDate(); } catch(e){}
+  } catch(e){}
+}
+window.cbDelaiEtape2 = cbDelaiEtape2;
 
 // ─── bloc d'origine : lignes 19683 à 19849 de app.js (version du 14/12/2026, 14 modules) ───
 // ── ADMIN — Zones tarifaires ────────────────────────────────────────────────
