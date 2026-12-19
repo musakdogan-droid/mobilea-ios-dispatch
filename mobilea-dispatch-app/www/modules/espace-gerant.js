@@ -1240,7 +1240,8 @@ function aboCapTexte(cap, mot) {
   return cap.utilises + ' / ' + cap.max + ' ' + mot + (cap.max > 1 ? 's' : '');
 }
 const ABO_TYPES = { prix_modifies: 'Prix de la société modifiés', prix_par_defaut: 'Retour aux prix par défaut', activation_manuelle: 'Forfait offert', retrait_manuel: 'Offre retirée', gerant_conduit_active: '« Le gérant conduit » coché', gerant_conduit_desactive: '« Le gérant conduit » décoché',
-  chauffeur_cree: 'Chauffeur créé', vehicule_cree: 'Véhicule créé', gerant_rattache: 'Gérant rattaché', priorite_activee: '⭐ ajoutée', priorite_retiree: '⭐ retirée' };
+  chauffeur_cree: 'Chauffeur créé', vehicule_cree: 'Véhicule créé', gerant_rattache: 'Gérant rattaché', priorite_activee: '⭐ ajoutée', priorite_retiree: '⭐ retirée',
+  paiement_demande: 'Paiement demandé', priorite_non_posee: '⭐ non posée (paiement reçu)', changement_forfait: 'Changement de forfait' };
 function aboTypeTexte(t) { return ABO_TYPES[t] || (/^stripe|^customer|^invoice/.test(String(t)) ? 'Paiement : ' + t : String(t || '')); }
 function aboSourceTexte(e) {
   if (!e) return '';
@@ -1277,14 +1278,15 @@ window.renderGerantAbo = async function() {
       + ligne('⏱️ Pointeuse', e.pointeuse ? 'incluse' : 'non incluse')
       + ((e.capacite && e.capacite.chauffeurs && e.capacite.chauffeurs.message) ? '<div style="font-size:12px;color:var(--muted);margin-top:8px">' + E(e.capacite.chauffeurs.message) + '</div>' : ''))
     + gCarte('<div style="font-size:13px;font-weight:700;color:var(--white);margin-bottom:4px">Coût mensuel</div>'
-      + (c.offert ? '<div style="font-size:13px;color:var(--white)">0,00 € — offert par MOBILEA</div>'
-        : (c.lignes || []).map(l => ligne(E(l.libelle) + (l.quantite > 1 ? ' × ' + l.quantite : ''), aboEur(l.ttc) + ' TTC')).join('')
+      + ((c.offert && !(c.ttc > 0)) ? '<div style="font-size:13px;color:var(--white)">0,00 € — offert par MOBILEA</div>'
+        : (c.offert ? '<div style="font-size:13px;color:var(--white);margin-bottom:4px">🎁 Forfait offert par MOBILEA</div>' : '')
+          + (c.lignes || []).map(l => ligne(E(l.libelle) + (l.quantite > 1 ? ' × ' + l.quantite : ''), aboEur(l.ttc) + ' TTC')).join('')
           + ligne('<b>Total</b>', '<b>' + aboEur(c.ttc) + ' TTC</b>') + ligne('dont HT', aboEur(c.ht)) + ligne('dont TVA ' + (c.tvaTaux || 20) + ' %', aboEur(c.tva))))
     + gCarte('<div style="font-size:13px;font-weight:700;color:var(--white);margin-bottom:6px">Fonctions incluses</div>'
       + '<div style="font-size:13px;color:var(--white);line-height:1.7">' + (e.fonctions || []).map(f => '✓ ' + E(f)).join('<br>') + '</div>'
       + (e.source === 'manuel' ? '<div style="font-size:11px;color:var(--muted);margin-top:10px;line-height:1.5">Votre forfait est offert par MOBILEA. Pour le modifier, contactez MOBILEA.</div>' : ''))
     + (e.source === 'manuel' ? '' : aboChoixHtml(e))
-    + ((e.source === 'manuel' || (e.paiement && e.paiement.carte)) ? '<div id="abo-prio"></div>' : '');
+    + '<div id="abo-prio"></div>';      // chauffeurs prioritaires : pour tout gérant, toujours payants (19/12/2026)
   window._aboEtat = e;
   if (e.source !== 'manuel') { try { aboChoixMaj(); } catch(x) {} }
   if (document.getElementById('abo-prio')) { try { await aboPrioDessiner(e); } catch(x) {} }
@@ -1346,20 +1348,44 @@ window.aboPortail = async function() {
   try { const r = await aboService({ action: 'portail', retour: location.origin }); if (r.url) aboOuvrirUrl(r.url); }
   catch(ex) { showToast(aboTexte(ex), true); }
 };
-// Chauffeurs prioritaires ⭐ (29,90 € TTC / mois chacun aux prix par défaut ; payé par carte, ou offert)
+// Chauffeurs prioritaires ⭐ — TOUJOURS PAYANTS (19/12/2026, décision de Mustafa), même quand le forfait est offert.
+// Prix du prioritaire de SA société, par chauffeur et par mois, payé par carte. Sans abonnement par carte en cours,
+// cocher un chauffeur ouvre la page de paiement Stripe ; la ⭐ est posée dès que le paiement est reçu. Une ⭐ offerte
+// par MOBILEA est affichée comme telle et ne se retire que par MOBILEA.
 async function aboPrioDessiner(e) {
   const z = document.getElementById('abo-prio'); if (!z) return;
   let g = null; try { g = await loadGerantData(); } catch(x) {}
   const liste = ((g && g.mesChauffeurs) || []).filter(c => !c.archived);
-  const prix = e.prixSociete ? aboEur(e.prixSociete.prioritaire) : '';
-  z.innerHTML = gCarte('<div style="font-size:13px;font-weight:700;color:var(--white);margin-bottom:4px">⭐ Chauffeurs prioritaires</div>'
-    + '<div style="font-size:11px;color:var(--muted);margin-bottom:6px">' + (e.source === 'manuel' ? 'Offerts par MOBILEA.' : prix + ' TTC / mois par chauffeur, ajouté à votre abonnement (prorata le premier mois).') + ' Ils voient les offres prioritaires 15 minutes avant les autres ; la priorité ne garantit pas l\'attribution.</div>'
-    + (liste.length ? liste.map(c => '<label style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 0;border-top:1px solid var(--border2);font-size:13px;color:var(--white)"><span>' + E(((c.prenom || '') + ' ' + (c.nom || '')).trim()) + '</span><input type="checkbox" ' + (c.prioritaire === true ? 'checked ' : '') + 'onchange="aboPrio(\'' + E(c._id) + '\', this)"></label>').join('') : '<div style="font-size:13px;color:var(--muted)">Aucun chauffeur.</div>'));
+  const pl = e.prioritairesListe || {}, pay = e.paiement || {};
+  const prix = (e.prixSociete && e.prixSociete.prioritaire != null) ? aboEur(e.prixSociete.prioritaire) : '29,90 €';
+  const ligneCh = c => {
+    const p = pl[c._id], nom = E(((c.prenom || '') + ' ' + (c.nom || '')).trim());
+    if (p && p.source === 'admin') return '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 0;border-top:1px solid var(--border2);font-size:13px;color:var(--white)"><span>⭐ ' + nom + '</span><span style="font-size:11px;color:var(--muted)">🎁 offert par MOBILEA</span></div>';
+    const coche = !!p || (!e.prioritairesListe && c.prioritaire === true);
+    const attente = p && p.source === 'paye' && !p.actif ? ' <span style="font-size:11px;color:#f59e0b">⚠️ paiement en attente</span>' : '';
+    return '<label style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 0;border-top:1px solid var(--border2);font-size:13px;color:var(--white)"><span>' + (coche ? '⭐ ' : '') + nom + attente + '</span><span style="display:flex;align-items:center;gap:8px"><span style="font-size:11px;color:var(--muted)">' + prix + '/mois</span><input type="checkbox" ' + (coche ? 'checked ' : '') + 'onchange="aboPrio(\'' + E(c._id) + '\', this)"></span></label>';
+  };
+  z.innerHTML = gCarte('<div style="font-size:13px;font-weight:700;color:var(--white);margin-bottom:4px">⭐ Chauffeurs prioritaires — ' + prix + ' TTC / mois par chauffeur</div>'
+    + '<div style="font-size:11px;color:var(--muted);margin-bottom:6px;line-height:1.5">Payé par carte' + (pay.carte ? ', ajouté à votre abonnement par carte (prorata le premier mois).' : ' : cochez un chauffeur, la page de paiement sécurisée s\'ouvre ; la ⭐ est posée dès que le paiement est reçu.')
+    + (e.source === 'manuel' ? ' Votre forfait reste offert par MOBILEA : seuls les chauffeurs prioritaires sont payants.' : '')
+    + ' Ils voient les offres prioritaires 15 minutes avant les autres ; la priorité ne garantit pas l\'attribution.</div>'
+    + (pay.disponible === false ? '<div style="font-size:12px;color:#f59e0b;margin-bottom:6px">Le paiement en ligne n\'est pas encore activé : contactez MOBILEA.</div>' : '')
+    + (liste.length ? liste.map(ligneCh).join('') : '<div style="font-size:13px;color:var(--muted)">Aucun chauffeur.</div>')
+    + ((pay.client && e.source === 'manuel') ? '<button type="button" class="btn btn-ghost btn-sm" style="margin-top:10px;width:100%" onclick="aboPortail()">🧾 Ma carte, mes factures, résiliation</button>' : ''));
 }
 window.aboPrio = async function(id, cb) {
   const actif = !!cb.checked; cb.disabled = true;
-  try { await aboService({ action: 'priorite', chauffeurId: id, actif: actif }); showToast(actif ? '⭐ Chauffeur prioritaire ajouté' : 'Priorité retirée'); try { fbInvalidate('chauffeurs'); } catch(e) {} renderGerantAbo(); }
-  catch(ex) { cb.checked = !actif; cb.disabled = false; showToast(aboTexte(ex), true); }
+  try {
+    const r = await aboService({ action: 'priorite', chauffeurId: id, actif: actif, retour: location.origin });
+    if (r && r.paiement && r.url) {          // pas d'abonnement par carte : paiement d'abord, ⭐ posée au retour
+      cb.checked = false; cb.disabled = false;
+      showToast('💳 Chauffeur prioritaire : ' + aboEur(r.ttc) + ' TTC / mois — page de paiement sécurisée');
+      aboOuvrirUrl(r.url); return;
+    }
+    showToast(actif ? '⭐ Chauffeur prioritaire ajouté — facturé sur votre carte' : 'Priorité retirée');
+    try { fbInvalidate('chauffeurs'); } catch(e) {} renderGerantAbo();
+  }
+  catch(ex) { cb.checked = !actif; cb.disabled = false; showToast(ex && ex.code === 'offert_admin' ? ex.message : aboTexte(ex), true); }
 };
 // Retour de la page de paiement Stripe : ouvrir « Mon abonnement ».
 (function() {
@@ -1589,3 +1615,89 @@ async function gAdminOptsOuvrirBaseCases(chauffeurId) {
     window.gAdminOptsEnregistrer = e2; try { gAdminOptsEnregistrer = e2; } catch(e) {}
   }
 })();
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  ADMIN — page « Abonnements gérants » (19/12/2026, demande de Mustafa)
+//  • Prix PAR DÉFAUT des abonnements : forfaits PRO / BUSINESS, pointeuse, chauffeur prioritaire, paliers de
+//    chauffeurs et de véhicules. Enregistrés par le service (contrôles, journal, prix envoyés à Stripe pour les
+//    abonnements par carte en cours, à partir de la prochaine échéance).
+//  • Liste des sociétés : forfait, origine (offert / carte / gratuit), prioritaires, prix propres, coût du mois.
+//    « Modifier » ouvre la fiche du gérant sur « 💶 Prix pour cette société » (prix propres, forfait offert).
+// ═══════════════════════════════════════════════════════════════════════════
+const ABG = { liste: [], prix: null };
+function abgChamp(id, lib, c) {
+  return '<label style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;font-size:13px;color:var(--white)"><span>' + lib + '</span><span style="white-space:nowrap"><input type="text" inputmode="decimal" id="' + id + '" value="' + aboEuroVal(c) + '" style="' + G_IN + ';width:96px;font-size:14px;padding:7px;text-align:right"> €</span></label>';
+}
+window.renderAbonnementsGerants = async function() {
+  const root = document.getElementById('abg-root'); if (!root) return;
+  if (!(SESSION && SESSION.role === 'admin')) { root.innerHTML = '<div style="padding:30px;text-align:center;color:var(--muted)">Réservé à l\'administrateur.</div>'; return; }
+  root.innerHTML = '<div style="padding:30px;text-align:center;color:var(--muted)">Chargement…</div>';
+  let r;
+  try { r = await aboService({ action: 'liste_societes' }); }
+  catch(ex) {
+    root.innerHTML = '<div style="padding:24px;color:var(--white)">' + E(ex && ex.code === 'action_inconnue' ? 'Le service des abonnements doit d\'abord être mis à jour (version 9).' : aboTexte(ex)) + '</div>';
+    return;
+  }
+  if (!r || !r.prixParDefaut || !r.prixParDefaut.plans) { root.innerHTML = '<div style="padding:24px;color:var(--white)">Le service des abonnements ne répond pas comme prévu : il doit d\'abord être mis à jour (version 9).</div>'; return; }
+  ABG.liste = r.societes || []; ABG.prix = r.prixParDefaut;
+  const p = ABG.prix;
+  const SRC = { manuel: '🎁 Offert', stripe: '💳 Carte', aucun: 'Gratuit' };
+  let h = '<div class="sec" style="margin-bottom:16px"><div class="sec-h"><div class="sec-t"><i class="fas fa-euro-sign"></i> Prix par défaut des abonnements</div></div><div style="padding:14px 16px">'
+    + '<div style="font-size:12px;color:var(--muted);margin-bottom:10px;line-height:1.5">Prix TTC par mois, pour toutes les sociétés qui n\'ont pas leurs propres prix. TVA 20 % calculée automatiquement. START, le premier chauffeur et le premier véhicule restent gratuits. Pour un abonnement déjà payé par carte, le nouveau prix vaut à partir de la prochaine échéance.'
+    + (r.modifieLe ? ' Dernière modification : ' + E(aboDate(r.modifieLe)) + '.' : '') + '</div>'
+    + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:4px 24px">'
+    + '<div>' + abgChamp('abg-px-PRO', 'Forfait PRO', p.plans.PRO) + abgChamp('abg-px-BUSINESS', 'Forfait BUSINESS', p.plans.BUSINESS)
+    + abgChamp('abg-px-pointeuse', 'Pointeuse', p.pointeuse) + abgChamp('abg-px-prioritaire', '⭐ Chauffeur prioritaire (par chauffeur)', p.prioritaire) + '</div>'
+    + '<div><div style="font-weight:700;font-size:12px;color:var(--muted);text-transform:uppercase;margin:4px 0">Chauffeurs supplémentaires</div>' + p.packsChauffeurs.filter(x => x.max !== 1).map(x => abgChamp('abg-px-pc-' + x.max, 'jusqu\'à ' + x.max, x.ttc)).join('') + '</div>'
+    + '<div><div style="font-weight:700;font-size:12px;color:var(--muted);text-transform:uppercase;margin:4px 0">Véhicules supplémentaires</div>' + p.packsVehicules.filter(x => x.max !== 1).map(x => abgChamp('abg-px-pv-' + x.max, 'jusqu\'à ' + x.max, x.ttc)).join('') + '</div>'
+    + '</div><label style="display:block;margin-top:12px;font-size:12px;color:var(--muted)">Raison du changement *<input type="text" id="abg-raison" maxlength="200" placeholder="ex : nouveaux prix 2027" style="' + G_IN + ';width:100%;margin-top:4px"></label>'
+    + '<button type="button" class="btn btn-p" style="margin-top:12px" onclick="abgPrixEnregistrer()"><i class="fas fa-save"></i> Enregistrer les prix par défaut</button>'
+    + '<div id="abg-msg" style="font-size:12px;margin-top:8px"></div></div></div>';
+  h += '<div class="sec"><div class="sec-h"><div class="sec-t"><i class="fas fa-building"></i> Sociétés (' + ABG.liste.length + ')</div></div><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px;min-width:640px">'
+    + '<thead><tr style="text-align:left;color:var(--muted);font-size:11px;text-transform:uppercase"><th style="padding:8px 12px">Société</th><th style="padding:8px">Forfait</th><th style="padding:8px">Origine</th><th style="padding:8px">⭐</th><th style="padding:8px">Prix</th><th style="padding:8px;text-align:right">Coût / mois</th><th style="padding:8px"></th></tr></thead><tbody>'
+    + ABG.liste.map(s => '<tr style="border-top:1px solid var(--border)"><td style="padding:9px 12px;font-weight:700;color:var(--white)">' + E(s.nom) + '</td>'
+      + '<td style="padding:9px 8px">' + E(s.plan) + (s.pointeuse ? ' + pointeuse' : '') + '</td>'
+      + '<td style="padding:9px 8px">' + E(SRC[s.source] || s.source) + (s.carte && s.source !== 'stripe' ? ' · 💳 prioritaires' : '') + '</td>'
+      + '<td style="padding:9px 8px">' + (s.prioritaires || 0) + '</td>'
+      + '<td style="padding:9px 8px">' + (s.prixPropres ? '<b style="color:var(--gold)">propres</b>' : 'par défaut') + '</td>'
+      + '<td style="padding:9px 8px;text-align:right;white-space:nowrap">' + (s.offert && !(s.coutTtc > 0) ? 'offert' : aboEur(s.coutTtc) + ' TTC') + '</td>'
+      + '<td style="padding:9px 8px;text-align:right"><button type="button" class="btn btn-ghost btn-xs" onclick="abgModifier(\'' + E(s.id) + '\')">Modifier</button></td></tr>').join('')
+    + '</tbody></table></div></div>';
+  root.innerHTML = h;
+};
+window.abgPrixEnregistrer = async function() {
+  const m = document.getElementById('abg-msg');
+  const dire = (t, ok) => { if (m) { m.textContent = t; m.style.color = ok ? '#16a34a' : '#dc2626'; } };
+  if (!(SESSION && SESSION.role === 'admin') || !ABG.prix) return;
+  const raison = String(gVal('abg-raison') || '').trim();
+  if (raison.length < 3) { dire('Indiquez la raison du changement (au moins 3 caractères).'); return; }
+  const base = ABG.prix, prix = {};
+  const diff = (id, def, mettre) => { const v = aboLireEuro(id); if (isNaN(v)) throw new Error('Montant invalide : ' + (document.getElementById(id) ? document.getElementById(id).value : id)); if (v !== def) mettre(v); };
+  try {
+    ['PRO', 'BUSINESS'].forEach(k => diff('abg-px-' + k, base.plans[k], v => { (prix.plans = prix.plans || {})[k] = v; }));
+    diff('abg-px-pointeuse', base.pointeuse, v => { prix.pointeuse = v; });
+    diff('abg-px-prioritaire', base.prioritaire, v => { prix.prioritaire = v; });
+    [['packsChauffeurs', 'pc'], ['packsVehicules', 'pv']].forEach(([k, c]) => base[k].filter(x => x.max !== 1).forEach(x => diff('abg-px-' + c + '-' + x.max, x.ttc, v => { (prix[k] = prix[k] || {})[x.max] = v; })));
+  } catch(ex) { dire(ex.message); return; }
+  if (!Object.keys(prix).length) { dire('Aucun prix modifié.'); return; }
+  dire('Enregistrement…', true);
+  try {
+    const r = await aboService({ action: 'catalogue_prix', prix: prix, raison: raison });
+    showToast('✅ Prix par défaut enregistrés' + (r.stripeMaj ? ' — ' + r.stripeMaj + ' abonnement(s) par carte mis à jour pour la prochaine échéance' : ''));
+    await window.renderAbonnementsGerants();
+  } catch(ex) { dire(ex && ex.message ? ex.message : aboTexte(ex)); }
+};
+// « Modifier » : fiche du gérant de la société, sur le bloc des prix de la société.
+window.abgModifier = function(socId) {
+  const s = ABG.liste.find(x => x.id === socId); if (!s) return;
+  const fiche = (D.chauffeurs || []).find(c => c.gerant === true && c.uid && (s.gerants || []).indexOf(c.uid) >= 0 && !c.archived);
+  if (!fiche) { showToast('Aucune fiche de gérant trouvée pour ' + s.nom, true); return; }
+  try { openChauffeurModal(fiche._id); } catch(e) { showToast('Fiche introuvable', true); return; }
+  let n = 0;
+  const ouvrir = function() {
+    const d = document.getElementById('abo-adm-prix');
+    if (d) { d.open = true; try { d.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch(e) {} return; }
+    if (++n < 20) setTimeout(ouvrir, 300);
+  };
+  setTimeout(ouvrir, 400);
+};
