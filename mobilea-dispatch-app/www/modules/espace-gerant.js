@@ -168,6 +168,24 @@ window.gerantEditChauffeur = function(id) {
   ov.onclick = e => { if(e.target===ov) ov.remove(); };
 };
 
+// ── Service sécurisé des abonnements (création de chauffeurs et de véhicules, quotas) ──
+// La création passe par le service : il vérifie la société, l'abonnement et la capacité (faille F3 fermée).
+const ABO_SERVICE_URL = 'https://mobilea-abonnements.mus-akdogan.workers.dev/';
+window.aboService = window.aboService || async function(corps) {
+  const idToken = await getAuthToken();
+  const r = await fetch(ABO_SERVICE_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ idToken: idToken }, corps || {})) });
+  let d = {}; try { d = await r.json(); } catch(e) {}
+  if (!r.ok) { const e = new Error((d && d.message) || 'Service indisponible'); e.code = (d && d.erreur) || 'erreur'; e.status = r.status; throw e; }
+  return d;
+};
+// Message lisible pour un refus du service.
+window.aboMessage = window.aboMessage || function(e) {
+  if (!e) return 'Erreur — réessayez.';
+  if (e.code === 'capacite' || e.code === 'droit_absent' || e.code === 'email_deja_utilise' || e.code === 'fiche_incomplete' || e.code === 'vehicule_incomplet') return e.message;
+  if (e.code === 'session_invalide') return 'Session expirée : reconnectez-vous.';
+  return 'Service indisponible — réessayez dans un instant.';
+};
+
 window.gerantSaveChauffeur = async function() {
   if(SESSION.role!=='chauffeur' || !SESSION.gerant) { showToast('Accès non autorisé', true); return; }
   // SÉCURITÉ : ajouter / modifier un chauffeur n'est possible que si l'admin a
@@ -204,24 +222,30 @@ window.gerantSaveChauffeur = async function() {
       if(email && !existant.uid) data.email = sanitize(email,100);
       await gRest('PATCH', 'chauffeurs/' + id, data);
     } else {
-      // ── CRÉATION : compte de connexion + rôle + fiche ──
+      // ── CRÉATION : compte de connexion, puis fiche + rôle par le SERVICE ──
+      // Le service vérifie la société, l'abonnement et la capacité ; l'application
+      // ne crée plus elle-même ni la fiche ni le rôle (faille F3 fermée).
       if(!email || !isValidEmail(email)) { err.textContent='Un email valide est obligatoire (il sert à sa connexion).'; return; }
       if(pass.length < 8) { err.textContent='Mot de passe : min. 8 caractères.'; return; }
-      let tous = [];
-      try { fbInvalidate('chauffeurs'); tous = await fbGet('chauffeurs') || []; } catch(e){}
-      if(tous.some(c => String(c.email||'').trim().toLowerCase() === email)) { err.textContent='Un chauffeur existe déjà avec cet email.'; return; }
-      // DOUBLON : contrôle sur TOUS les chauffeurs (index tenus par l'admin), pas seulement son équipe.
+      // DOUBLON : contrôle par les index tenus par l'admin (toutes sociétés).
       {
         const _tc = (typeof telCle === 'function') ? telCle(tel) : '';
-        if(_tc && tous.some(c => !c.archived && telCle(c.tel) === _tc)) { err.textContent='Un chauffeur existe déjà avec ce numéro de téléphone.'; return; }
+        if(_tc && (g.mesChauffeurs||[]).some(c => !c.archived && telCle(c.tel) === _tc)) { err.textContent='Un chauffeur existe déjà avec ce numéro de téléphone.'; return; }
         try {
           const _ke = (typeof cleEmailChauffeur === 'function') ? cleEmailChauffeur(email) : '';
           if(_ke && (await gRest('GET', 'chauffeur_email/' + _ke))) { err.textContent='Un chauffeur existe déjà avec cet email.'; return; }
           if(_tc && (await gRest('GET', 'chauffeur_tel/' + _tc))) { err.textContent='Un chauffeur existe déjà avec ce numéro de téléphone.'; return; }
         } catch(e) {}
       }
-      if(!(window.firebase && typeof firebaseConfig !== 'undefined')) { err.textContent='Service de comptes indisponible. Réessayez.'; return; }
-      err.style.color = '#2563eb'; err.textContent = 'Création du compte…';
+      // CAPACITÉ : vérifiée AVANT de créer le compte de connexion (message clair, aucun compte inutile).
+      err.style.color = '#2563eb'; err.textContent = 'Vérification de votre abonnement…';
+      try {
+        const etat = await aboService({ action: 'etat' });
+        const cap = etat && etat.capacite && etat.capacite.chauffeurs;
+        if(cap && cap.creationPermise === false) { err.style.color = '#dc2626'; err.textContent = cap.message || 'Capacité de votre abonnement atteinte.'; return; }
+      } catch(ex) { err.style.color = '#dc2626'; err.textContent = aboMessage(ex); return; }
+      if(!(window.firebase && typeof firebaseConfig !== 'undefined')) { err.style.color = '#dc2626'; err.textContent='Service de comptes indisponible. Réessayez.'; return; }
+      err.textContent = 'Création du compte…';
       // 1) Compte de connexion (application secondaire : ne déconnecte pas le gérant)
       let nvUid = '';
       const secApp = firebase.initializeApp(firebaseConfig, 'SecGer_' + Date.now());
@@ -240,23 +264,16 @@ window.gerantSaveChauffeur = async function() {
       try { await secApp.delete(); } catch(e){}
       err.style.color = '#dc2626';
       if(!nvUid) { err.textContent='Création du compte impossible. Réessayez.'; return; }
-      // 2) Fiche chauffeur (le mot de passe n'est JAMAIS enregistré dans la base)
-      data.email = sanitize(email,100);
-      data.uid = nvUid;
-      data.statut = 'indisponible';
-      data.createdAt = new Date().toISOString();
-      data.createdByGerant = SESSION.name;
-      data.createdByUid = gUid();
-      // Mêmes informations société que le gérant (pour ses factures)
+      // 2) Fiche + rôle par le service (le mot de passe n'est JAMAIS envoyé ni enregistré)
+      err.style.color = '#2563eb'; err.textContent = 'Enregistrement du chauffeur…';
       try {
-        const moi = (g.mesChauffeurs||[]).find(x => x._id === SESSION.chauffeurId) || {};
-        ['soc_siret','soc_adresse','soc_tva','soc_tvaapp','soc_iban'].forEach(k => { if(moi[k]) data[k] = moi[k]; });
-      } catch(e){}
-      await gRest('POST', 'chauffeurs', data);
-      // 3) Rôle « chauffeur » (sans lui il ne verrait aucune course)
-      let roleOK = true;
-      try { await gRest('PUT', 'roles/' + nvUid, 'chauffeur'); } catch(e){ roleOK = false; }
-      if(!roleOK) showToast('⚠️ Chauffeur créé, mais son accès doit être validé par MOBILEA', true);
+        await aboService({ action: 'rattacher_chauffeur', uid: nvUid, fiche: { prenom: data.prenom, nom: data.nom, tel: data.tel, email: sanitize(email,100) } });
+      } catch(ex) {
+        err.style.color = '#dc2626';
+        err.textContent = aboMessage(ex) + ' — Le compte de connexion a été créé sans accès : contactez MOBILEA pour le rattacher.';
+        return;
+      }
+      err.style.color = '#dc2626';
     }
     try { fbInvalidate('chauffeurs'); } catch(e){}
     gJT('Chauffeur enregistré ✓');
