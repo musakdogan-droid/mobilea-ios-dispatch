@@ -901,7 +901,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-19-c27';
+const APP_JEU = '2026-12-19-c29';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -10685,6 +10685,33 @@ window.loadHorsZoneForm = async function() {
   if(disp) disp.textContent = `${parseFloat(hz.eco)>0?'Éco '+hz.eco+'€/km · ':''}Berline ${hz.berline||1.8}€/km · Van ${hz.van||2.2}€/km · Sprinter ${hz.sprinter||2.8}€/km`;
   // Délais minimum de réservation (Sprinter, Classe S, Limousine)
   try { resaDelaisAppliquer(hz); ['sprinter','classes','limousine'].forEach(v => { const el = document.getElementById('dl-'+v); if(el) el.value = RESA_DELAIS[v]; }); } catch(e){}
+  // Prix minimum par gamme des clients particuliers (19/12/2026)
+  try { const mp = (hz && hz.minParticulier && typeof hz.minParticulier === 'object') ? hz.minParticulier : {}; MP_GAMMES.forEach(k => { const el = document.getElementById('mp-'+k); if(el) { const n = parseFloat(mp[k]); el.value = n > 0 ? String(n) : ''; el.disabled = SESSION.role !== 'admin'; } }); } catch(e){}
+};
+// Admin : prix minimum par gamme des clients particuliers (Tarifs → « Prix minimum par gamme — clients
+// particuliers »), 19/12/2026. Enregistré dans la fiche config_tarif (« minParticulier »), lisible par tous les
+// comptes, modifiable par l'admin seul (règle inchangée). Case vide = pas de minimum pour la gamme.
+const MP_GAMMES = ['eco','berline','van','sprinter','classes','limousine'];
+const MP_NOMS = { eco:'Éco', berline:'Berline', van:'Van', sprinter:'Sprinter', classes:'Classe S', limousine:'Limousine' };
+window.saveMinParticulier = async function() {
+  if(SESSION.role!=='admin'){ showToast('Réservé à l\'administrateur', true); return; }
+  const o = {};
+  for(const k of MP_GAMMES) {
+    const txt = String(document.getElementById('mp-'+k)?.value || '').replace(',', '.').trim();
+    if(txt === '') continue;
+    const n = parseFloat(txt);
+    if(isNaN(n) || n < 0 || n > 1000){ showToast('Montant invalide pour ' + MP_NOMS[k] + ' (0 à 1 000 €)', true); return; }
+    if(n > 0) o[k] = Math.round(n * 100) / 100;
+  }
+  try {
+    const existing = await fbGet('config_tarif');
+    const data = { minParticulier: Object.keys(o).length ? o : null, updatedAt: new Date().toISOString() };
+    if(existing && existing[0]) { await fbUpdate('config_tarif', existing[0]._id, data); }
+    else { await fbPush('config_tarif', Object.assign({}, DEFAULT_HORS_ZONE, data, { minParticulier: Object.keys(o).length ? o : {} })); }
+    const txt = MP_GAMMES.filter(k => o[k]).map(k => MP_NOMS[k] + ' ' + String(o[k]).replace('.', ',') + ' €').join(' · ');
+    showToast(txt ? ('Prix minimum enregistrés ✓ — ' + txt) : 'Prix minimum retirés (aucun minimum pour les particuliers)');
+    try { await addLog('Prix minimum clients particuliers : ' + (txt || 'aucun')); } catch(e){}
+  } catch(e) { showToast('Les prix minimum n\'ont pas pu être enregistrés', true); }
 };
 
 // Charger les zones quand on arrive sur la page tarifs
@@ -13125,6 +13152,7 @@ function gp(name, btn) {
   if(name==='cartechauffeurs') { setTimeout(initCarteChauffeurs, 300); }
   if(name==='soustraitants') { setTimeout(()=>{ try{ renderSoustraitants(); }catch(e){} }, 200); }
   if(name==='smschauffeurs') { document.getElementById('page-title').textContent='SMS chauffeurs'; setTimeout(()=>{ try{ renderSmsChauffeurs(); }catch(e){} }, 100); }
+  if(name==='abonnements') { document.getElementById('page-title').textContent='Abonnements gérants'; setTimeout(()=>{ try{ renderAbonnementsGerants(); }catch(e){} }, 100); }
   if(name==='gerant-transferts') { setTimeout(()=>{ try{ renderGerantTransferts(); }catch(e){} }, 150); }
   if(name==='gerant-dashboard') { setTimeout(()=>{ try{ renderGerantDashboard(); }catch(e){} }, 150); }
   if(name==='gerant-nouveau') { setTimeout(()=>{ try{ renderGerantNouveau(); }catch(e){} }, 150); }
