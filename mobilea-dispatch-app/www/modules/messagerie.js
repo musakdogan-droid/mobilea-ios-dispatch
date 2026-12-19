@@ -27,10 +27,28 @@ window.fermerNouvelleConv = function() {
   renderConvList();
 };
 
+// Index des messages par conversation (19/12/2026) : un seul passage sur tous les messages, au lieu d'un passage
+// par contact (plusieurs fois par affichage). C'était la cause des lenteurs de la messagerie avec beaucoup de
+// chauffeurs et de messages : chaque message reçu ou lu refaisait des centaines de milliers de comparaisons.
+function _msgIndex() {
+  const idx = new Map();
+  (D.messages || []).forEach(function(m) {
+    if (!m || !m.conv) return;
+    let o = idx.get(m.conv);
+    if (!o) { o = { n: 0, unread: 0, last: null, lastAt: 0, dernierExp: null, dernierExpAt: 0 }; idx.set(m.conv, o); }
+    o.n++;
+    if (!m.read && m.from !== SESSION.uid) o.unread++;
+    const t = new Date(m.at || 0).getTime() || 0;
+    if (!o.last || t >= o.lastAt) { o.last = m; o.lastAt = t; }
+    if (m.fromName && m.fromName !== 'MOBILEA Support' && (!o.dernierExp || t >= o.dernierExpAt)) { o.dernierExp = m; o.dernierExpAt = t; }
+  });
+  return idx;
+}
 function renderConvList() {
   const q = (document.getElementById('msg-search')?.value||'').toLowerCase();
   const list = document.getElementById('conv-list');
   if(!list) return;
+  const _IDX = _msgIndex();
 
   let contacts = [];
 
@@ -80,12 +98,9 @@ function renderConvList() {
       ...D.dispatch_accounts.map(d=>({id:'dsp_'+d._id, name:d.nom||d.user, role:'Dispatch', icon:'📋', locked:false})),
     ];
     // Ajouter les clients qui ont envoyé des messages
-    const clientConvIds = [...new Set((D.messages||[])
-      .filter(m=>m.conv&&m.conv.startsWith('client_'))
-      .map(m=>m.conv))];
+    const clientConvIds = [..._IDX.keys()].filter(c=>c.startsWith('client_'));
     clientConvIds.forEach(convId=>{
-      const msgs = (D.messages||[]).filter(m=>m.conv===convId);
-      const last = msgs[msgs.length-1];
+      const last = _IDX.get(convId).last;
       const clientName = last?.fromName || convId.replace('client_','');
       if(!contacts.find(c=>c.id===convId)) {
         contacts.push({id:convId, name:clientName, role:'Client', icon:'👤', locked:false});
@@ -94,15 +109,12 @@ function renderConvList() {
 
     // Ajouter les chauffeurs/dispatch qui ont écrit au SUPPORT (canaux support_).
     // Un fil par expéditeur, avec son nom, pour que le support sache qui parle.
-    const supportConvIds = [...new Set((D.messages||[])
-      .filter(m=>m.conv&&m.conv.startsWith('support_'))
-      .map(m=>m.conv))];
+    const supportConvIds = [..._IDX.keys()].filter(c=>c.startsWith('support_'));
+    const _dejaListes = new Set(contacts.map(c=>c.id));
     supportConvIds.forEach(convId=>{
-      if(contacts.find(c=>c.id===convId)) return; // déjà listé par son nom
-      const msgs = (D.messages||[]).filter(m=>m.conv===convId);
-      // Trouver le dernier message qui vient RÉELLEMENT de l'expéditeur (pas une
-      // réponse du support), pour récupérer son vrai nom.
-      const fromSender = [...msgs].reverse().find(m=>m.fromName && m.fromName!=='MOBILEA Support');
+      if(_dejaListes.has(convId)) return; // déjà listé par son nom
+      // Dernier message qui vient RÉELLEMENT de l'expéditeur (pas une réponse du support), pour son vrai nom.
+      const fromSender = _IDX.get(convId).dernierExp;
       let senderName = fromSender?.fromName;
       let senderRole = fromSender?.fromRole === 'dispatch' ? 'Dispatch' : 'Chauffeur';
       // Canal chauffeur basé sur l'ID : retrouver le nom dans la fiche chauffeur
@@ -126,8 +138,8 @@ function renderConvList() {
   //     la recherche et "Nouvelle conversation") ;
   //   - autres fils (clients, dispatch, support général) : visibles dès qu'ils
   //     ont des messages.
-  const _aDesMessages = (c) => (D.messages||[]).some(m=>m.conv===c.id);
-  const _aDesNonLus = (c) => (D.messages||[]).some(m=>m.conv===c.id && !m.read && m.from!==SESSION.uid);
+  const _aDesMessages = (c) => _IDX.has(c.id);
+  const _aDesNonLus = (c) => !!(_IDX.get(c.id) && _IDX.get(c.id).unread > 0);
   const _estFilChauffeur = (c) => c.role==='Chauffeur' || (c.id||'').startsWith('support_drv_');
   const _visibleParDefaut = (c) => {
     if(!_aDesMessages(c)) return false;              // jamais les fils vides
@@ -161,14 +173,8 @@ function renderConvList() {
   //   2. conversations avec historique (dernier message le plus récent d'abord)
   //   3. contacts sans aucun message (ordre alphabétique)
   const _infoConv = (c) => {
-    const msgs = (D.messages||[]).filter(m=>m.conv===c.id)
-      .sort((a,b)=> new Date(a.at||0) - new Date(b.at||0));
-    const last = msgs.length ? msgs[msgs.length-1] : null;
-    return {
-      unread: msgs.filter(m=>!m.read && m.from!==SESSION.uid).length,
-      lastAt: last ? new Date(last.at||0).getTime() : 0,
-      hasMsg: msgs.length > 0
-    };
+    const o = _IDX.get(c.id);
+    return { unread: o ? o.unread : 0, lastAt: o ? o.lastAt : 0, hasMsg: !!o };
   };
   const _cache = new Map();
   const _inf = (c) => { if(!_cache.has(c.id)) _cache.set(c.id, _infoConv(c)); return _cache.get(c.id); };
@@ -192,10 +198,9 @@ function renderConvList() {
   };
 
   list.innerHTML = contacts.map(c=>{
-    const msgs = (D.messages||[]).filter(m=>m.conv===c.id)
-      .sort((a,b)=> new Date(a.at||0) - new Date(b.at||0));
-    const last = msgs[msgs.length-1];
-    const unread = msgs.filter(m=>!m.read&&m.from!==SESSION.uid).length;
+    const _o = _IDX.get(c.id);
+    const last = _o ? _o.last : null;
+    const unread = _o ? _o.unread : 0;
     const isActive = currentConv===c.id;
     const bgColor = c.role==='Chauffeur'?'linear-gradient(135deg,var(--gold),var(--orange))':c.role==='Client'?'linear-gradient(135deg,#f472b6,#ec4899)':c.role==='Support'?'linear-gradient(135deg,#6366f1,#8b5cf6)':'linear-gradient(135deg,var(--blue),var(--purple))';
     // Clignotement doux sur les conversations non lues et non ouvertes, pour
@@ -413,7 +418,9 @@ async function loadMessages(convId) {
     //   ✓✓ (bleu): lu par le destinataire (m.read === true)
     let tick = '';
     if (isMe) {
-      if (m.read) {
+      if (m._enCours) {
+        tick = '<span title="Envoi…" style="color:rgba(0,0,0,0.42);font-size:11px;margin-left:5px">🕓</span>';
+      } else if (m.read) {
         tick = '<span title="Lu" style="color:#4fc3f7;font-size:11px;font-weight:800;margin-left:5px;letter-spacing:-3px">✓✓</span>';
       } else {
         tick = '<span title="Envoyé" style="color:rgba(0,0,0,0.42);font-size:11px;font-weight:700;margin-left:5px">✓</span>';
@@ -436,7 +443,7 @@ async function loadMessages(convId) {
   // Avant : N appels fbUpdate séquentiels (1 message = 1 round-trip).
   // Maintenant : un seul PATCH multi-path → 10× plus rapide pour 20 non-lus.
   // Et surtout non-bloquant : on lance sans attendre.
-  const nonLus = msgs.filter(m => !m.read && m.from && m.from !== SESSION.uid && m.from !== SESSION.name);
+  const nonLus = msgs.filter(m => !m._enCours && !m.read && m.from && m.from !== SESSION.uid && m.from !== SESSION.name);
   if (nonLus.length) {
     (async () => {
       try {
@@ -473,7 +480,7 @@ function startConvPolling(convId) {
     // Si le listener temps réel marche, rien à faire : il a déjà rafraîchi.
     if (_messagesListenerRef) return;
     try { await loadMessages(convId); } catch(e){}
-  }, 20000);
+  }, 5000);      // 19/12/2026 : 5 s (avant 20 s) quand l'écoute temps réel est coupée
 }
 function stopConvPolling() {
   if (_convPollInterval) { clearInterval(_convPollInterval); _convPollInterval = null; }
@@ -517,7 +524,7 @@ window.sendMsg = async function() {
   // Ça permet aux réponses futures de notifier directement cette personne
   // (plutôt que de broadcaster à tout le staff).
   const myExtId = _getMyMsgExtId();
-  await fbPush('messages', {
+  const _nouveau = {
     conv: convId,
     text,
     from: SESSION.uid || SESSION.name,
@@ -528,8 +535,28 @@ window.sendMsg = async function() {
     clientName: SESSION.societe || SESSION.name,
     at: new Date().toISOString(),
     read: false
-  });
-  await loadMessages(convId);
+  };
+  // Affiché TOUT DE SUITE dans le fil (19/12/2026), sans attendre le serveur : remplacé par le vrai message dès
+  // que l'écoute temps réel le reçoit. En cas d'échec d'envoi, il est retiré et le texte remis dans la zone de saisie.
+  const _tmpId = 'envoi_' + Date.now();
+  try { D.messages = (D.messages || []).concat([Object.assign({ _id: _tmpId, _enCours: true }, _nouveau)]); loadMessages(convId); } catch(e) {}
+  let _cle = null;
+  try { _cle = await fbPush('messages', _nouveau); }
+  catch(e) { _cle = null; }
+  if(!_cle) {
+    D.messages = (D.messages || []).filter(function(m){ return m._id !== _tmpId; });
+    try { loadMessages(convId); } catch(e) {}
+    if(input && !input.value) input.value = text;
+    showToast('Message non envoyé — vérifiez la connexion et réessayez', true);
+    return;
+  }
+  // Remplacer le message provisoire par le vrai (si l'écoute temps réel ne l'a pas déjà fait).
+  try {
+    const deja = (D.messages || []).some(function(m){ return m._id === _cle; });
+    D.messages = (D.messages || []).filter(function(m){ return m._id !== _tmpId; });
+    if(!deja && typeof _cle === 'string') D.messages = D.messages.concat([Object.assign({ _id: _cle }, _nouveau)]);
+  } catch(e) {}
+  if(!_messagesListenerRef) { try { await loadMessages(convId); } catch(e) {} } else { try { loadMessages(convId); } catch(e) {} }
 
   // ── NOTIFICATION CIBLÉE ────────────────────────────────────────────────
   // Chaque fil a un vrai destinataire : un chauffeur précis, un dispatch
