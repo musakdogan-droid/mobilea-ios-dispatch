@@ -1169,6 +1169,11 @@ async function ebCalculer(c, dep, arr, veh, quand) {
       }
     }
   }
+  // Prix minimum de la gamme (19/12/2026) : compte d'une société → minimum du partenaire ; client particulier →
+  // minimum général des particuliers. Vaut pour la grille, la zone fixe et le tarif au km.
+  if (brut > 0 && typeof cbPlancher === 'function') {
+    try { brut = cbPlancher(brut, soc ? cbMinPartenaire(soc, veh) : cbMinParticulier(hz, veh)); } catch (e) {}
+  }
   // 3) Code promo de la réservation : la remise suit le nouveau prix (code toujours valable), sinon la remise
   //    déjà accordée est conservée telle quelle.
   let remise = 0;
