@@ -1285,6 +1285,7 @@ window.renderGerantAbo = async function() {
     + gCarte('<div style="font-size:13px;font-weight:700;color:var(--white);margin-bottom:6px">Fonctions incluses</div>'
       + '<div style="font-size:13px;color:var(--white);line-height:1.7">' + (e.fonctions || []).map(f => '✓ ' + E(f)).join('<br>') + '</div>'
       + (e.source === 'manuel' ? '<div style="font-size:11px;color:var(--muted);margin-top:10px;line-height:1.5">Votre forfait est offert par MOBILEA. Pour le modifier, contactez MOBILEA.</div>' : ''))
+    + (e.prixSociete ? gCarte('<details' + (e.source === 'manuel' ? '' : ' open') + '><summary style="cursor:pointer;font-size:13px;font-weight:700;color:var(--white)">📋 Que comprend chaque forfait ?</summary><div style="margin-top:8px">' + aboComparatifHtml(e.prixSociete, e.plan) + '</div></details>') : '')
     + (e.source === 'manuel' ? '' : aboChoixHtml(e))
     + '<div id="abo-prio"></div>';      // chauffeurs prioritaires : pour tout gérant, toujours payants (19/12/2026)
   window._aboEtat = e;
@@ -1301,6 +1302,7 @@ function aboChoixHtml(e) {
   const plans = [['START', 'START — gratuit'], ['PRO', 'PRO — ' + aboEur(px.plans.PRO) + ' TTC / mois'], ['BUSINESS', 'BUSINESS — ' + aboEur(px.plans.BUSINESS) + ' TTC / mois']];
   return gCarte('<div style="font-size:13px;font-weight:700;color:var(--white);margin-bottom:4px">' + (pay.carte ? 'Changer mon forfait' : 'Choisir mon forfait') + '</div>'
     + gChamp('Forfait', sel('abo-g-plan', plans, ch.plan || e.plan || 'START'))
+    + '<div id="abo-g-contenu" style="font-size:12px;color:var(--muted);line-height:1.5;margin:-2px 0 6px">' + E(aboContenuTexte(ch.plan || e.plan || 'START')) + '</div>'
     + gChamp('Chauffeurs', sel('abo-g-pc', pal(px.packsChauffeurs, 'chauffeur'), ch.packChauffeurs || 1))
     + gChamp('Véhicules', sel('abo-g-pv', pal(px.packsVehicules, 'véhicule'), ch.packVehicules || 1))
     + '<label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:13px;color:var(--white)"><input type="checkbox" id="abo-g-pt" onchange="aboChoixMaj()"' + (ch.pointeuse ? ' checked' : '') + '> Pointeuse (+' + aboEur(px.pointeuse) + ' TTC / mois)</label>'
@@ -1318,6 +1320,7 @@ let _aboDevisNo = 0;
 window.aboChoixMaj = async function() {
   const z = document.getElementById('abo-g-devis'); if (!z) return;
   const no = ++_aboDevisNo, c = aboChoixLire();
+  try { const zc = document.getElementById('abo-g-contenu'); if (zc) zc.textContent = aboContenuTexte(c.plan); } catch(x) {}
   z.textContent = 'Calcul…';
   try {
     const r = await aboService(Object.assign({ action: 'devis' }, c));
@@ -1348,6 +1351,46 @@ window.aboPortail = async function() {
   try { const r = await aboService({ action: 'portail', retour: location.origin }); if (r.url) aboOuvrirUrl(r.url); }
   catch(ex) { showToast(aboTexte(ex), true); }
 };
+// ── « Que comprend chaque forfait ? » (19/12/2026, c31, demande de Mustafa) ──
+// Même liste que le moteur du service (FONCTIONS de moteur-abonnements.js) : si une fonction change de forfait
+// dans le moteur, la changer ici aussi. Chaque forfait comprend tout ce que contient le forfait d'en dessous.
+const ABO_CONTENU = {
+  START: [['Ma société', 'vos informations de société'], ['Mes chauffeurs', 'la liste de vos chauffeurs'], ['Mes véhicules', 'la liste de vos véhicules'],
+    ['Mes courses', 'les courses qui vous sont attribuées'], ['Facturation MOBILEA', 'vos factures avec MOBILEA'], ['Mon abonnement', 'forfait, options, factures']],
+  PRO: [['Tableau de bord', 'chiffre d\'affaires de votre société'], ['Nouveau transfert', 'créer vos propres courses'], ['Mes transferts', 'toutes les courses de votre société'],
+    ['Attribution', 'donner une course à un de vos chauffeurs'], ['Offres réseau', 'proposer une course aux chauffeurs du réseau'], ['Dispatch / agenda', 'organiser les courses de la journée'],
+    ['Planning privé', 'le planning de votre équipe'], ['Carte des chauffeurs', 'position de vos chauffeurs en direct'], ['Historique des positions', 'où étaient vos chauffeurs'],
+    ['Messagerie équipe', 'écrire à vos chauffeurs'], ['Lien de suivi', 'votre client suit son chauffeur en direct']],
+  BUSINESS: [['Clients privés', 'votre propre fichier clients'], ['Comptes clients', 'vos clients réservent eux-mêmes en ligne'], ['Tarifs privés', 'vos prix pour chaque client'],
+    ['Facturation clients', 'factures à vos clients'], ['Partenaires / sous-traitants', 'vos sous-traitants et leurs chauffeurs'], ['Rapports et statistiques', 'chiffres détaillés de l\'activité'],
+    ['Export CSV', 'vos données dans Excel'], ['Import Excel', 'importer vos courses ou clients'], ['Historique / audit', 'qui a fait quoi dans votre espace'], ['Paramètres société', 'préfixe, délais, réglages']]
+};
+function aboContenuTexte(plan) {
+  const l = ABO_CONTENU[plan] || []; const n = l.map(x => x[0]).join(', ');
+  return plan === 'START' ? n : (plan === 'PRO' ? 'Tout START, plus : ' : 'Tout PRO, plus : ') + n;
+}
+// px : prix de la société (centimes TTC) ; actuel : forfait en cours ; clair : couleurs pour fond clair (bloc admin).
+function aboComparatifHtml(px, actuel, clair) {
+  const eur = c => c ? aboEur(c) + ' TTC / mois' : 'gratuit';
+  const coul = clair ? { t: '#0f172a', m: '#64748b', b: '#e2e8f0', f: '#f8fafc', a: '#0ea5e9' } : { t: 'var(--white)', m: 'var(--muted)', b: 'var(--border2)', f: 'transparent', a: '#38bdf8' };
+  const plans = [['START', 'START', '', 'Pour le gérant qui conduit seul'], ['PRO', 'PRO', 'Tout START, plus :', 'Pour gérer une équipe et ses courses'], ['BUSINESS', 'BUSINESS', 'Tout PRO, plus :', 'Pour gérer aussi ses clients et sa facturation']];
+  const prix = k => px && px.plans ? px.plans[k] : null;
+  const pal = (l, mot) => (l || []).filter(p => p.max > 1).map(p => 'jusqu\'à ' + p.max + ' ' + mot + 's : +' + aboEur(p.ttc)).join(' · ');
+  const bloc = ([k, nom, avant, pour]) => '<div style="border:' + (k === actuel ? '2px solid ' + coul.a : '1px solid ' + coul.b) + ';border-radius:10px;padding:10px 12px;margin-top:8px;background:' + coul.f + '">'
+    + '<div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><b style="font-size:14px;color:' + coul.t + '">' + nom + (k === actuel ? ' <span style="font-size:11px;color:' + coul.a + '">· votre forfait</span>' : '') + '</b>'
+    + '<span style="font-size:12px;font-weight:700;color:' + coul.t + '">' + eur(prix(k)) + '</span></div>'
+    + '<div style="font-size:11px;color:' + coul.m + ';margin:2px 0 4px">' + pour + '</div>'
+    + (avant ? '<div style="font-size:12px;font-weight:700;color:' + coul.t + ';margin-top:4px">' + avant + '</div>' : '')
+    + ABO_CONTENU[k].map(x => '<div style="font-size:12px;color:' + coul.t + ';line-height:1.5">✓ <b>' + E(x[0]) + '</b> <span style="color:' + coul.m + '">— ' + E(x[1]) + '</span></div>').join('') + '</div>';
+  return '<div style="font-size:12px;color:' + coul.m + ';line-height:1.5">Chaque forfait comprend tout le forfait d\'en dessous. 1 chauffeur et 1 véhicule sont inclus dans tous les forfaits.</div>'
+    + plans.map(bloc).join('')
+    + '<div style="border:1px dashed ' + coul.b + ';border-radius:10px;padding:10px 12px;margin-top:8px"><b style="font-size:13px;color:' + coul.t + '">Options, avec tous les forfaits</b>'
+    + '<div style="font-size:12px;color:' + coul.t + ';line-height:1.6;margin-top:4px">👥 <b>Plus de chauffeurs</b> <span style="color:' + coul.m + '">— ' + E(pal(px && px.packsChauffeurs, 'chauffeur')) + '</span><br>'
+    + '🚐 <b>Plus de véhicules</b> <span style="color:' + coul.m + '">— ' + E(pal(px && px.packsVehicules, 'véhicule')) + '</span><br>'
+    + '⏱️ <b>Pointeuse</b> <span style="color:' + coul.m + '">— vos chauffeurs saisissent leurs heures de début et de fin ; +' + aboEur(px ? px.pointeuse : 490) + ' TTC / mois</span><br>'
+    + '⭐ <b>Chauffeur prioritaire</b> <span style="color:' + coul.m + '">— voit les offres prioritaires 15 minutes avant les autres ; ' + aboEur(px ? px.prioritaire : 2990) + ' TTC / mois par chauffeur</span></div></div>'
+    + '<div style="font-size:11px;color:' + coul.m + ';margin-top:8px">Prix TTC, TVA 20 % comprise.</div>';
+}
 // Chauffeurs actifs d'une société (19/12/2026, c30) : fiches seules, 8 s au plus, jamais d'attente sans fin.
 async function aboChauffeursSociete(e, depuisMemoire) {
   const soc = (e && e.societe) || {}, nomSoc = String(soc.nom || '').trim(), monSoc = String((typeof SESSION !== 'undefined' && SESSION && SESSION.socNom) || '').trim();
@@ -1539,6 +1582,7 @@ async function aboAdmOuvrir(chauffeurId) {
     +   '<div>' + gChamp('Chauffeurs', aboSelect('abo-adm-pc', aboPaliers((e.prix && e.prix.packsChauffeurs) || cat.packsChauffeurs), choix.packChauffeurs || 1)) + '</div>'
     +   '<div>' + gChamp('Véhicules', aboSelect('abo-adm-pv', aboPaliers((e.prix && e.prix.packsVehicules) || cat.packsVehicules), choix.packVehicules || 1)) + '</div>'
     + '</div>'
+    + '<details style="margin-top:8px"><summary style="cursor:pointer;font-weight:700;color:#075985">📋 Que comprend chaque forfait ?</summary><div style="margin-top:6px">' + aboComparatifHtml(e.prix, e.plan, true) + '</div></details>'
     + '<label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="abo-adm-pt"' + (choix.pointeuse ? ' checked' : '') + '> Pointeuse (' + aboEur(e.prix ? e.prix.pointeuse : 490) + ' TTC / mois)</label>'
     + '<label style="display:flex;gap:8px;align-items:flex-start;margin-top:6px"><input type="checkbox" id="abo-adm-acces"' + (geree ? ' checked' : '') + '> <span>Ouvrir au gérant exactement les pages de ce forfait<br><span style="color:#64748b">' + (geree ? 'Déjà le cas : les accès suivent le forfait.' : 'Décoché : ses accès actuels ne changent pas.') + '</span></span></label>'
     + gChamp('Raison (obligatoire)', '<input type="text" id="abo-adm-raison" maxlength="200" placeholder="ex. offert en attendant le paiement en ligne" style="' + G_IN + ';font-size:13px;padding:8px">')
