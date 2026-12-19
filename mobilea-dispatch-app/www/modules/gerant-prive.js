@@ -1072,6 +1072,20 @@ function gtfAttente(clientId, strict) {
   if (a || strict) return a || null;
   return l.find(function(t){ return !t.clientId; }) || null;
 }
+// Prix minimum par gamme (19/12/2026, demande de Mustafa) : fiche « type: 'minimum' » de ses tarifs, par client
+// (clientId) ou pour tous ses clients (clientId vide). Pour une gamme, le minimum du client l'emporte ; sinon celui
+// de la grille générale. Il vaut pour tous les trajets (grille, zone fixe, au km), majorations comprises.
+function gtfMinFiche(clientId, strict) {
+  const l = (GP.tcfg || []).filter(function(t){ return t.type === 'minimum'; });
+  const a = l.find(function(t){ return (t.clientId || '') === (clientId || ''); });
+  if (a || strict) return a || null;
+  return l.find(function(t){ return !t.clientId; }) || null;
+}
+function gtfMinimum(clientId, veh) {
+  const lire = function(f){ const n = (f && f.min) ? parseFloat(f.min[veh]) : 0; return n > 0 ? n : 0; };
+  return lire(clientId ? gtfMinFiche(clientId, true) : null) || lire(gtfMinFiche('', true));
+}
+window.gtfMinimum = gtfMinimum;
 function gtfMots(s) { return String(s || '').split(',').map(function(x){ return gNorm(x).trim(); }).filter(Boolean); }
 function gtfZoneTrouver(dep, arr) {
   const d = gNorm(dep), a = gNorm(arr);
@@ -1163,6 +1177,9 @@ async function gPrixAuto(clientId, dep, arr, veh, dt, avecKm) {
     if (r.ch !== '' && r.ch != null) r.ch = Math.round(r.ch * (1 + m.pct / 100) * 100) / 100;
     r.majo = m.raisons.join(', ');
   }
+  // Prix minimum de la gamme pour ce client (19/12/2026) : le prix client ne descend jamais en dessous.
+  const mn = gtfMinimum(clientId, veh);
+  if (mn > 0 && r.client != null && r.client > 0 && r.client < mn) { r.client = mn; r.min = true; r.source += ' · prix minimum'; }
   return r;
 }
 window.gPrixAuto = gPrixAuto;
@@ -1252,6 +1269,16 @@ function gtfDessiner() {
     + '</div><div style="display:flex;gap:16px;margin-top:8px;font-size:12px"><label><input type="checkbox" id="gtf-mw-sat"' + (att.weekSat === true ? ' checked' : '') + '> Samedi</label><label><input type="checkbox" id="gtf-mw-sun"' + (att.weekSun !== false ? ' checked' : '') + '> Dimanche</label></div>'
     + '<div style="font-size:11px;color:var(--muted);margin-top:6px">Les majorations s\'ajoutent au prix client et au prix chauffeur calculés automatiquement dans « Nouveau transfert ».</div>'
     + '<button class="btn btn-p btn-sm" style="margin-top:12px" onclick="gtfAttenteEnregistrer()"><i class="fas fa-save"></i> Enregistrer attente & majorations</button></div></div>';
+  // 4) Prix minimum par gamme (client choisi dans la grille, sinon tous les clients) — 19/12/2026
+  const mf = gtfMinFiche(GT.client, true) || {}, mg = (GT.client ? gtfMinFiche('', true) : null) || {};
+  h += '<div class="sec" style="margin-top:16px"><div class="sec-h"><div class="sec-t"><i class="fas fa-euro-sign" style="color:var(--gold)"></i> Prix minimum par gamme — ' + (cl ? E(cl.nom || '') : 'tous les clients') + '</div></div>'
+    + '<div style="padding:12px 16px"><div style="font-size:12px;color:var(--muted);margin-bottom:10px">Pour tous les trajets (grille, zone fixe, au km), majorations comprises : le prix client ne descend jamais sous ce montant. '
+    + (cl ? 'Case vide : le minimum de « tous les clients » s\'applique.' : 'Choisissez un client dans « Grille tarifaire par client » pour lui donner ses propres minimums.') + ' Le prix chauffeur ne change pas.</div>'
+    + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px">'
+    + VEHS.filter(function(x){ return x.key !== 'bus'; }).map(function(x){
+        const g = (mg.min && parseFloat(mg.min[x.key]) > 0) ? mg.min[x.key] : '';
+        return '<label style="font-size:11px;color:var(--muted);text-transform:uppercase">' + x.label + ' (€)<input type="number" step="1" min="0" max="10000" id="gtf-mn-' + x.key + '" value="' + v((mf.min || {})[x.key]) + '" placeholder="' + (g !== '' ? E(String(g)) : '—') + '" style="' + IN + ';width:100%;margin-top:4px"></label>'; }).join('')
+    + '</div><button class="btn btn-p btn-sm" style="margin-top:12px" onclick="gtfMinEnregistrer()"><i class="fas fa-save"></i> Enregistrer les prix minimum</button></div></div>';
   root.innerHTML = h;
 }
 window.gtfDessiner = gtfDessiner;
@@ -1304,6 +1331,22 @@ window.gtfHorsZoneEnregistrer = async function() {
   const cp = gtfNum('gtf-chpct');
   const ok = await gtfSauver(hz ? hz._id : '', { type: 'horszone', km: km, pec: gtfNum('gtf-pec'), majoration: gtfNum('gtf-maj'), min: gtfNum('gtf-min'), chPct: cp === '' ? '' : Math.min(100, cp) });
   if (ok) gJT('✅ Tarifs hors zone enregistrés');
+};
+window.gtfMinEnregistrer = async function() {
+  const min = {};
+  for (const x of GTF_VEHS()) {
+    if (x.key === 'bus') continue;
+    const el = document.getElementById('gtf-mn-' + x.key); if (!el) continue;
+    const txt = String(el.value || '').replace(',', '.').trim();
+    if (txt === '') continue;
+    const n = parseFloat(txt);
+    if (!isFinite(n) || n < 0 || n > 10000) { showToast('Montant invalide pour ' + x.label, true); return; }
+    if (n > 0) min[x.key] = Math.round(n * 100) / 100;
+  }
+  const ex = gtfMinFiche(GT.client, true);
+  if (!Object.keys(min).length && !ex) { gJT('Aucun prix minimum à enregistrer'); return; }
+  const ok = await gtfSauver(ex ? ex._id : '', { type: 'minimum', clientId: GT.client || '', min: min });
+  if (ok) { gJT('✅ Prix minimum enregistrés'); try { gcTarifsPublier(); } catch (e) {} }
 };
 window.gtfAttenteEnregistrer = async function() {
   const tranches = {};
@@ -1676,7 +1719,12 @@ function gcTarifsPour(clientId) {
   if (a0 && (parseFloat(a0.majoNuitPct) > 0 || parseFloat(a0.majoWeekendPct) > 0)) {
     att = { majoNuitPct: parseFloat(a0.majoNuitPct) || 0, majoNuitDebut: String(a0.majoNuitDebut || ''), majoNuitFin: String(a0.majoNuitFin || ''), majoWeekendPct: parseFloat(a0.majoWeekendPct) || 0, weekSat: a0.weekSat === true, weekSun: a0.weekSun !== false };
   }
-  return { grille: grille, zones: zones, hz: hz, att: att };
+  // Prix minimum par gamme de ce client (sinon ceux de tous les clients) — 19/12/2026. Absent s'il n'y en a pas.
+  const min = {};
+  ['eco','berline','van','sprinter','classes','limousine'].forEach(function(k){ const n = gtfMinimum(clientId, k); if (n > 0) min[k] = n; });
+  const o = { grille: grille, zones: zones, hz: hz, att: att };
+  if (Object.keys(min).length) o.min = min;
+  return o;
 }
 function gcTarifsPaquet(clientId) {
   const t = gcTarifsPour(clientId);
@@ -1816,6 +1864,9 @@ function gcPrix(T, dep, arr, veh, dt, km) {
   if (!r) return null;
   const m = gcMajoration(T.att, dt ? new Date(dt) : null);
   if (m.pct > 0 && r.prix != null) { r.prix = Math.round(r.prix * (1 + m.pct / 100) * 100) / 100; r.majo = m.raisons.join(', '); }
+  // Prix minimum de la gamme fixé par le gérant pour ce client (19/12/2026).
+  const mn = (T.min && parseFloat(T.min[veh]) > 0) ? parseFloat(T.min[veh]) : 0;
+  if (mn > 0 && r.prix != null && r.prix > 0 && r.prix < mn) r.prix = mn;
   return r;
 }
 window.gcPrix = gcPrix;
