@@ -1297,7 +1297,7 @@ window.renderGerantAbo = async function() {
 function aboChoixHtml(e) {
   const px = e.prixSociete, ch = e.choix || {}, pay = e.paiement || {};
   if (!px) return '';
-  const pal = (liste, mot) => liste.map(p => [String(p.max), p.max === 1 ? '1 ' + mot + ' (inclus)' : 'jusqu\'à ' + p.max + ' ' + mot + 's (+' + aboEur(p.ttc) + ')']);
+  const pal = (liste, mot) => liste.map((p, i) => [String(p.max), i === 0 ? p.max + ' ' + mot + (p.max > 1 ? 's' : '') + ' (inclus)' : 'jusqu\'à ' + p.max + ' ' + mot + 's (+' + aboEur(p.ttc) + ')']);
   const sel = (id, liste, val) => '<select id="' + id + '" onchange="aboChoixMaj()" style="' + G_IN + ';font-size:14px;padding:9px">' + liste.map(o => '<option value="' + E(o[0]) + '"' + (String(val) === o[0] ? ' selected' : '') + '>' + E(o[1]) + '</option>').join('') + '</select>';
   const plans = [['START', 'START — gratuit'], ['PRO', 'PRO — ' + aboEur(px.plans.PRO) + ' TTC / mois'], ['BUSINESS', 'BUSINESS — ' + aboEur(px.plans.BUSINESS) + ' TTC / mois']];
   return gCarte('<div style="font-size:13px;font-weight:700;color:var(--white);margin-bottom:4px">' + (pay.carte ? 'Changer mon forfait' : 'Choisir mon forfait') + '</div>'
@@ -1370,19 +1370,24 @@ function aboContenuTexte(plan) {
   return plan === 'START' ? n : (plan === 'PRO' ? 'Tout START, plus : ' : 'Tout PRO, plus : ') + n;
 }
 // px : prix de la société (centimes TTC) ; actuel : forfait en cours ; clair : couleurs pour fond clair (bloc admin).
+// « 3 chauffeurs (gérant compris) et 3 véhicules » : premier palier du catalogue (19/12/2026, c32).
+function aboInclusTexte(px) {
+  const c = px && px.packsChauffeurs && px.packsChauffeurs[0] ? px.packsChauffeurs[0].max : 1, v = px && px.packsVehicules && px.packsVehicules[0] ? px.packsVehicules[0].max : 1;
+  return c + ' chauffeur' + (c > 1 ? 's' : '') + ' (gérant compris) et ' + v + ' véhicule' + (v > 1 ? 's sont' : ' est');
+}
 function aboComparatifHtml(px, actuel, clair) {
   const eur = c => c ? aboEur(c) + ' TTC / mois' : 'gratuit';
   const coul = clair ? { t: '#0f172a', m: '#64748b', b: '#e2e8f0', f: '#f8fafc', a: '#0ea5e9' } : { t: 'var(--white)', m: 'var(--muted)', b: 'var(--border2)', f: 'transparent', a: '#38bdf8' };
   const plans = [['START', 'START', '', 'Pour le gérant qui conduit seul'], ['PRO', 'PRO', 'Tout START, plus :', 'Pour gérer une équipe et ses courses'], ['BUSINESS', 'BUSINESS', 'Tout PRO, plus :', 'Pour gérer aussi ses clients et sa facturation']];
   const prix = k => px && px.plans ? px.plans[k] : null;
-  const pal = (l, mot) => (l || []).filter(p => p.max > 1).map(p => 'jusqu\'à ' + p.max + ' ' + mot + 's : +' + aboEur(p.ttc)).join(' · ');
+  const pal = (l, mot) => (l || []).filter((p, i) => i > 0).map(p => 'jusqu\'à ' + p.max + ' ' + mot + 's : +' + aboEur(p.ttc)).join(' · ');
   const bloc = ([k, nom, avant, pour]) => '<div style="border:' + (k === actuel ? '2px solid ' + coul.a : '1px solid ' + coul.b) + ';border-radius:10px;padding:10px 12px;margin-top:8px;background:' + coul.f + '">'
     + '<div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><b style="font-size:14px;color:' + coul.t + '">' + nom + (k === actuel ? ' <span style="font-size:11px;color:' + coul.a + '">· votre forfait</span>' : '') + '</b>'
     + '<span style="font-size:12px;font-weight:700;color:' + coul.t + '">' + eur(prix(k)) + '</span></div>'
     + '<div style="font-size:11px;color:' + coul.m + ';margin:2px 0 4px">' + pour + '</div>'
     + (avant ? '<div style="font-size:12px;font-weight:700;color:' + coul.t + ';margin-top:4px">' + avant + '</div>' : '')
     + ABO_CONTENU[k].map(x => '<div style="font-size:12px;color:' + coul.t + ';line-height:1.5">✓ <b>' + E(x[0]) + '</b> <span style="color:' + coul.m + '">— ' + E(x[1]) + '</span></div>').join('') + '</div>';
-  return '<div style="font-size:12px;color:' + coul.m + ';line-height:1.5">Chaque forfait comprend tout le forfait d\'en dessous. 1 chauffeur et 1 véhicule sont inclus dans tous les forfaits.</div>'
+  return '<div style="font-size:12px;color:' + coul.m + ';line-height:1.5">Chaque forfait comprend tout le forfait d\'en dessous. ' + aboInclusTexte(px) + ' inclus dans tous les forfaits.</div>'
     + plans.map(bloc).join('')
     + '<div style="border:1px dashed ' + coul.b + ';border-radius:10px;padding:10px 12px;margin-top:8px"><b style="font-size:13px;color:' + coul.t + '">Options, avec tous les forfaits</b>'
     + '<div style="font-size:12px;color:' + coul.t + ';line-height:1.6;margin-top:4px">👥 <b>Plus de chauffeurs</b> <span style="color:' + coul.m + '">— ' + E(pal(px && px.packsChauffeurs, 'chauffeur')) + '</span><br>'
@@ -1503,11 +1508,11 @@ function aboPrixEditeur(prix) {
   if (!prix) return '';
   const champ = (id, lib, c) => '<label style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0"><span>' + lib + '</span><span><input type="text" inputmode="decimal" id="' + id + '" value="' + aboEuroVal(c) + '" style="' + G_IN + ';width:90px;font-size:13px;padding:6px;text-align:right"> €</span></label>';
   return '<details id="abo-adm-prix" style="margin-top:10px;border-top:1px solid #bae6fd;padding-top:6px"><summary style="cursor:pointer;font-weight:700;color:#075985">💶 Prix pour cette société' + (prix.propres ? ' (personnalisés)' : ' (prix par défaut)') + '</summary>'
-    + '<div style="color:#64748b;margin:4px 0">Prix TTC par mois. La TVA (20 %) est calculée automatiquement. START et le premier chauffeur / véhicule restent gratuits.</div>'
+    + '<div style="color:#64748b;margin:4px 0">Prix TTC par mois. La TVA (20 %) est calculée automatiquement. START et la capacité incluse (premier palier) restent gratuits.</div>'
     + champ('abo-px-PRO', 'Forfait PRO', prix.plans.PRO) + champ('abo-px-BUSINESS', 'Forfait BUSINESS', prix.plans.BUSINESS)
     + champ('abo-px-pointeuse', 'Pointeuse', prix.pointeuse) + champ('abo-px-prioritaire', 'Chauffeur prioritaire (par chauffeur)', prix.prioritaire)
-    + '<div style="font-weight:700;margin-top:6px">Chauffeurs supplémentaires</div>' + prix.packsChauffeurs.filter(p => p.max !== 1).map(p => champ('abo-px-pc-' + p.max, 'jusqu\'à ' + p.max, p.ttc)).join('')
-    + '<div style="font-weight:700;margin-top:6px">Véhicules supplémentaires</div>' + prix.packsVehicules.filter(p => p.max !== 1).map(p => champ('abo-px-pv-' + p.max, 'jusqu\'à ' + p.max, p.ttc)).join('')
+    + '<div style="font-weight:700;margin-top:6px">Chauffeurs supplémentaires</div>' + prix.packsChauffeurs.filter((p, i) => i > 0).map(p => champ('abo-px-pc-' + p.max, 'jusqu\'à ' + p.max, p.ttc)).join('')
+    + '<div style="font-weight:700;margin-top:6px">Véhicules supplémentaires</div>' + prix.packsVehicules.filter((p, i) => i > 0).map(p => champ('abo-px-pv-' + p.max, 'jusqu\'à ' + p.max, p.ttc)).join('')
     + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button type="button" class="btn btn-p btn-xs" onclick="aboAdmPrix(false)">💾 Enregistrer les prix</button>'
     + (prix.propres ? '<button type="button" class="btn btn-ghost btn-xs" onclick="aboAdmPrix(true)">Revenir aux prix par défaut</button>' : '') + '</div>'
     + '<div style="color:#64748b;margin-top:4px">La raison (champ ci-dessus) est obligatoire.</div></details>';
@@ -1529,7 +1534,7 @@ window.aboAdmPrix = async function(defaut) {
       ['PRO', 'BUSINESS'].forEach(k => diff('abo-px-' + k, base.plans && base.plans[k] && base.plans[k].ttc, v => { (tarifs.plans = tarifs.plans || {})[k] = v; }));
       diff('abo-px-pointeuse', base.pointeuse && base.pointeuse.ttc, v => { tarifs.pointeuse = v; });
       diff('abo-px-prioritaire', base.prioritaire && base.prioritaire.ttc, v => { tarifs.prioritaire = v; });
-      [['packsChauffeurs', 'pc'], ['packsVehicules', 'pv']].forEach(([k, c]) => (base[k] || []).filter(p => p.max !== 1).forEach(p => diff('abo-px-' + c + '-' + p.max, p.ttc, v => { (tarifs[k] = tarifs[k] || {})[p.max] = v; })));
+      [['packsChauffeurs', 'pc'], ['packsVehicules', 'pv']].forEach(([k, c]) => (base[k] || []).filter((p, i) => i > 0).forEach(p => diff('abo-px-' + c + '-' + p.max, p.ttc, v => { (tarifs[k] = tarifs[k] || {})[p.max] = v; })));
     } catch(ex) { aboAdmMsg(ex.message); return; }
   }
   aboAdmMsg('Enregistrement des prix…', true);
@@ -1540,7 +1545,7 @@ window.aboAdmPrix = async function(defaut) {
   } catch(ex) { aboAdmMsg(aboTexte(ex)); }
 };
 function aboPaliers(liste) {
-  return (liste || []).map(p => [String(p.max), p.max === 1 ? '1 (inclus)' : 'jusqu\'à ' + p.max + (p.ttc ? ' (+' + aboEur(p.ttc) + ')' : '')]).concat([['illimite', 'Illimité']]);
+  return (liste || []).map((p, i) => [String(p.max), i === 0 ? p.max + ' (inclus)' : 'jusqu\'à ' + p.max + (p.ttc ? ' (+' + aboEur(p.ttc) + ')' : '')]).concat([['illimite', 'Illimité']]);
 }
 function aboSelect(id, liste, val) {
   return '<select id="' + id + '" style="' + G_IN + ';font-size:13px;padding:8px">' + liste.map(o => '<option value="' + E(o[0]) + '"' + (String(val) === o[0] ? ' selected' : '') + '>' + E(o[1]) + '</option>').join('') + '</select>';
@@ -1747,13 +1752,18 @@ window.renderAbonnementsGerants = async function() {
   const p = ABG.prix;
   const SRC = { manuel: '🎁 Offert', stripe: '💳 Carte', aucun: 'Gratuit' };
   let h = '<div class="sec" style="margin-bottom:16px"><div class="sec-h"><div class="sec-t"><i class="fas fa-euro-sign"></i> Prix par défaut des abonnements</div></div><div style="padding:14px 16px">'
-    + '<div style="font-size:12px;color:var(--muted);margin-bottom:10px;line-height:1.5">Prix TTC par mois, pour toutes les sociétés qui n\'ont pas leurs propres prix. TVA 20 % calculée automatiquement. START, le premier chauffeur et le premier véhicule restent gratuits. Pour un abonnement déjà payé par carte, le nouveau prix vaut à partir de la prochaine échéance.'
+    + '<div style="font-size:12px;color:var(--muted);margin-bottom:10px;line-height:1.5">Prix TTC par mois, pour toutes les sociétés qui n\'ont pas leurs propres prix. TVA 20 % calculée automatiquement. START et la capacité incluse restent gratuits. Pour un abonnement déjà payé par carte, le nouveau prix vaut à partir de la prochaine échéance.'
     + (r.modifieLe ? ' Dernière modification : ' + E(aboDate(r.modifieLe)) + '.' : '') + '</div>'
+    + '<div style="border:1px solid var(--border2);border-radius:10px;padding:10px 12px;margin-bottom:12px"><div style="font-weight:700;color:var(--white);margin-bottom:6px">🎁 Inclus gratuitement dans tous les forfaits</div>'
+    + '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;font-size:13px;color:var(--white)">'
+    + '<label>Chauffeurs (gérant compris) <input type="number" id="abg-inc-c" min="1" max="' + Math.max(1, ((p.packsChauffeurs[1] || {}).max || 51) - 1) + '" step="1" value="' + E(String(p.packsChauffeurs[0].max)) + '" style="' + G_IN + ';width:70px;margin-left:6px"></label>'
+    + '<label>Véhicules <input type="number" id="abg-inc-v" min="1" max="' + Math.max(1, ((p.packsVehicules[1] || {}).max || 51) - 1) + '" step="1" value="' + E(String(p.packsVehicules[0].max)) + '" style="' + G_IN + ';width:70px;margin-left:6px"></label></div>'
+    + '<div style="font-size:11px;color:var(--muted);margin-top:4px">Toujours plus petit que le premier pack payant (jusqu\'à ' + E(String((p.packsChauffeurs[1] || {}).max || '—')) + ' chauffeurs / ' + E(String((p.packsVehicules[1] || {}).max || '—')) + ' véhicules).</div></div>'
     + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:4px 24px">'
     + '<div>' + abgChamp('abg-px-PRO', 'Forfait PRO', p.plans.PRO) + abgChamp('abg-px-BUSINESS', 'Forfait BUSINESS', p.plans.BUSINESS)
     + abgChamp('abg-px-pointeuse', 'Pointeuse', p.pointeuse) + abgChamp('abg-px-prioritaire', '⭐ Chauffeur prioritaire (par chauffeur)', p.prioritaire) + '</div>'
-    + '<div><div style="font-weight:700;font-size:12px;color:var(--muted);text-transform:uppercase;margin:4px 0">Chauffeurs supplémentaires</div>' + p.packsChauffeurs.filter(x => x.max !== 1).map(x => abgChamp('abg-px-pc-' + x.max, 'jusqu\'à ' + x.max, x.ttc)).join('') + '</div>'
-    + '<div><div style="font-weight:700;font-size:12px;color:var(--muted);text-transform:uppercase;margin:4px 0">Véhicules supplémentaires</div>' + p.packsVehicules.filter(x => x.max !== 1).map(x => abgChamp('abg-px-pv-' + x.max, 'jusqu\'à ' + x.max, x.ttc)).join('') + '</div>'
+    + '<div><div style="font-weight:700;font-size:12px;color:var(--muted);text-transform:uppercase;margin:4px 0">Chauffeurs supplémentaires</div>' + p.packsChauffeurs.filter((x, i) => i > 0).map(x => abgChamp('abg-px-pc-' + x.max, 'jusqu\'à ' + x.max, x.ttc)).join('') + '</div>'
+    + '<div><div style="font-weight:700;font-size:12px;color:var(--muted);text-transform:uppercase;margin:4px 0">Véhicules supplémentaires</div>' + p.packsVehicules.filter((x, i) => i > 0).map(x => abgChamp('abg-px-pv-' + x.max, 'jusqu\'à ' + x.max, x.ttc)).join('') + '</div>'
     + '</div><label style="display:block;margin-top:12px;font-size:12px;color:var(--muted)">Raison du changement *<input type="text" id="abg-raison" maxlength="200" placeholder="ex : nouveaux prix 2027" style="' + G_IN + ';width:100%;margin-top:4px"></label>'
     + '<button type="button" class="btn btn-p" style="margin-top:12px" onclick="abgPrixEnregistrer()"><i class="fas fa-save"></i> Enregistrer les prix par défaut</button>'
     + '<div id="abg-msg" style="font-size:12px;margin-top:8px"></div></div></div>';
@@ -1781,12 +1791,18 @@ window.abgPrixEnregistrer = async function() {
     ['PRO', 'BUSINESS'].forEach(k => diff('abg-px-' + k, base.plans[k], v => { (prix.plans = prix.plans || {})[k] = v; }));
     diff('abg-px-pointeuse', base.pointeuse, v => { prix.pointeuse = v; });
     diff('abg-px-prioritaire', base.prioritaire, v => { prix.prioritaire = v; });
-    [['packsChauffeurs', 'pc'], ['packsVehicules', 'pv']].forEach(([k, c]) => base[k].filter(x => x.max !== 1).forEach(x => diff('abg-px-' + c + '-' + x.max, x.ttc, v => { (prix[k] = prix[k] || {})[x.max] = v; })));
+    [['packsChauffeurs', 'pc'], ['packsVehicules', 'pv']].forEach(([k, c]) => base[k].filter((x, i) => i > 0).forEach(x => diff('abg-px-' + c + '-' + x.max, x.ttc, v => { (prix[k] = prix[k] || {})[x.max] = v; })));
   } catch(ex) { dire(ex.message); return; }
-  if (!Object.keys(prix).length) { dire('Aucun prix modifié.'); return; }
+  const inclus = {};
+  for (const [id, k, l] of [['abg-inc-c', 'chauffeurs', 'packsChauffeurs'], ['abg-inc-v', 'vehicules', 'packsVehicules']]) {
+    const v = Number(gVal(id));
+    if (!Number.isInteger(v) || v < 1) { dire('Capacité incluse invalide (nombre entier, au moins 1).'); return; }
+    if (v !== base[l][0].max) inclus[k] = v;
+  }
+  if (!Object.keys(prix).length && !Object.keys(inclus).length) { dire('Aucun prix modifié.'); return; }
   dire('Enregistrement…', true);
   try {
-    const r = await aboService({ action: 'catalogue_prix', prix: prix, raison: raison });
+    const r = await aboService(Object.assign({ action: 'catalogue_prix', prix: prix, raison: raison }, Object.keys(inclus).length ? { inclus: inclus } : {}));
     showToast('✅ Prix par défaut enregistrés' + (r.stripeMaj ? ' — ' + r.stripeMaj + ' abonnement(s) par carte mis à jour pour la prochaine échéance' : ''));
     await window.renderAbonnementsGerants();
   } catch(ex) { dire(ex && ex.message ? ex.message : aboTexte(ex)); }
