@@ -901,7 +901,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-20-c38';
+const APP_JEU = '2026-12-20-c40';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -8898,7 +8898,13 @@ window.cgEcoBasculer = async function(actif) {
     if(!r.ok) throw new Error('refus ' + r.status);
     const g = clientGrids[currentGridClient] || (clientGrids[currentGridClient] = {});
     if(actif) g._eco = true; else delete g._eco;
-    showToast(actif ? `Gamme ÉCO activée pour ${currentGridClient} ✓` : `Gamme ÉCO désactivée pour ${currentGridClient}`);
+    let _sansPrix = false;
+    if(actif) { try {
+      const _gp = Object.keys(g).some(k => /_eco$/.test(k) && g[k] && parseFloat(g[k].client) > 0) || (Array.isArray(g._custom) && g._custom.some(z => z && z.prix && z.prix.eco && parseFloat(z.prix.eco.client) > 0));
+      const _zp = (await getZones()).some(z => parseFloat(z.eco) > 0);
+      _sansPrix = !_gp && !_zp;
+    } catch(e) {} }
+    showToast(actif ? (_sansPrix ? `Gamme ÉCO activée pour ${currentGridClient} — attention : aucun prix Éco saisi (ni dans sa grille, ni dans les zones). L'Éco ne sera proposée que hors zone, au prix au km.` : `Gamme ÉCO activée pour ${currentGridClient} ✓`) : `Gamme ÉCO désactivée pour ${currentGridClient}`);
     try { await addLog(`Gamme ÉCO ${actif ? 'activée' : 'désactivée'} : ${currentGridClient}`); } catch(e){}
   } catch(e) {
     if(box) box.checked = !actif;
@@ -10864,7 +10870,9 @@ window.submitClientBooking=async function(){
   // Mode de paiement (particuliers) : carte / paypal / onboard.
   // Par défaut "onboard" (paiement au chauffeur) — aucun paiement en ligne déclenché.
   const isParticulier = cbEstParticulier();
-  const modePaiement = isParticulier ? (document.getElementById('cb-mode-paiement')?.value || 'onboard') : 'facture';
+  // c40 : le partenaire a le choix « En compte » / « Paiement à bord » — son choix est respecté (avant : toujours « facture »).
+  const _mpChoisi = document.getElementById('cb-mode-paiement')?.value || '';
+  const modePaiement = isParticulier ? (_mpChoisi || 'onboard') : (_mpChoisi === 'onboard' ? 'onboard' : 'facture');
   const paiementLigneEl = document.getElementById('cb-paiement-ligne');
   const prixStripeEl = document.getElementById('cb-prix-stripe');
   // On ne déclenche un paiement en ligne (carte/paypal) que pour un particulier
@@ -10921,6 +10929,12 @@ window.submitClientBooking=async function(){
   // Lien de suivi passager (16/12/2026) : le jeton est créé avec la réservation, pour que le client ou le
   // partenaire puisse envoyer le lien de suivi à tout moment (après, la base ne le laisse plus écrire).
   try { if (typeof clJetonSuivi === 'function') _corpsCourse.suiviToken = clJetonSuivi(); } catch(e) {}
+  // c40 : paiement à bord → même marquage que les courses du dispatch (payMode 'direct' + marge = commission MOBILEA).
+  if(modePaiement === 'onboard' && !SESSION.isGClient) {
+    _corpsCourse.payMode = 'direct';
+    const _pc = parseFloat(_corpsCourse.prix) || 0, _pch = parseFloat(_corpsCourse.prixChauffeur) || 0;
+    if(_pc > 0 && _pch > 0) _corpsCourse.marge = Math.max(0, Math.round((_pc - _pch) * 100) / 100);
+  }
   if(SESSION.isGClient) {
     const _p0 = (passagers && passagers[0]) || {};
     const _gc = {
