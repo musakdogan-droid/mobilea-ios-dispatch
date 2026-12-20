@@ -381,7 +381,27 @@ function detectCategorie() {
   }
 }
 
-async function autoFillPrix() {
+// c42 : commission MOBILEA (%) du client choisi → prix chauffeur = prix client − %, après le tarif automatique
+// et quand le dispatch tape le prix client.
+async function cpCommissionAppliquer() {
+  try {
+    const client = document.getElementById('fc-client')?.value || document.getElementById('fc-client-input')?.value || '';
+    if(!client) return;
+    const g = clientGrids[client] || (await (async()=>{ try{ await getClientGridPrice(client,'R','berline',1);}catch(e){} return clientGrids[client]||{}; })());
+    const pct = (typeof cbCommissionPct === 'function') ? cbCommissionPct(g) : null;
+    const elPrix = document.getElementById('fc-prix'), elCh = document.getElementById('fc-prix-chauffeur');
+    const p = parseFloat(elPrix && elPrix.value) || 0;
+    if(pct == null || !(p > 0) || !elCh) return;
+    elCh.value = cbPrixApresCommission(p, pct);
+    try { calcMarge(); } catch(e) {}
+    const ps = document.getElementById('prix-suggest');
+    if(ps && ps.style.display === 'block' && !/commission/.test(ps.textContent)) ps.innerHTML += ' · commission ' + String(pct).replace('.', ',') + ' % → <strong>' + elCh.value + '€</strong> chauffeur';
+  } catch(e) {}
+}
+window.cpCommissionAppliquer = cpCommissionAppliquer;
+document.addEventListener('change', function(ev){ if(ev.target && ev.target.id === 'fc-prix') cpCommissionAppliquer(); });
+async function autoFillPrix() { await autoFillPrixBase(); await cpCommissionAppliquer(); }
+async function autoFillPrixBase() {
   const client = document.getElementById('fc-client')?.value || document.getElementById('fc-client-input')?.value || '';
   const veh = document.getElementById('fc-veh')?.value || 'berline';
   const cat = document.getElementById('fc-cat')?.value || '';
