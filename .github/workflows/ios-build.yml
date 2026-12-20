@@ -101,6 +101,8 @@ jobs:
           cat > AppDelegate.swift << 'SWIFT'
           import UIKit
           import Capacitor
+          import FirebaseCore
+          import FirebaseAppCheck
 
           @UIApplicationMain
           class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -108,6 +110,13 @@ jobs:
               var window: UIWindow?
 
               func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+                  // MOBILEA_APPCHECK_C36 : preuve App Check (App Attest) pour la base Firebase.
+                  // Le fournisseur doit etre choisi AVANT FirebaseApp.configure().
+                  if Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist") != nil {
+                      AppCheck.setAppCheckProviderFactory(MobileaAppCheckFactory())
+                      if FirebaseApp.app() == nil { FirebaseApp.configure() }
+                      AppCheck.appCheck().isTokenAutoRefreshEnabled = true
+                  }
                   return true
               }
 
@@ -132,6 +141,15 @@ jobs:
 
               func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
                   NotificationCenter.default.post(name: .capacitorDidFailToRegisterForRemoteNotifications, object: error)
+              }
+          }
+
+          class MobileaAppCheckFactory: NSObject, AppCheckProviderFactory {
+              func createProvider(with app: FirebaseApp) -> AppCheckProvider? {
+                  if #available(iOS 14.0, *) {
+                      return AppAttestProvider(app: app)
+                  }
+                  return DeviceCheckProvider(app: app)
               }
           }
           SWIFT
@@ -177,14 +195,60 @@ jobs:
             /usr/bin/sed -i '' -E 's/(PRODUCT_BUNDLE_IDENTIFIER = fr\.mobilea\.dispatch;)/CODE_SIGN_ENTITLEMENTS = App\/App.entitlements; \1/g' App.xcodeproj/project.pbxproj || true
           fi
 
-      - name: Placer GoogleService-Info.plist (Firebase push)
+      - name: Placer GoogleService-Info.plist (Firebase App Check)
         env:
+          GOOGLE_SERVICE_INFO_PLIST: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST }}
           GOOGLE_SERVICE_INFO_PLIST_BASE64: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST_BASE64 }}
         run: |
           cd "$PROJ_DIR"
-          if [ -n "$GOOGLE_SERVICE_INFO_PLIST_BASE64" ]; then
-            echo "$GOOGLE_SERVICE_INFO_PLIST_BASE64" | base64 --decode > ios/App/App/GoogleService-Info.plist
+          OUT=ios/App/App/GoogleService-Info.plist
+          if [ -n "$GOOGLE_SERVICE_INFO_PLIST" ]; then
+            printf '%s' "$GOOGLE_SERVICE_INFO_PLIST" > "$OUT"
+          elif [ -n "$GOOGLE_SERVICE_INFO_PLIST_BASE64" ]; then
+            printf '%s' "$GOOGLE_SERVICE_INFO_PLIST_BASE64" | tr -d ' \r\n\t' | base64 --decode > "$OUT"
+          else
+            echo "::error::Secret GOOGLE_SERVICE_INFO_PLIST absent : sans lui, App Check ne peut pas demarrer. Build arrete."
+            exit 1
           fi
+          pbv() { /usr/libexec/PlistBuddy -c "Print :$1" "$OUT" 2>/dev/null || true; }
+          BID=$(pbv BUNDLE_ID); PID=$(pbv PROJECT_ID); GAID=$(pbv GOOGLE_APP_ID)
+          if [ "$BID" != "fr.mobilea.dispatch" ] || [ "$PID" != "simplycab-58808" ]; then
+            echo "::error::GoogleService-Info.plist ne correspond pas a fr.mobilea.dispatch / simplycab-58808 (lu : $BID / $PID). Build arrete."
+            exit 1
+          fi
+          case "$GAID" in 1:862420643161:ios:*) ;; *) echo "::error::GOOGLE_APP_ID inattendu ($GAID). Build arrete."; exit 1;; esac
+          echo "Firebase iOS OK : $BID ($GAID)"
+          # Sans cette ligne le fichier est dans le dossier mais PAS dans l'application.
+          python3 - ios/App/App.xcodeproj/project.pbxproj <<'PY'
+          import re, sys
+          chemin = sys.argv[1]
+          s = open(chemin, encoding='utf-8').read()
+          NOM = 'GoogleService-Info.plist'
+          REF = '6D0B11E0A9C3F4E5D6B7A801'
+          BLD = '6D0B11E0A9C3F4E5D6B7A802'
+          if NOM + ' in Resources' in s:
+              print('deja dans les ressources'); sys.exit(0)
+          if REF in s or BLD in s:
+              sys.exit('identifiant deja utilise')
+          def avant(texte, repere, ajout):
+              if texte.count(repere) != 1:
+                  sys.exit('repere introuvable : ' + repere)
+              return texte.replace(repere, ajout + repere)
+          s = avant(s, '/* End PBXFileReference section */', '\t\t' + REF + ' /* ' + NOM + ' */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "' + NOM + '"; sourceTree = "<group>"; };\n')
+          s = avant(s, '/* End PBXBuildFile section */', '\t\t' + BLD + ' /* ' + NOM + ' in Resources */ = {isa = PBXBuildFile; fileRef = ' + REF + ' /* ' + NOM + ' */; };\n')
+          m = re.search(r'(/\* App \*/ = \{\s*isa = PBXGroup;\s*children = \(\n)((?:[^)]*?)AppDelegate\.swift(?:[^)]*?))(\s*\);)', s)
+          if not m:
+              sys.exit('groupe App introuvable')
+          s = s[:m.end(2)] + '\n\t\t\t\t' + REF + ' /* ' + NOM + ' */,' + s[m.end(2):]
+          if s.count('isa = PBXResourcesBuildPhase;') != 1:
+              sys.exit('phase Resources introuvable ou multiple')
+          m = re.search(r'(isa = PBXResourcesBuildPhase;\s*buildActionMask = \d+;\s*files = \(\n)', s)
+          if not m:
+              sys.exit('phase Resources illisible')
+          s = s[:m.end()] + '\t\t\t\t' + BLD + ' /* ' + NOM + ' in Resources */,\n' + s[m.end():]
+          open(chemin, 'w', encoding='utf-8').write(s)
+          print(NOM, 'ajoute aux ressources de App')
+          PY
 
       - name: Setup Ruby
         uses: ruby/setup-ruby@v1
@@ -275,6 +339,11 @@ jobs:
             MARKETING_VERSION="$MARKETING" \
             CURRENT_PROJECT_VERSION="$BUILD" \
             IPHONEOS_DEPLOYMENT_TARGET="15.0"
+          # Controle c36 : sans ces deux elements, l'app planterait au demarrage -> rien n'est envoye.
+          APPDIR="$RUNNER_TEMP/MOBILEA_Dispatch.xcarchive/Products/Applications/App.app"
+          [ -f "$APPDIR/GoogleService-Info.plist" ] || { echo "::error::GoogleService-Info.plist absent de l'application. Envoi bloque."; exit 1; }
+          grep -q FirebaseAppCheckPlugin "$APPDIR/capacitor.config.json" || { echo "::error::Module App Check absent de l'application. Envoi bloque."; exit 1; }
+          echo "Controle App Check OK"
 
       - name: Export IPA
         run: |
