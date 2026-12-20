@@ -901,7 +901,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-20-c41';
+const APP_JEU = '2026-12-20-c42';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -8634,6 +8634,7 @@ function renderClientGrid(clientName) {
   if(!body) return;
   const grid = clientGrids[clientName] || {};
   try { const _ce = document.getElementById('cg-eco'); if(_ce) { _ce.checked = grid._eco === true; _ce.disabled = SESSION.role !== 'admin'; } } catch(e){}
+  try { const _cc = document.getElementById('cg-commission'); if(_cc) { const _p = cbCommissionPct(grid); _cc.value = _p != null ? String(_p) : ''; _cc.disabled = SESSION.role !== 'admin'; } } catch(e){}
   try { CG_MIN_GAMMES.forEach(function(k){ const _cm = document.getElementById('cg-min-' + k); if(_cm) { const n = cgMinLire(grid, k); _cm.value = n > 0 ? String(n) : ''; _cm.disabled = SESSION.role !== 'admin'; } }); } catch(e){}
   let html = '';
   // Zones prédéfinies (Disney, Paris↔CDG, etc.)
@@ -8910,6 +8911,25 @@ window.cgEcoBasculer = async function(actif) {
     if(box) box.checked = !actif;
     showToast('La gamme ÉCO n\'a pas pu être modifiée', true);
   }
+};
+
+// c42 : commission MOBILEA (%) d'un client, réglée par l'admin (« _commission » dans sa grille). Vide = pas de %.
+window.cgCommissionEnregistrer = async function(valeur) {
+  const inp = document.getElementById('cg-commission');
+  if(SESSION.role !== 'admin') { showToast('Réservé à l\'administrateur', true); return; }
+  if(!currentGridClient) { showToast('Choisissez un client', true); return; }
+  const brut = String(valeur == null ? '' : valeur).trim().replace(',', '.');
+  const n = brut === '' ? null : parseFloat(brut);
+  if(n != null && !(isFinite(n) && n >= 0 && n <= 100)) { showToast('Commission entre 0 et 100 %', true); const g0 = clientGrids[currentGridClient] || {}; if(inp) { const p0 = cbCommissionPct(g0); inp.value = p0 != null ? String(p0) : ''; } return; }
+  const safeKey = currentGridClient.replace(/[.#$/\[\]]/g, '_');
+  try {
+    const r = await fetch(`${FB_URL}/client_grids/${safeKey}/_commission.json${authParam(await getAuthToken())}`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(n)});
+    if(!r.ok) throw new Error('refus ' + r.status);
+    const g = clientGrids[currentGridClient] || (clientGrids[currentGridClient] = {});
+    if(n == null) delete g._commission; else g._commission = n;
+    showToast(n == null ? `Commission retirée pour ${currentGridClient}` : `Commission MOBILEA ${String(n).replace('.', ',')} % pour ${currentGridClient} ✓`);
+    try { await addLog(`Commission MOBILEA ${n == null ? 'retirée' : String(n) + ' %'} : ${currentGridClient}`); } catch(e){}
+  } catch(e) { showToast('La commission n\'a pas pu être enregistrée', true); }
 };
 
 // Minimum de facturation hors zone d'un partenaire, PAR GAMME (17/12/2026, demandes de Mustafa) : seul l'admin le
@@ -10644,7 +10664,7 @@ window.renderZonesList = async function() {
           <span style="color:var(--muted);margin:0 4px">·</span>
           <span style="color:var(--white2)">🚐 ${z.van||'—'}€</span>
           <span style="color:var(--muted);margin:0 4px">·</span>
-          <span style="color:var(--muted)">🚌 ${z.sprinter||'—'}€</span>${parseFloat(z.classes)>0?`
+          <span style="color:var(--muted)">🚌 ${z.sprinter||'—'}€</span>${(z.ch && Object.keys(z.ch).length) ? `<div style="font-size:11px;color:var(--muted);margin-top:2px">Chauffeur : ${['eco','berline','van','sprinter','classes','limousine'].filter(k=>parseFloat(z.ch[k])>0).map(k=>({eco:'🚙',berline:'🚗',van:'🚐',sprinter:'🚌',classes:'🖤',limousine:'🥂'}[k])+' '+E(z.ch[k])+'€').join(' · ')}</div>` : ''}${parseFloat(z.classes)>0?`
           <span style="color:var(--muted);margin:0 4px">·</span><span style="color:var(--white2)">🖤 ${E(z.classes)}€</span>`:''}${parseFloat(z.limousine)>0?`
           <span style="color:var(--muted);margin:0 4px">·</span><span style="color:var(--white2)">🥂 ${E(z.limousine)}€</span>`:''}
         </div>
@@ -10899,7 +10919,7 @@ window.submitClientBooking=async function(){
   // aucune grille ne correspond, on met une part par défaut (70% du prix client)
   // pour ne pas laisser le chauffeur sans montant.
   const clientNameForGrid = SESSION.societe || SESSION.name;
-  let prixChauffeurCourse = SESSION.isGClient ? 0 : await computeChauffeurPriceForBooking(clientNameForGrid, vehChoisi, dep, arr);
+  let prixChauffeurCourse = SESSION.isGClient ? 0 : await computeChauffeurPriceForBooking(clientNameForGrid, vehChoisi, dep, arr, prixCourse);
   if(!prixChauffeurCourse && prixCourse > 0) prixChauffeurCourse = Math.round(prixCourse * 0.7);
   // Nouveaux champs : réserver pour autrui (#1), arrêts (#3), code promo (#5)
   const _bookFor = (document.getElementById('cb-other-toggle')?.checked)
