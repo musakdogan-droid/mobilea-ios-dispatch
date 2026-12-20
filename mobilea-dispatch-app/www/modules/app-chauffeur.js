@@ -289,6 +289,7 @@ function renderMesCourses() {
   try { if(typeof nchMaNote === 'function') nchMaNote(); } catch(e){}     // note globale donnée par les clients
   try { factRappelGerant(); } catch(e){}                                 // rappel « facture du mois passé » à partir du 10
   try { pbMessageChauffeur(); } catch(e){}                               // pourboire reçu par carte (une fois par pourboire)
+  try { if(typeof pbPastilleChauffeur === 'function') pbPastilleChauffeur(); } catch(e){}   // c37 : pourboires à recevoir (net)
   const name = SESSION.name;
 
   // Masquer les prix/revenus si l'admin a désactivé "Voir les prix" pour ce chauffeur
@@ -1054,6 +1055,8 @@ async function pbNotifierChauffeurs() {
     if(window._pbNotifEnCours) return;
     window._pbNotifEnCours = true;
     try {
+      // c37 : le service de paiement vérifie chez Stripe les pourboires encore « en attente » (webhook manqué).
+      try { if(typeof stripeApi === 'function' && Date.now() - (window._pbVerifLe || 0) > 540000) { window._pbVerifLe = Date.now(); await stripeApi('/verifier-paiements', {}); } } catch(e) {}
       const limite = Date.now() - 30 * 86400000;
       const liste = (D.courses || []).filter(function(c){
         return c && c._id && (parseFloat(c.pourboireCarte) || 0) > 0 && c.pourboireCarteLe && new Date(c.pourboireCarteLe).getTime() > limite
@@ -1068,10 +1071,14 @@ async function pbNotifierChauffeurs() {
         const total = Math.round((parseFloat(c.pourboireCarte) || 0) * 100) / 100;
         const dejaDit = (deja && parseFloat(c.pourboireNotifMontant) > 0) ? parseFloat(c.pourboireNotifMontant) : 0;
         const montant = (total - dejaDit > 0.005) ? Math.round((total - dejaDit) * 100) / 100 : total;
-        const r = await fetch(FB_URL + '/courses/' + c._id + '.json' + authParam(await getAuthToken()), { method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ pourboireNotifLe: c.pourboireCarteLe, pourboireNotifMontant: total }) });
+        // c37 : net après frais Stripe (part du nouveau pourboire seulement).
+        let netTot = 0; try { netTot = (typeof pbTotaux === 'function') ? pbTotaux(c).net : 0; } catch(e) {}
+        const netDit = (deja && parseFloat(c.pourboireNotifNet) > 0) ? parseFloat(c.pourboireNotifNet) : 0;
+        const netNouv = (netTot - netDit > 0.005) ? Math.round((netTot - netDit) * 100) / 100 : netTot;
+        const r = await fetch(FB_URL + '/courses/' + c._id + '.json' + authParam(await getAuthToken()), { method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ pourboireNotifLe: c.pourboireCarteLe, pourboireNotifMontant: total, pourboireNotifNet: netTot }) });
         if(!r.ok) continue;
-        c.pourboireNotifLe = c.pourboireCarteLe; c.pourboireNotifMontant = total;
-        await sendPushNotification('💛 Pourboire reçu', pbEuros(montant) + ' par carte de la part de votre client — ' + pbTransfert(c) + '.', null, [id], null, { courseId: c._id });
+        c.pourboireNotifLe = c.pourboireCarteLe; c.pourboireNotifMontant = total; c.pourboireNotifNet = netTot;
+        await sendPushNotification('💛 Pourboire reçu', pbEuros(montant) + ' par carte de la part de votre client' + (netNouv > 0 ? ' (' + pbEuros(netNouv) + ' pour vous après frais Stripe)' : '') + ' — ' + pbTransfert(c) + '.', null, [id], null, { courseId: c._id });
       }
     } finally { window._pbNotifEnCours = false; }
   } catch(e) { window._pbNotifEnCours = false; }
@@ -1088,10 +1095,10 @@ function pbMessageChauffeur() {
     const limite = Date.now() - 30 * 86400000;
     const mes = (D.courses || []).filter(function(c){ return c && c._id && (parseFloat(c.pourboireCarte) || 0) > 0 && c.pourboireCarteLe && new Date(c.pourboireCarteLe).getTime() > limite && vus[c._id] !== c.pourboireCarteLe && moi(c); });
     if(!mes.length) return;
-    let total = 0;
-    mes.forEach(function(c){ total += parseFloat(c.pourboireCarte) || 0; vus[c._id] = c.pourboireCarteLe; });
+    let total = 0, net = 0;
+    mes.forEach(function(c){ let t = null; try { t = (typeof pbTotaux === 'function') ? pbTotaux(c) : null; } catch(e) {} total += t ? t.brut : (parseFloat(c.pourboireCarte) || 0); net += t ? t.net : 0; vus[c._id] = c.pourboireCarteLe; });
     try { localStorage.setItem('mobilea_pourboires_vus', JSON.stringify(vus)); } catch(e) {}
-    showToast('💛 Pourboire reçu par carte : ' + pbEuros(total) + ' — ' + (mes.length === 1 ? pbTransfert(mes[0]) : (mes.length + ' transferts')) + '.');
+    showToast('💛 Pourboire reçu par carte : ' + pbEuros(total) + (net > 0 ? ' (' + pbEuros(net) + ' pour vous après frais Stripe)' : '') + ' — ' + (mes.length === 1 ? pbTransfert(mes[0]) : (mes.length + ' transferts')) + '.');
   } catch(e) {}
 }
 window.pbMessageChauffeur = pbMessageChauffeur;
