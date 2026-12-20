@@ -1393,10 +1393,10 @@ window.editCourseGoogle = function(id) {
       <div style="padding:18px 0;border-bottom:1px solid #f0f0f0">
         <label style="display:block;font-size:11px;color:#5f6368;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:8px">💳 Mode de paiement</label>
         <div style="display:flex;gap:10px">
-          <div id="ge-pay-mobilea" onclick="geSetPay('mobilea')" style="flex:1;padding:12px;border-radius:10px;text-align:center;cursor:pointer;border:2px solid ${c.payMode!=='direct'?'#b8860b':'#e0e3e8'};background:${c.payMode!=='direct'?'rgba(184,134,11,0.1)':'#fff'};font-weight:700;font-size:13px;color:${c.payMode!=='direct'?'#b8860b':'#999'}">🏢 En compte</div>
-          <div id="ge-pay-direct" onclick="geSetPay('direct')" style="flex:1;padding:12px;border-radius:10px;text-align:center;cursor:pointer;border:2px solid ${c.payMode==='direct'?'#d97706':'#e0e3e8'};background:${c.payMode==='direct'?'rgba(217,119,6,0.1)':'#fff'};font-weight:700;font-size:13px;color:${c.payMode==='direct'?'#d97706':'#999'}">🚗 Paiement à bord</div>
+          <div id="ge-pay-mobilea" onclick="geSetPay('mobilea')" style="flex:1;padding:12px;border-radius:10px;text-align:center;cursor:pointer;border:2px solid ${!((c.payMode==='direct'||c.mode_paiement==='onboard')||c.mode_paiement==='onboard')?'#b8860b':'#e0e3e8'};background:${!((c.payMode==='direct'||c.mode_paiement==='onboard')||c.mode_paiement==='onboard')?'rgba(184,134,11,0.1)':'#fff'};font-weight:700;font-size:13px;color:${!((c.payMode==='direct'||c.mode_paiement==='onboard')||c.mode_paiement==='onboard')?'#b8860b':'#999'}">🏢 En compte</div>
+          <div id="ge-pay-direct" onclick="geSetPay('direct')" style="flex:1;padding:12px;border-radius:10px;text-align:center;cursor:pointer;border:2px solid ${(c.payMode==='direct'||c.mode_paiement==='onboard')?'#d97706':'#e0e3e8'};background:${(c.payMode==='direct'||c.mode_paiement==='onboard')?'rgba(217,119,6,0.1)':'#fff'};font-weight:700;font-size:13px;color:${(c.payMode==='direct'||c.mode_paiement==='onboard')?'#d97706':'#999'}">🚗 Paiement à bord</div>
         </div>
-        <input type="hidden" id="ge-pay-mode" value="${c.payMode==='direct'?'direct':'mobilea'}">
+        <input type="hidden" id="ge-pay-mode" value="${(c.payMode==='direct'||c.mode_paiement==='onboard')?'direct':'mobilea'}">
       </div>
 
       <!-- Proposer aux chauffeurs (prioritaires d'abord, puis à tous) -->
