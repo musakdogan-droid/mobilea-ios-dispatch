@@ -98,13 +98,40 @@ async function cbEstimatePrixFallback(dep, arr, zonesArg, horsZoneArg) {
 // Calcule le prix CHAUFFEUR d'une réservation client via la grille tarifaire du
 // client (même logique de détection de zone que autoFillPrix). Retourne 0 si
 // aucune grille ne correspond — dans ce cas on gardera un fallback.
-async function computeChauffeurPriceForBooking(clientName, veh, dep, arr) {
-  if(!clientName) return 0;
+// c42 : commission MOBILEA (%) d'une grille client — nombre entre 0 et 100, sinon null.
+function cbCommissionPct(grid) {
+  const v = grid ? grid._commission : null;
+  if(v == null || v === '') return null;
+  const n = parseFloat(v);
+  return (isFinite(n) && n >= 0 && n <= 100) ? n : null;
+}
+window.cbCommissionPct = cbCommissionPct;
+function cbPrixApresCommission(prix, pct) { return Math.round(prix * (1 - pct / 100) * 100) / 100; }
+window.cbPrixApresCommission = cbPrixApresCommission;
+// c42 : prix chauffeur d'une zone tarifaire générale (case « prix chauffeur » de la zone), sinon 0.
+async function cbPrixChauffeurZone(veh, dep, arr) {
+  try {
+    const m = matchZone(await getZones(), dep || '', arr || '');
+    const v = m && m.zone && m.zone.ch ? parseFloat(m.zone.ch[veh]) : 0;
+    return v > 0 ? v : 0;
+  } catch(e) { return 0; }
+}
+// Ordre (c42, décision de Mustafa) : commission % du client → prix chauffeur de sa grille → prix chauffeur de la zone
+// → 0 (l'appelant met alors 70 % du prix client).
+async function computeChauffeurPriceForBooking(clientName, veh, dep, arr, prixClient) {
+  const _g = clientName ? await cbPrixChauffeurGrille(clientName, veh, dep, arr, prixClient) : 0;
+  if(_g > 0) return _g;
+  return cbPrixChauffeurZone(veh, dep, arr);
+}
+async function cbPrixChauffeurGrille(clientName, veh, dep, arr, prixClient) {
   try {
     const depTxt = (dep||'').toLowerCase();
     const arrTxt = (arr||'').toLowerCase();
     // Récupérer la grille du client
     const gridC = clientGrids[clientName] || (await (async()=>{ try{ await getClientGridPrice(clientName,'R','berline',1);}catch(e){} return clientGrids[clientName]||{}; })());
+    // 0) c42 : commission MOBILEA (%) du client, prioritaire sur tous les prix chauffeur.
+    const _pct = cbCommissionPct(gridC);
+    if(_pct != null && parseFloat(prixClient) > 0) return cbPrixApresCommission(parseFloat(prixClient), _pct);
 
     // 1) Zones personnalisées (mots-clés de l'admin)
     const customZones = Array.isArray(gridC._custom) ? gridC._custom : [];
@@ -773,6 +800,7 @@ window.cbDelaiEtape2 = cbDelaiEtape2;
 // ─── bloc d'origine : lignes 19683 à 19849 de app.js (version du 14/12/2026, 14 modules) ───
 // ── ADMIN — Zones tarifaires ────────────────────────────────────────────────
 
+const ZT_CH_GAMMES = ['eco','berline','van','sprinter','limousine','classes'];   // c42
 window.openZoneModal = function(zone) {
   const isEdit = zone && zone._id;
   document.getElementById('zt-title').textContent = isEdit ? 'Modifier la zone' : 'Ajouter une zone tarifaire';
@@ -786,6 +814,7 @@ window.openZoneModal = function(zone) {
   document.getElementById('zt-sprinter').value = zone?.sprinter || '';
   document.getElementById('zt-limousine').value = zone?.limousine || '';
   { const _zc = document.getElementById('zt-classes'); if(_zc) _zc.value = zone?.classes || ''; }
+  ZT_CH_GAMMES.forEach(function(k){ const e = document.getElementById('zt-ch-' + k); if(e) e.value = (zone && zone.ch && parseFloat(zone.ch[k]) > 0) ? zone.ch[k] : ''; });   // c42
   document.getElementById('zt-bidir').value = zone?.bidir ? '1' : '0';
   document.getElementById('zt-prio').value = zone?.prio || 10;
   window._ztDefautNom = (!isEdit && zone && zone.nom) ? zone.nom : null;   // c40 : zone par défaut ouverte pour modification
@@ -806,6 +835,7 @@ window.saveZoneTarif = async function() {
     sprinter: parseFloat(document.getElementById('zt-sprinter').value)||0,
     limousine: parseFloat(document.getElementById('zt-limousine').value)||0,
     classes: parseFloat(document.getElementById('zt-classes')?.value)||0,   // 0 = Classe S non proposée sur cette zone
+    ch: (function(){ const o = {}; ZT_CH_GAMMES.forEach(function(k){ const v = parseFloat(document.getElementById('zt-ch-' + k)?.value); if(v > 0) o[k] = v; }); return Object.keys(o).length ? o : null; })(),   // c42 : prix chauffeur
     bidir: document.getElementById('zt-bidir').value === '1',
     prio: parseInt(document.getElementById('zt-prio').value)||10,
     updatedAt: new Date().toISOString(),
