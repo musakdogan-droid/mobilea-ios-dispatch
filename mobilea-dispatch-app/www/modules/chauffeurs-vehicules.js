@@ -543,8 +543,7 @@ function nchCourseHtml(c) {
         + (n.commentaire ? ' — « ' + E(n.commentaire) + ' »' : '') + (n.client ? ' <span style="color:#6b7280">· ' + E(n.client) + '</span>' : '') + (nchTemps(n.le) ? ' <span style="color:#6b7280">· ' + fdt(n.le) + '</span>' : '') + '</div>';
     }
     if (nchStaff()) {
-      const carte = parseFloat(c.pourboireCarte) || 0;
-      if (carte > 0) h += '<div id="cd-pourboire-carte" style="' + ligne + '">💛 Pourboire payé par carte : <strong>' + nchVirgule(carte) + ' €</strong>' + (nchTemps(c.pourboireCarteLe) ? ' <span style="color:#6b7280">· ' + fdt(c.pourboireCarteLe) + '</span>' : '') + ' <span style="color:#b45309">— à reverser à ' + E(c.chauffeur || 'au chauffeur') + '</span></div>';
+      h += pbStaffHtml(c, ligne);
       let esp = null;
       (D.messages || []).forEach(function (m) { if (m && m.type === 'pourboire' && m.courseId === c._id && m.mode !== 'carte' && (!esp || nchTemps(m.createdAt || m.at) >= nchTemps(esp.createdAt || esp.at))) esp = m; });
       if (esp && parseFloat(esp.montant) > 0) h += '<div id="cd-pourboire-especes" style="' + ligne + '">💛 Pourboire ' + (esp.mode === 'especes' ? 'en espèces ' : '') + 'déclaré par le client : <strong>' + nchVirgule(esp.montant) + ' €</strong>' + (esp.mode === 'especes' ? ' <span style="color:#6b7280">· remis directement au chauffeur</span>' : '') + '</div>';
@@ -553,6 +552,128 @@ function nchCourseHtml(c) {
   return h;
 }
 window.nchCourseHtml = nchCourseHtml;
+
+// ── POURBOIRES PAR CARTE : détail, frais Stripe, net à verser (c37, 20/12/2026) ─────────────────────────────
+function pbE(n) { return (Math.round((parseFloat(n) || 0) * 100) / 100).toFixed(2).replace('.', ',') + ' €'; }
+function pbR2(n) { return Math.round((parseFloat(n) || 0) * 100) / 100; }
+// Liste des pourboires carte d'une course : [{ montant, frais, net, estime, le }]
+function pbListe(c) {
+  const l = [];
+  try {
+    const p = c && c.pourboires;
+    if (p && typeof p === 'object') {
+      Object.keys(p).forEach(function (k) {
+        const x = p[k] || {}, m = parseFloat(x.montant) || 0;
+        if (m <= 0) return;
+        const f = (x.frais != null && x.frais !== '') ? (parseFloat(x.frais) || 0) : pbR2(m * 0.015 + 0.25);
+        l.push({ id: k, montant: m, frais: f, net: (x.net != null && x.net !== '') ? parseFloat(x.net) : pbR2(m - f), estime: x.frais == null || !!x.fraisEstime, le: x.le || null });
+      });
+    } else if (c && parseFloat(c.pourboireCarte) > 0) {
+      const m = parseFloat(c.pourboireCarte), f = pbR2(m * 0.015 + 0.25);
+      l.push({ id: 'total', montant: m, frais: f, net: pbR2(m - f), estime: true, le: c.pourboireCarteLe || null });
+    }
+  } catch (e) {}
+  return l.sort(function (a, b) { return nchTemps(a.le) - nchTemps(b.le); });
+}
+function pbTotaux(c) {
+  const l = pbListe(c);
+  let brut = 0, frais = 0, net = 0;
+  l.forEach(function (x) { brut += x.montant; frais += x.frais; net += x.net; });
+  const verse = parseFloat(c && c.pourboireVerseMontant) || 0;
+  return { liste: l, brut: pbR2(brut), frais: pbR2(frais), net: pbR2(net), verse: pbR2(verse), reste: pbR2(Math.max(0, net - verse)), estime: l.some(function (x) { return x.estime; }) };
+}
+window.pbTotaux = pbTotaux;
+function pbStaffHtml(c, ligne) {
+  const t = pbTotaux(c);
+  if (!t.liste.length) return '';
+  const ch = E(c.chauffeur || 'au chauffeur');
+  let h = '<div id="cd-pourboires" style="' + ligne + '">💛 <strong>Pourboire' + (t.liste.length > 1 ? 's' : '') + ' payé' + (t.liste.length > 1 ? 's' : '') + ' par carte</strong>';
+  h += '<div style="margin:6px 0 0 4px">';
+  t.liste.forEach(function (x, i) {
+    h += '<div class="cd-pb-ligne" style="font-size:12.5px;margin-bottom:3px">' + (t.liste.length > 1 ? (i + 1) + '. ' : '') + '<strong>' + pbE(x.montant) + '</strong>'
+      + (nchTemps(x.le) ? ' <span style="color:#6b7280">· ' + fdt(x.le) + '</span>' : '')
+      + ' <span style="color:#6b7280">— frais Stripe ' + pbE(x.frais) + (x.estime ? ' (estimés)' : '') + ' — net ' + pbE(x.net) + '</span></div>';
+  });
+  h += '</div>';
+  if (t.liste.length > 1) h += '<div style="font-size:12.5px;margin:2px 0 0 4px;color:#374151">Total : ' + pbE(t.brut) + ' — frais Stripe ' + pbE(t.frais) + '</div>';
+  if (t.verse > 0) h += '<div id="cd-pb-verse" style="font-size:12.5px;margin:6px 0 0 4px;color:#15803d">✅ Versé à ' + ch + ' : <strong>' + pbE(t.verse) + '</strong>' + (nchTemps(c.pourboireVerseLe) ? ' · ' + fdt(c.pourboireVerseLe) : '') + (c.pourboireVersePar ? ' · par ' + E(c.pourboireVersePar) : '') + '</div>';
+  if (t.reste > 0.004) {
+    h += '<div id="cd-pb-reste" style="margin:8px 0 0 4px;display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span style="color:#b45309">' + (t.verse > 0 ? 'Reste à verser' : 'À verser') + ' à ' + ch + ' : <strong>' + pbE(t.reste) + '</strong> <span style="color:#6b7280">(frais Stripe déduits)</span></span>'
+      + '<button type="button" id="cd-pb-btn-verse" onclick="pbMarquerVerse(\'' + String(c._id).replace(/[^A-Za-z0-9_-]/g, '') + '\')" style="padding:6px 12px;border-radius:8px;border:1px solid #16a34a;background:#f0fdf4;color:#15803d;font-weight:700;font-size:12px;cursor:pointer">✓ Marquer comme versé</button></div>';
+  }
+  return h + '</div>';
+}
+window.pbStaffHtml = pbStaffHtml;
+// Admin / dispatch : le net a été versé au chauffeur (virement, espèces, sur sa facture…).
+window.pbMarquerVerse = async function (id) {
+  try {
+    if (!nchStaff()) return;
+    const c = (D.courses || []).find(function (x) { return x && x._id === id; });
+    if (!c) return;
+    const t = pbTotaux(c);
+    if (!(t.reste > 0)) return;
+    if (!confirm('Confirmer : ' + pbE(t.reste) + ' de pourboire versés à ' + (c.chauffeur || 'au chauffeur') + ' ?')) return;
+    const maj = { pourboireVerseLe: new Date().toISOString(), pourboireVerseMontant: t.net, pourboireVersePar: (SESSION && SESSION.name) || '' };
+    const r = await fetch(FB_URL + '/courses/' + id + '.json' + authParam(await getAuthToken()), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(maj) });
+    if (!r.ok) { showToast('Enregistrement refusé (' + r.status + ')', true); return; }
+    Object.assign(c, maj);
+    const el = document.getElementById('cd-pourboires');
+    if (el) el.outerHTML = pbStaffHtml(c, el.getAttribute('style') || '');
+    showToast('✅ Pourboire marqué comme versé');
+  } catch (e) { try { showToast('Erreur : ' + (e && e.message), true); } catch (e2) {} }
+};
+// Chauffeur : pastille « Pourboires » (net à recevoir / versé) + liste au toucher.
+function pbMesCourses() {
+  try {
+    if (!SESSION || SESSION.role !== 'chauffeur') return [];
+    const moi = function (c) { return (SESSION.uid && c.chauffeurUid === SESSION.uid) || (SESSION.chauffeurId && c.chauffeurId === SESSION.chauffeurId) || (!c.chauffeurUid && !c.chauffeurId && c.chauffeur && c.chauffeur === SESSION.name); };
+    return (D.courses || []).filter(function (c) { return c && c._id && moi(c) && pbListe(c).length; });
+  } catch (e) { return []; }
+}
+function pbPastilleChauffeur() {
+  try {
+    if (!SESSION || SESSION.role !== 'chauffeur') return;
+    const note = document.getElementById('mc-note'); if (!note || !note.parentElement) return;
+    let el = document.getElementById('mc-pourboires');
+    const mes = pbMesCourses();
+    if (!mes.length) { if (el) el.style.display = 'none'; return; }
+    let reste = 0, verse = 0;
+    mes.forEach(function (c) { const t = pbTotaux(c); reste += t.reste; verse += t.verse; });
+    if (!el) {
+      el = document.createElement('div'); el.id = 'mc-pourboires';
+      el.setAttribute('style', 'display:inline-flex;align-items:center;gap:5px;margin:6px 0 0 6px;padding:4px 10px;border-radius:999px;background:#f0fdf4;border:1px solid #86efac;font-size:12px;font-weight:700;color:#166534;cursor:pointer');
+      el.onclick = pbListeChauffeur;
+      note.parentElement.insertBefore(el, note.nextSibling);
+    }
+    el.style.display = 'inline-flex';
+    el.textContent = '💛 Pourboires : ' + (reste > 0.004 ? pbE(reste) + ' à recevoir' : 'tout versé') + (verse > 0 && reste > 0.004 ? ' · ' + pbE(verse) + ' versés' : '');
+  } catch (e) {}
+}
+window.pbPastilleChauffeur = pbPastilleChauffeur;
+function pbListeChauffeur() {
+  try {
+    const mes = pbMesCourses().sort(function (a, b) { return String(b.datetime || '').localeCompare(String(a.datetime || '')); });
+    const old = document.getElementById('pb-ov'); if (old) old.remove();
+    const ov = document.createElement('div'); ov.id = 'pb-ov';
+    ov.setAttribute('style', 'position:fixed;inset:0;z-index:10050;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center');
+    ov.onclick = function (e) { if (e.target === ov) ov.remove(); };
+    let h = '<div style="background:#fff;width:100%;max-width:560px;max-height:85vh;overflow:auto;border-radius:18px 18px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom))">'
+      + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><div style="font-size:17px;font-weight:800;color:#111">💛 Mes pourboires par carte</div>'
+      + '<button type="button" onclick="document.getElementById(\'pb-ov\').remove()" style="border:none;background:#f1f2f6;border-radius:10px;width:38px;height:38px;font-size:16px;cursor:pointer">✕</button></div>'
+      + '<div style="font-size:12px;color:#6b7280;margin-bottom:12px">Montant payé par le client, moins les frais Stripe : c\'est le net qui vous est versé.</div>';
+    mes.forEach(function (c) {
+      const t = pbTotaux(c);
+      let tr = ''; try { tr = (typeof pbTransfert === 'function') ? pbTransfert(c) : ''; } catch (e) {}
+      h += '<div style="border:1px solid #ececec;border-radius:12px;padding:10px 12px;margin-bottom:8px">'
+        + '<div style="font-size:12.5px;color:#374151;margin-bottom:4px">' + E(tr) + '</div>';
+      t.liste.forEach(function (x) { h += '<div style="font-size:13px;color:#111">' + pbE(x.montant) + ' <span style="color:#6b7280">— frais Stripe ' + pbE(x.frais) + (x.estime ? ' (estimés)' : '') + '</span> → <strong>' + pbE(x.net) + '</strong></div>'; });
+      h += '<div style="font-size:12.5px;margin-top:4px;color:' + (t.reste > 0.004 ? '#b45309' : '#15803d') + '">' + (t.reste > 0.004 ? 'À recevoir : ' + pbE(t.reste) : '✅ Versé' + (nchTemps(c.pourboireVerseLe) ? ' le ' + fdt(c.pourboireVerseLe) : '')) + '</div></div>';
+    });
+    ov.innerHTML = h + '</div>';
+    document.body.appendChild(ov);
+  } catch (e) {}
+}
+window.pbListeChauffeur = pbListeChauffeur;
 // LE CHAUFFEUR : sa note globale seulement (lue dans « chauffeur_notes/<son identifiant> »).
 async function nchMaNote() {
   try {
