@@ -194,6 +194,36 @@ if (location.hostname === 'app.black-limousine.com') { (function(){
           };
           if (document.body) _acGo(); else document.addEventListener('DOMContentLoaded', _acGo);
         }
+        // c38 (20/12/2026) : applications iPhone / Android — preuve App Check NATIVE
+        // (App Attest sur iPhone, Play Integrity sur Android) via le module @capacitor-firebase/app-check.
+        // Sans ce module dans l'application, rien ne change.
+        var _acP = _acNatif && window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.FirebaseAppCheck;
+        if (!window._appCheck && firebase.appCheck && firebase.appCheck.CustomProvider && _acP && typeof _acP.getToken === 'function') {
+          var _acGoN = function() {
+            try {
+              if (window._appCheckActif) return;
+              var _acPret = Promise.resolve().then(function() {
+                return typeof _acP.initialize === 'function' ? _acP.initialize({ isTokenAutoRefreshEnabled: true }) : null;
+              }).catch(function(eI) { try { console.warn('[AppCheck] initialisation native :', eI && eI.message); } catch (e2) {} });
+              window._appCheck = firebase.appCheck();
+              window._appCheck.activate(new firebase.appCheck.CustomProvider({
+                getToken: function() {
+                  return _acPret.then(function() { return _acP.getToken({ forceRefresh: false }); }).then(function(r) {
+                    if (!r || !r.token) throw new Error('jeton natif vide');
+                    var exp = Number(r.expireTimeMillis) || 0;
+                    // Échéance absente ou déjà passée : on suppose 30 min (évite de redemander en boucle).
+                    if (exp < Date.now() + 60000) exp = Date.now() + 30 * 60 * 1000;
+                    return { token: r.token, expireTimeMillis: exp };
+                  });
+                }
+              }), true);
+              window._appCheckActif = true;
+              window._appCheckNatif = true;
+              try { if (typeof window._installAppCheckFetch === 'function') window._installAppCheckFetch(); } catch (e3) {}
+            } catch (e) { try { console.warn('[AppCheck] natif non activé :', e && e.message); } catch (e2) {} }
+          };
+          if (document.body) _acGoN(); else document.addEventListener('DOMContentLoaded', _acGoN);
+        }
       } catch (e) { try { console.warn('[AppCheck] non activé :', e && e.message); } catch (e2) {} }
       window.fbAuth = firebase.auth();
       // PERSISTANCE explicite : indispensable en app native (WebView), sinon la
