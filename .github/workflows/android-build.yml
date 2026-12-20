@@ -53,7 +53,8 @@ jobs:
           cd "$PROJ_DIR"
           # Le dispatch ne suit pas sa propre position en arriere-plan : pas de GPS de fond sur Android
           # (evite la declaration « localisation en arriere-plan » de Google Play).
-          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json'));delete p.dependencies['@capacitor-community/background-geolocation'];fs.writeFileSync('package.json',JSON.stringify(p,null,2))"
+          # c36 : pas de module App Check sur le Dispatch Android (pas d'app Firebase Android pour le dispatch).
+          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json'));delete p.dependencies['@capacitor-community/background-geolocation'];delete p.dependencies['@capacitor-firebase/app-check'];fs.writeFileSync('package.json',JSON.stringify(p,null,2))"
           npm install --no-audit --no-fund
           if [ ! -d android ]; then npx cap add android; fi
           npx cap sync android
