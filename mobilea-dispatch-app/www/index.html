@@ -123,6 +123,48 @@ if (location.hostname === 'app.black-limousine.com') { (function(){
     messagingSenderId: "862420643161",
     appId: "1:862420643161:web:5ab64510bca4fcf028b048"
   };
+  // c35 (20/12/2026) — App Check sur les requêtes REST vers la Realtime Database.
+  // Les appels fetch(FB_URL + …) de l'application ne portaient pas la preuve App Check (0 % « validé »).
+  // Cet emballage ajoute l'en-tête X-Firebase-AppCheck. Il ne bloque jamais une requête.
+  window._installAppCheckFetch = function () {
+    if (window._acFetchInstalle || typeof window.fetch !== 'function') return;
+    window._acFetchInstalle = true;
+    var origFetch = window.fetch.bind(window);
+    var HOTE = 'simplycab-58808-default-rtdb.europe-west1.firebasedatabase.app';
+    var pauseJusqua = 0;
+    function versBase(input) {
+      try {
+        var u = typeof input === 'string' ? input : (input && input.url) ? input.url : String(input);
+        return u.indexOf('https://' + HOTE + '/') === 0;
+      } catch (e) { return false; }
+    }
+    function jeton() {
+      if (!window._appCheck || Date.now() < pauseJusqua) return Promise.resolve(null);
+      return Promise.race([
+        window._appCheck.getToken(false).then(function (r) { return r && r.token ? r.token : null; }),
+        new Promise(function (res) { setTimeout(function () { res('__delai__'); }, 3000); })
+      ]).then(function (t) {
+        if (!t || t === '__delai__') { pauseJusqua = Date.now() + 60000; return null; }
+        return t;
+      }, function () { pauseJusqua = Date.now() + 60000; return null; });
+    }
+    window.fetch = function (input, init) {
+      if (!versBase(input)) return origFetch(input, init);
+      return jeton().then(function (t) {
+        if (!t) return origFetch(input, init);
+        try {
+          if (input && typeof input !== 'string' && input.url && !init) {
+            var h0 = new Headers(input.headers || {}); h0.set('X-Firebase-AppCheck', t);
+            return origFetch(new Request(input, { headers: h0 }));
+          }
+          var o = Object.assign({}, init || {});
+          var h = new Headers(o.headers || {}); h.set('X-Firebase-AppCheck', t);
+          o.headers = h;
+          return origFetch(input, o);
+        } catch (e) { return origFetch(input, init); }
+      });
+    };
+  };
   function initFirebaseAuth() {
     if (typeof firebase === 'undefined') {
       // SDK pas encore chargé — réessayer dans 200ms
@@ -146,6 +188,8 @@ if (location.hostname === 'app.black-limousine.com') { (function(){
               window._appCheck = firebase.appCheck();
               window._appCheck.activate(new firebase.appCheck.ReCaptchaEnterpriseProvider('6Ld0NkguAAAAAOlcPC0XE2yV-LLNwrz_BTMUht6o'), true);
               window._appCheckActif = true;
+              // c35 (20/12/2026) : la preuve App Check accompagne aussi les lectures/écritures REST de la base.
+              try { if (typeof window._installAppCheckFetch === 'function') window._installAppCheckFetch(); } catch (e3) {}
             } catch (e) { try { console.warn('[AppCheck] non activé :', e && e.message); } catch (e2) {} }
           };
           if (document.body) _acGo(); else document.addEventListener('DOMContentLoaded', _acGo);
