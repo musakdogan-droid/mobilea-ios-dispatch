@@ -484,13 +484,25 @@ async function cbUpdatePrixUI(prix, distKm, dureeMin, zoneName, zones, horsZone,
   const dureeLbl = document.getElementById('cb-duree-label');
   if(dureeLbl) dureeLbl.textContent = dm ? `≈ ${dm} min` : '';
   const zoneLbl = document.getElementById('cb-zone-label');
-  if(zoneLbl) zoneLbl.textContent = (zoneName && !_gcC) ? `📍 ${zoneName}` : '';
+  if(zoneLbl) zoneLbl.textContent = (zoneName && !_gcC) ? ('📍 ' + cbTrajetCourt(dep) + ' → ' + cbTrajetCourt(arr) + (zoneName === 'Tarif société' ? ' · Tarif société' : '')) : '';
 
   cbCurrentPrix = prix;
   // Comment ce prix a été obtenu : sert à l'étape 2, quand la date de la course change (majoration nuit / week-end).
   cbPrixInfo = { source: (isPartner && prixGrille[cbCurrentVeh]) ? 'grille' : (_zoneFixe ? 'zone' : 'km'), nuit: !!isNuit, dist: dk, dep: dep, arr: arr, zones: zones, horsZone: horsZone, soc: _socMin, part: (!isPartner && !_gcC) };
   if(_gcC) { try { if(typeof gcPrixAfficher === 'function') gcPrixAfficher(); } catch(e) {} }
 }
+
+// c40 : nom court d'une adresse pour le libellé du trajet — « Chessy, France » → Chessy ;
+// « 12 Rue de Rivoli, 75001 Paris, France » → Paris ; « Gare de Lyon, Paris » → Gare de Lyon.
+function cbTrajetCourt(a) {
+  const parts = String(a || '').split(',').map(s => s.trim()).filter(s => s && !/^france$/i.test(s));
+  if(!parts.length) return '—';
+  let t = parts[0];
+  if(/^\d/.test(t) && parts.length > 1) t = parts[parts.length - 1].replace(/^\d{4,5}\s*/, '') || t;
+  t = t.replace(/^\d{5}\s+/, '');
+  return t.length > 30 ? t.slice(0, 29) + '…' : t;
+}
+window.cbTrajetCourt = cbTrajetCourt;
 
 // Numéro de la variante la plus courte (en mètres) dans une réponse d'itinéraire Google.
 function cbRoutePlusCourte(res) {
@@ -776,6 +788,7 @@ window.openZoneModal = function(zone) {
   { const _zc = document.getElementById('zt-classes'); if(_zc) _zc.value = zone?.classes || ''; }
   document.getElementById('zt-bidir').value = zone?.bidir ? '1' : '0';
   document.getElementById('zt-prio').value = zone?.prio || 10;
+  window._ztDefautNom = (!isEdit && zone && zone.nom) ? zone.nom : null;   // c40 : zone par défaut ouverte pour modification
   openMo('zone-tarif');
 };
 
@@ -798,7 +811,15 @@ window.saveZoneTarif = async function() {
     updatedAt: new Date().toISOString(),
   };
   if(id) { await fbUpdate('zones_tarif', id, data); showToast('Zone mise à jour ✓'); }
-  else { await fbPush('zones_tarif', data); showToast('Zone ajoutée ✓'); }
+  else {
+    // c40 : aucune zone en base → les zones par défaut sont recopiées d'abord (sauf celle qu'on modifie), pour ne pas les perdre.
+    let _enBase = null; try { _enBase = await fbGet('zones_tarif'); } catch(e) {}
+    if(Array.isArray(_enBase) && !_enBase.length) {
+      for(const z of DEFAULT_ZONES) { if(z.nom !== window._ztDefautNom) await fbPush('zones_tarif', Object.assign({}, z, { updatedAt: new Date().toISOString() })); }
+    }
+    await fbPush('zones_tarif', data); showToast(window._ztDefautNom ? 'Zone mise à jour ✓' : 'Zone ajoutée ✓');
+  }
+  window._ztDefautNom = null;
   closeMo('zone-tarif');
   renderZonesList();
 };
