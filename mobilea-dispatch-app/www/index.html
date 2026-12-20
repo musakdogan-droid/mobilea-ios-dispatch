@@ -1311,6 +1311,11 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
                 <input type="checkbox" id="cg-eco" onchange="cgEcoBasculer(this.checked)" style="width:20px;height:20px;flex:0 0 auto;accent-color:var(--gold)">
                 <span><strong style="font-size:13px;color:var(--white)">🚙 Gamme ÉCO proposée à ce partenaire</strong><span style="display:block;font-size:11px;color:var(--muted);margin-top:2px">Décoché : ce partenaire ne voit pas la gamme Éco dans sa réservation. Les prix Éco se saisissent dans les lignes « Éco » ci-dessous. Réservé à l'administrateur, enregistré tout de suite.</span></span>
               </label>
+              <div id="cg-commission-wrap" style="margin:0 0 12px;padding:12px 14px;background:var(--card2);border:1px solid var(--border);border-radius:10px">
+                <strong style="font-size:13px;color:var(--white)">💼 Commission MOBILEA pour ce client (%)</strong>
+                <span style="display:block;font-size:11px;color:var(--muted);margin:2px 0 10px">Pour tous ses transferts : prix chauffeur = prix client − ce pourcentage (ex. 25 % → 100 € client = 75 € chauffeur). Case vide : on garde les prix chauffeur de sa grille, puis ceux des zones tarifaires, sinon 70 % du prix client. Réservé à l'administrateur, enregistré tout de suite.</span>
+                <span style="display:flex;align-items:center;gap:6px;max-width:180px"><input type="number" id="cg-commission" min="0" max="100" step="0.5" inputmode="decimal" placeholder="—" aria-label="Commission MOBILEA pour ce client, en pourcentage" onchange="cgCommissionEnregistrer(this.value)" style="width:100%;min-width:0;background:var(--dark);border:1px solid var(--border2);border-radius:8px;padding:8px 8px;color:var(--white);font-size:14px;font-weight:700;text-align:right"><span style="font-size:13px;color:var(--muted)">%</span></span>
+              </div>
               <div id="cg-min-wrap" style="margin:0 0 12px;padding:12px 14px;background:var(--card2);border:1px solid var(--border);border-radius:10px">
                 <strong style="font-size:13px;color:var(--white)">💶 Prix minimum pour ce partenaire, par gamme</strong>
                 <span style="display:block;font-size:11px;color:var(--muted);margin:2px 0 10px">Pour tous ses trajets (sa grille, zones fixes et tarif au kilomètre) : jamais moins que ce montant pour la gamme. Case vide : pas de minimum propre (au kilomètre, le minimum général du tarif hors zone s'applique). Réservé à l'administrateur, enregistré tout de suite.</span>
@@ -2916,6 +2921,34 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
         </div>
         <div class="fld"><label>🖤 Classe S</label>
           <input type="number" id="zt-classes" step="0.5" min="0" placeholder="vide = non proposée"
+            style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none">
+        </div>
+      </div>
+      <div style="font-size:12px;font-weight:700;color:var(--gold);margin:12px 0 2px;text-transform:uppercase;letter-spacing:.05em">Prix chauffeur par véhicule (€)</div>
+      <div style="font-size:11px;color:var(--muted);margin-bottom:6px">Vide : commission % du client si elle est réglée, sinon 70 % du prix client.</div>
+      <div class="fg3">
+        <div class="fld"><label>🚙 Éco</label>
+          <input type="number" id="zt-ch-eco" step="0.5" min="0" placeholder="vide = commission / 70 %"
+            style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none">
+        </div>
+        <div class="fld"><label>🚗 Berline</label>
+          <input type="number" id="zt-ch-berline" step="0.5" min="0" placeholder="vide = commission / 70 %"
+            style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none">
+        </div>
+        <div class="fld"><label>🚐 Van</label>
+          <input type="number" id="zt-ch-van" step="0.5" min="0" placeholder="vide = commission / 70 %"
+            style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none">
+        </div>
+        <div class="fld"><label>🚌 Sprinter</label>
+          <input type="number" id="zt-ch-sprinter" step="0.5" min="0" placeholder="vide = commission / 70 %"
+            style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none">
+        </div>
+        <div class="fld"><label>🥂 Limousine</label>
+          <input type="number" id="zt-ch-limousine" step="0.5" min="0" placeholder="vide = commission / 70 %"
+            style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none">
+        </div>
+        <div class="fld"><label>🖤 Classe S</label>
+          <input type="number" id="zt-ch-classes" step="0.5" min="0" placeholder="vide = commission / 70 %"
             style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:14px;outline:none">
         </div>
       </div>
