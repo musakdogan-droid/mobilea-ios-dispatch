@@ -1180,6 +1180,10 @@ async function gPrixAuto(clientId, dep, arr, veh, dt, avecKm) {
   // Prix minimum de la gamme pour ce client (19/12/2026) : le prix client ne descend jamais en dessous.
   const mn = gtfMinimum(clientId, veh);
   if (mn > 0 && r.client != null && r.client > 0 && r.client < mn) { r.client = mn; r.min = true; r.source += ' · prix minimum'; }
+  // c42 : commission (%) de la fiche client → prix chauffeur = prix client − %, prioritaire sur les autres prix chauffeur.
+  const _cl = clientId ? (GP.clients || []).find(function(x){ return x._id === clientId; }) : null;
+  const _pc = _cl && _cl.commission !== '' && _cl.commission != null ? parseFloat(_cl.commission) : NaN;
+  if (isFinite(_pc) && _pc >= 0 && _pc <= 100 && r.client != null && r.client > 0) { r.ch = Math.round(r.client * (1 - _pc / 100) * 100) / 100; r.source += ' · commission ' + String(_pc).replace('.', ',') + ' %'; }
   return r;
 }
 window.gPrixAuto = gPrixAuto;
@@ -2163,7 +2167,7 @@ window.gclEditer = function(id) {
     + trois(gChamp('Type', sel('type', [['corporate','🏢 Corporate'],['premium','⭐ Premium'],['standard','Standard']], c.type || 'corporate')),
             gChamp('Mode facturation', sel('modeFac', [['mensuel','Mensuel'],['hebdo','Hebdomadaire'],['course','Par course'],['prepaye','Prépayé']], c.modeFac || 'mensuel')),
             gChamp('Délai paiement', sel('delai', [['30','30 jours'],['45','45 jours'],['60','60 jours'],['0','Immédiat']], c.delai != null && c.delai !== '' ? c.delai : '30')))
-    + deux(f('Commission appliquée (%)', 'commission', 'number', 5, 'ex : 10'), f('Référence client interne', 'ref', 'text', 60, 'CLI-001'))
+    + deux(f('Commission (%) — prix chauffeur = prix client − %', 'commission', 'number', 5, 'ex : 20'), f('Référence client interne', 'ref', 'text', 60, 'CLI-001'))
     + gChamp('Notes internes', '<textarea id="gcl-notes" rows="2" maxlength="1000" placeholder="Informations importantes, conditions particulières…" style="' + G_IN + ';resize:vertical">' + E(c.notes || '') + '</textarea>')
     + '<div style="margin-top:16px">' + gBtn('💾 Enregistrer', 'gclEnregistrer(\'' + (id || '') + '\')', '#16a34a', true) + '</div>';
   gSheet('gcl-sheet', id ? 'Modifier le client' : 'Ajouter un client', h);
