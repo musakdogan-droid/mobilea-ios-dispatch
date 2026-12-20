@@ -367,6 +367,8 @@ window.saveCourseGoogle = async function(id) {
     prixChauffeur,
     marge,
     payMode,
+    // c40 : garder mode_paiement d'accord avec le choix (le chauffeur lit les deux).
+    ...(payMode === 'direct' ? { mode_paiement: 'onboard' } : ((_coursAvant && _coursAvant.mode_paiement === 'onboard') ? { mode_paiement: 'facture' } : {})),
     passagers,
     pax: passagers.length||1,
     terminaux: terminauxAgg,
