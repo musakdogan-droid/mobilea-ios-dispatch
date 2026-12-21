@@ -727,6 +727,8 @@ window.saveCourse = async function() {
     statut: ch?'attribuee':'nouvelle',
     createdAt: new Date().toISOString()
   };
+  // c50 : mise à disposition → un transfert par jour (date, heure de début et durée propres à chaque jour)
+  if(type === 'mad') { await fcMadEnregistrer(data, clientName, passagers.length); return; }
   closeMo('course');
   showToast('Enregistrement...');
 
@@ -821,3 +823,112 @@ async function _saveCourseForce(data, clientName, paxCount) {
   showToast(`Course créée — ${paxCount} passager(s) ✓`);
 }
 
+// ═══ c50 (21/12/2026) — Mise à disposition dans la fenêtre « Nouvelle course » (dispatch / admin) ═══
+// Comme dans l'application client : un ou plusieurs jours, chacun avec sa date, son heure de début et sa durée
+// (3 h minimum, 24 h maximum, par heure entière). Chaque jour devient un transfert séparé (même groupe madGroupe).
+// Tarifs à l'heure (client et chauffeur) repris de Tarifs selon le véhicule, modifiables avant d'enregistrer.
+// Véhicule, chauffeur, client, téléphone et bagages restent affichés en mise à disposition (avant : masqués).
+window._fcMadJours = [];
+function fcMadAfficher(id, on) { const el = document.getElementById(id); if(el) el.style.display = on ? '' : 'none'; }
+window.fcMadSelType = function(t) {
+  const mad = t === 'mad';
+  const fT = document.getElementById('f-transfert'); if(fT && mad) fT.style.display = 'block';
+  ['fc-trajet-row', 'fc-sens-row', 'fc-dt-fld', 'fc-prix-fld', 'fc-prixch-fld'].forEach(function(id){ fcMadAfficher(id, !mad); });
+  const m = document.getElementById('fc-marge'); if(m) m.textContent = '—';
+  if(!mad) {
+    window._fcMadJours = [];
+    ['fc-mad-tx', 'fc-mad-txch'].forEach(function(id){ const el = document.getElementById(id); if(el) { el.value = ''; el.dataset.auto = '1'; } });
+    const tot = document.getElementById('fc-mad-total'); if(tot) tot.innerHTML = '';
+    return;
+  }
+  if(!window._fcMadJours.length) {
+    const v = String(document.getElementById('fc-dt')?.value || '');
+    window._fcMadJours = [{ d: v.slice(0, 10) || madJourISO(new Date()), t: v.slice(11, 16) || '09:00', h: MAD_H_MIN }];
+  }
+  fcMadRendre(); fcMadTotal(); fcMadTauxAuto(false);
+};
+function fcMadRendre() {
+  const box = document.getElementById('fc-mad-jours'); if(!box) return;
+  const j = window._fcMadJours;
+  box.innerHTML = j.map(function(x, i){ return madLigneJour(x, i, j.length, 'fc'); }).join('');
+  const add = document.getElementById('fc-mad-ajouter'); if(add) add.style.display = j.length >= MAD_JOURS_MAX ? 'none' : '';
+}
+window.fcMadChamp = function(i, k, v) {
+  const x = window._fcMadJours[i]; if(!x) return;
+  if(k === 'h') x.h = madHeures(parseInt(v, 10)) || MAD_H_MIN; else x[k] = String(v || '');
+  fcMadTotal();
+};
+window.fcMadAjouter = function() {
+  const j = window._fcMadJours; if(j.length >= MAD_JOURS_MAX) return;
+  const der = j[j.length - 1] || { d: madJourISO(new Date()), t: '09:00', h: MAD_H_MIN };
+  j.push({ d: madJourSuivant(der.d), t: der.t || '09:00', h: der.h || MAD_H_MIN });
+  fcMadRendre(); fcMadTotal();
+};
+window.fcMadRetirer = function(i) {
+  const j = window._fcMadJours; if(j.length <= 1) return;
+  j.splice(i, 1); fcMadRendre(); fcMadTotal();
+};
+// Tarifs à l'heure du véhicule choisi (sans écraser un tarif tapé à la main)
+window.fcMadTauxAuto = async function(force) {
+  if(document.getElementById('fc-type')?.value !== 'mad') return;
+  await madTarifsCharger();
+  const veh = document.getElementById('fc-veh')?.value || 'berline';
+  [['fc-mad-tx', madTx(veh)], ['fc-mad-txch', madTxCh(veh)]].forEach(function(p){
+    const el = document.getElementById(p[0]); if(!el) return;
+    if(force === true || el.value === '' || el.dataset.auto !== '0') { el.value = p[1] > 0 ? p[1] : ''; el.dataset.auto = '1'; }
+  });
+  fcMadTotal();
+};
+function fcMadNombre(id) { const n = parseFloat(String(document.getElementById(id)?.value || '').replace(',', '.')); return (isFinite(n) && n > 0) ? n : 0; }
+window.fcMadTotal = function() {
+  const jours = madJoursValides(window._fcMadJours), nb = jours.length, hTot = jours.reduce(function(s, x){ return s + x.h; }, 0);
+  const tx = fcMadNombre('fc-mad-tx'), txch = fcMadNombre('fc-mad-txch');
+  // Champs historiques gardés à jour (délai de réservation, calculs existants) : premier jour.
+  const dt = document.getElementById('fc-dt'); if(dt && jours[0]) dt.value = jours[0].dt;
+  const du = document.getElementById('fc-duree'); if(du && jours[0]) du.value = jours[0].h + 'h';
+  const pm = document.getElementById('fc-prix-mad'); if(pm) pm.value = jours[0] ? Math.round(jours[0].h * tx * 100) / 100 : '';
+  const cl = Math.round(hTot * tx * 100) / 100, ch = Math.round(hTot * txch * 100) / 100;
+  const tot = document.getElementById('fc-mad-total');
+  if(tot) tot.innerHTML = nb ? (nb + ' jour' + (nb > 1 ? 's' : '') + ' · ' + hTot + ' h · client <strong>' + madEuros(cl) + '</strong> · chauffeur <strong style="color:var(--green)">' + madEuros(ch) + '</strong>') : '';
+  const m = document.getElementById('fc-marge'); if(m && document.getElementById('fc-type')?.value === 'mad') m.textContent = (tx || txch) ? madEuros(cl - ch) : '—';
+};
+// Enregistrement : appelé par saveCourse (data = la course préparée par le formulaire).
+window.fcMadEnregistrer = async function(data, clientName, paxCount) {
+  const err = madControle(window._fcMadJours);
+  if(err) { showToast(err, true); return; }
+  const jours = madJoursValides(window._fcMadJours), n = jours.length;
+  try {
+    await resaDelaisCharger();
+    for(const j of jours) if(resaTropTot(data.vehicule, j.dt, true)) { showToast(resaMessage(data.vehicule) + ' (' + madDateTexte(j.dt) + ')', true); return; }
+  } catch(e) {}
+  const tx = fcMadNombre('fc-mad-tx'), txch = fcMadNombre('fc-mad-txch');
+  if(tx > 1000 || txch > 1000) { showToast('Tarif à l\'heure trop élevé (1 000 € maximum)', true); return; }
+  const groupe = madGroupeId();
+  const liste = jours.map(function(j, i){
+    const prix = Math.round(j.h * tx * 100) / 100, pch = Math.round(j.h * txch * 100) / 100;
+    return Object.assign({}, data, {
+      type: 'mad', datetime: j.dt, duree: j.h + 'h', dureeH: j.h, madGroupe: groupe, madJour: i + 1, madNbJours: n,
+      prix: prix, prixChauffeur: pch, marge: Math.round((prix - pch) * 100) / 100,
+      ref: (n > 1 && data.ref) ? data.ref + '-J' + (i + 1) : data.ref,
+      notes: ('⏱️ Mise à disposition ' + j.h + ' h' + (n > 1 ? ' — jour ' + (i + 1) + '/' + n : '') + (data.notes ? '\n' + data.notes : '')).slice(0, 2000)
+    });
+  });
+  closeMo('course');
+  if(n > 1) { const imm = document.getElementById('fc-immediate'); if(imm) imm.checked = false; }     // « immédiate » n'a de sens que pour un seul jour
+  const creer = async function() {
+    showToast(n > 1 ? ('Enregistrement des ' + n + ' jours...') : 'Enregistrement...');
+    for(const d of liste) { await _saveCourseForce(d, clientName, paxCount); }
+    if(n > 1) showToast('✓ Mise à disposition créée : ' + n + ' jours (un transfert par jour)');
+    window._fcMadJours = [];
+  };
+  if(data.chauffeur) {
+    let conflit = null;
+    for(const d of liste) { conflit = detectConflict(data.chauffeur, d.datetime, null, null, d.lieu); if(conflit) break; }
+    if(conflit) {
+      const ov = showConflictWarning(conflit, data.chauffeur);
+      document.getElementById('conflict-force-btn').onclick = async function() { ov.remove(); await creer(); };
+      return;
+    }
+  }
+  await creer();
+};
