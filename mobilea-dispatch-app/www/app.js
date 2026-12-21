@@ -986,7 +986,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-21-c49';
+const APP_JEU = '2026-12-21-c50';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -5840,6 +5840,7 @@ window.selType = function(t) {
     tEl.querySelector('div').style.color='var(--muted2)';
     fT.style.display='none';fM.style.display='block';
   }
+  try { if (typeof fcMadSelType === 'function') fcMadSelType(t); } catch(e) {}     // c50
 };
 
 // ── VÉHICULE DU JOUR ────────────────────────────────────────────────────────
@@ -10846,6 +10847,8 @@ window.loadHorsZoneForm = async function() {
   try { resaDelaisAppliquer(hz); ['sprinter','classes','limousine','pmr'].forEach(v => { const el = document.getElementById('dl-'+v); if(el) el.value = RESA_DELAIS[v]; }); } catch(e){}
   // Prix minimum par gamme des clients particuliers (19/12/2026)
   try { const mp = (hz && hz.minParticulier && typeof hz.minParticulier === 'object') ? hz.minParticulier : {}; MP_GAMMES.forEach(k => { const el = document.getElementById('mp-'+k); if(el) { const n = parseFloat(mp[k]); el.value = n > 0 ? String(n) : ''; el.disabled = SESSION.role !== 'admin'; } }); } catch(e){}
+  // c50 : tarifs de mise à disposition (€/heure par gamme, client et chauffeur)
+  try { const _ml = (hz && hz.madHeure && typeof hz.madHeure === 'object') ? hz.madHeure : {}, _mc = (hz && hz.madHeureCh && typeof hz.madHeureCh === 'object') ? hz.madHeureCh : {}; MP_GAMMES.forEach(k => { const a = document.getElementById('madtx-'+k), b = document.getElementById('madtxch-'+k); const na = parseFloat(_ml[k]), nb = parseFloat(_mc[k]); if(a) a.value = na > 0 ? na : ''; if(b) b.value = nb > 0 ? nb : ''; }); if(typeof madTarifsAppliquer === 'function') madTarifsAppliquer(hz); } catch(e){}
 };
 // Admin : prix minimum par gamme des clients particuliers (Tarifs → « Prix minimum par gamme — clients
 // particuliers »), 19/12/2026. Enregistré dans la fiche config_tarif (« minParticulier »), lisible par tous les
@@ -10871,6 +10874,32 @@ window.saveMinParticulier = async function() {
     showToast(txt ? ('Prix minimum enregistrés ✓ — ' + txt) : 'Prix minimum retirés (aucun minimum pour les particuliers)');
     try { await addLog('Prix minimum clients particuliers : ' + (txt || 'aucun')); } catch(e){}
   } catch(e) { showToast('Les prix minimum n\'ont pas pu être enregistrés', true); }
+};
+// c50 : tarifs de mise à disposition (Tarifs → « Mise à disposition — tarif à l'heure »), 21/12/2026. Par gamme :
+// tarif client et tarif chauffeur, en € par heure. Fiche config_tarif (« madHeure », « madHeureCh »), lisible par
+// tous les comptes, modifiable par l'admin seul (règle inchangée). Case vide = pas de mise à disposition en ligne.
+window.saveMadTarifs = async function() {
+  if(SESSION.role!=='admin'){ showToast('Réservé à l\'administrateur', true); return; }
+  const cl = {}, ch = {};
+  for(const k of MP_GAMMES) {
+    for(const [pref, obj, lib] of [['madtx-', cl, 'client'], ['madtxch-', ch, 'chauffeur']]) {
+      const txt = String(document.getElementById(pref+k)?.value || '').replace(',', '.').trim();
+      if(txt === '') continue;
+      const n = parseFloat(txt);
+      if(isNaN(n) || n < 0 || n > 1000){ showToast('Tarif ' + lib + ' invalide pour ' + MP_NOMS[k] + ' (0 à 1 000 € de l\'heure)', true); return; }
+      if(n > 0) obj[k] = Math.round(n * 100) / 100;
+    }
+  }
+  try {
+    const existing = await fbGet('config_tarif');
+    const data = { madHeure: Object.keys(cl).length ? cl : null, madHeureCh: Object.keys(ch).length ? ch : null, updatedAt: new Date().toISOString() };
+    if(existing && existing[0]) { await fbUpdate('config_tarif', existing[0]._id, data); }
+    else { await fbPush('config_tarif', Object.assign({}, DEFAULT_HORS_ZONE, data)); }
+    try { if(typeof madTarifsAppliquer === 'function') madTarifsAppliquer({ madHeure: cl, madHeureCh: ch }); } catch(e){}
+    const txt = MP_GAMMES.filter(k => cl[k] || ch[k]).map(k => MP_NOMS[k] + ' ' + (cl[k] ? String(cl[k]).replace('.', ',') : '—') + ' / ' + (ch[k] ? String(ch[k]).replace('.', ',') : '—') + ' €/h').join(' · ');
+    showToast(txt ? ('Tarifs mise à disposition enregistrés ✓ — ' + txt) : 'Tarifs mise à disposition retirés');
+    try { await addLog('Tarifs mise à disposition (client / chauffeur, €/h) : ' + (txt || 'aucun')); } catch(e){}
+  } catch(e) { showToast('Les tarifs de mise à disposition n\'ont pas pu être enregistrés', true); }
 };
 
 // Charger les zones quand on arrive sur la page tarifs
@@ -10921,7 +10950,11 @@ window.submitClientBooking=async function(){
   const dep=document.getElementById('cb-dep').value.trim();const arr=document.getElementById('cb-arr').value.trim();let dt=document.getElementById('cb-dt').value;
   // « J'ai besoin d'un chauffeur immédiatement » : la prise en charge est maintenant (c33).
   if(document.getElementById('cb-immediate')?.checked) { const _n = new Date(); _n.setMinutes(_n.getMinutes() - _n.getTimezoneOffset()); dt = _n.toISOString().slice(0,16); }
-  if(!dep||!arr||!dt){showToast('Départ, arrivée et date obligatoires',true);return;}
+  // c50 : mise à disposition — chaque jour a sa date, son heure de début et sa durée ; le premier jour sert aux
+  // vérifications communes, tous les jours sont ensuite vérifiés un par un.
+  const _madC = (typeof cbMadActif === 'function' && cbMadActif()) ? cbMadJours() : null;
+  if(_madC) { if(!_madC.length) { showToast('Ajoutez au moins un jour de mise à disposition (date, heure, durée)', true); return; } dt = _madC[0].dt; }
+  if(!dep||(!arr&&!_madC)||!dt){showToast(_madC?'Adresse de prise en charge et jours obligatoires':'Départ, arrivée et date obligatoires',true);return;}
   // Un client ne peut pas réserver dans le passé (admin/dispatch ne sont pas concernés par cette limite)
   const now = new Date(); now.setMinutes(now.getMinutes()-now.getTimezoneOffset());
   if(dt < now.toISOString().slice(0,16)) { showToast('La date de la course ne peut pas être dans le passé', true); return; }
@@ -10932,6 +10965,16 @@ window.submitClientBooking=async function(){
   if(resaTropTot(_vehRes, dt, false)) { showToast(resaMessage(_vehRes, true), true); return; }
   // Fauteuil roulant (PMR) : délai minimum réglé par l'admin (48 h par défaut) — c33.
   if(document.getElementById('cb-opt-pmr')?.checked && resaTropTot('pmr', dt, false)) { showToast(resaMessage('pmr', true), true); return; }
+  if(_madC) {
+    const _nowS = now.toISOString().slice(0,16), _pmrM = !!document.getElementById('cb-opt-pmr')?.checked;
+    for(const _j of _madC) {
+      if(!madHeures(_j.h)) { showToast('Durée de 3 h minimum et 24 h maximum par jour', true); return; }
+      if(_j.dt < _nowS) { showToast('Une date de mise à disposition est déjà passée', true); return; }
+      if(resaTropTot(_vehRes, _j.dt, false)) { showToast(resaMessage(_vehRes, true), true); return; }
+      if(_pmrM && resaTropTot('pmr', _j.dt, false)) { showToast(resaMessage('pmr', true), true); return; }
+    }
+    if(!SESSION.isGClient && !(madTx(_vehRes) > 0)) { showToast('La mise à disposition n\'est pas disponible pour ce véhicule.', true); return; }
+  }
   // Gammes Éco, Classe S, Limousine : seulement si elles sont proposées à ce compte et qu'un prix existe pour ce trajet.
   // Client d'un gérant : pas de prix affiché (c'est le gérant qui fixe son prix), donc pas de condition de prix.
   if(CB_GAMMES_OPTION.includes(_vehRes) && (!cbGammeAutorisee(_vehRes) || (!SESSION.isGClient && !(cbCurrentPrix > 0)))) { showToast('Cette gamme n\'est pas disponible pour ce trajet.', true); return; }
@@ -11041,7 +11084,7 @@ window.submitClientBooking=async function(){
   // Géocoder départ ET arrivée — départ sert à l'attribution au plus proche,
   // les deux servent à lancer la navigation Waze/Maps directement (coordonnées).
   const pickupCoords = await geocodeAddress(dep);
-  const dropCoords = await geocodeAddress(arr);
+  const dropCoords = arr ? await geocodeAddress(arr) : null;
   const isImmediate = document.getElementById('cb-immediate')?.checked;
   // IMPORTANT : enregistrer le prix estimé/calculé sur la course. Sans ça, le
   // prix affiché au client disparaissait après validation (jamais sauvegardé).
@@ -11051,7 +11094,7 @@ window.submitClientBooking=async function(){
   // aucune grille ne correspond, on met une part par défaut (70% du prix client)
   // pour ne pas laisser le chauffeur sans montant.
   const clientNameForGrid = SESSION.societe || SESSION.name;
-  let prixChauffeurCourse = SESSION.isGClient ? 0 : await computeChauffeurPriceForBooking(clientNameForGrid, vehChoisi, dep, arr, prixCourse);
+  let prixChauffeurCourse = (SESSION.isGClient || _madC) ? 0 : await computeChauffeurPriceForBooking(clientNameForGrid, vehChoisi, dep, arr, prixCourse);
   if(!prixChauffeurCourse && prixCourse > 0) prixChauffeurCourse = Math.round(prixCourse * 0.7);
   // Nouveaux champs : réserver pour autrui (#1), arrêts (#3), code promo (#5)
   const _bookFor = (document.getElementById('cb-other-toggle')?.checked)
@@ -11102,6 +11145,7 @@ window.submitClientBooking=async function(){
       passagerAutre:_bookFor, etapes:(_etapes.length ? _etapes : null), createdAt:new Date().toISOString()
     };
     Object.keys(_gc).forEach(function(k){ if(_gc[k] === null || _gc[k] === undefined) delete _gc[k]; });
+    if(_madC) { await cbMadEnvoyer({ base:_gc, gclient:true, jours:_madC, dep:dep, vehTarif:_vehRes, tok:_tokRes }); return; }     // c50
     const _rg = await fetch(`${FB_URL}/courses.json${authParam(_tokRes)}`, {
       method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(_gc)
     });
@@ -11114,6 +11158,7 @@ window.submitClientBooking=async function(){
     showToast('✓ Demande envoyée à '+(SESSION.socNom||'votre transporteur')+' — vous serez prévenu dès qu\'un chauffeur est attribué');
     return;
   }
+  if(_madC) { await cbMadEnvoyer({ base:_corpsCourse, gclient:false, jours:_madC, dep:dep, vehTarif:_vehRes, tok:_tokRes, modePaiement:modePaiement, enLigne:paiementEnLigne, isParticulier:isParticulier }); return; }     // c50
   let pushResult = await fetch(`${FB_URL}/courses.json${authParam(_tokRes)}`, {
     method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(_corpsCourse)
   });
