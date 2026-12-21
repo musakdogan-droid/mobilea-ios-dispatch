@@ -70,11 +70,11 @@ function startMsgRefresh() {
     if(!cycleActif('msg', 120000)) return;
     // Si le listener temps réel marche, il a déjà tout à jour → zéro requête.
     // CLIENT : si ses fils ont changé (nouveau chauffeur en cours), relancer l'écoute.
-    if(_messagesListenerRef && SESSION.role === 'client' && window._msgFilsCle && msgFilsClient().join('|') !== window._msgFilsCle) {
+    if(_messagesListenerRef && (SESSION.role === 'client' || SESSION.role === 'chauffeur') && window._msgFilsCle && msgFilsMoi() && msgFilsMoi().join('|') !== window._msgFilsCle) {   // c48 : chauffeur aussi
       try { stopMessagesListener(); startMessagesListener(); } catch(e){}
     }
     if(_messagesListenerRef) {
-      const unread = (D.messages||[]).filter(m=>!m.read&&m.from!==SESSION.uid).length;
+      const unread = (D.messages||[]).filter(msgNonLuPourMoi).length;   // c48
       const nb = document.getElementById('nb-msg');
       if(nb) nb.textContent = unread||'0';
       return;
@@ -85,14 +85,14 @@ function startMsgRefresh() {
     if (Array.isArray(allMsgs) && (allMsgs.length > 0 || !D.messages || D.messages.length === 0)) {
       D.messages = allMsgs;
     }
-    const unread = (D.messages||[]).filter(m=>!m.read&&m.from!==SESSION.uid).length;
+    const unread = (D.messages||[]).filter(msgNonLuPourMoi).length;   // c48
     const nb = document.getElementById('nb-msg');
     if(nb) nb.textContent = unread||'0';
     // Badge messagerie client (dans le portail)
     if(SESSION.role === 'client') {
       const unreadClient = allMsgs.filter(m=>
         !m.read && m.from !== SESSION.uid &&
-        (m.conv==='admin_support' || (m.conv||'').startsWith('dsp_') || (m.conv||'').startsWith('drv_'))
+        (m.conv==='admin_support' || (m.conv||'').startsWith('dsp_') || (m.conv||'').startsWith('drv_') || (m.conv||'').startsWith('crs_'))   /* c48 */
       ).length;
       const badge = document.getElementById('cp-msg-badge');
       if(badge) {
