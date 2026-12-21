@@ -1761,7 +1761,7 @@ window.gcTarifsPublier = gcTarifsPublier;
 // Copie publique (prix client seulement : jamais la part chauffeur, jamais les tarifs propres à un client),
 // déposée auprès du service de réservation du site seulement quand elle a changé (ou une fois par jour).
 // Le service n'accepte que le compte du gérant Black Limousine : pour tout autre compte, rien n'est envoyé.
-const BL_SITE_API = 'https://blacklimousine-reservation.mus-akdogan.workers.dev/';
+const BL_SITE_API = 'https://reservation.mobilea-app.com/';   // c43 : adresse MOBILEA (pare-feu)
 function gcTarifsSitePaquet() {
   const t = gcTarifsPour('');
   const d = (typeof RESA_DELAIS === 'object' && RESA_DELAIS) || {};
