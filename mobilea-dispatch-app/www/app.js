@@ -883,7 +883,7 @@ async function fbGetCoursesChauffeurCible() {
 async function fbMessagesChauffeur() {
   const id = SESSION && SESSION.chauffeurId;
   if(!id) return fbGet('messages');
-  const res = await Promise.all([fbQueryEq('messages', 'conv', 'support_drv_' + id), fbQueryEq('messages', 'conv', 'drv_' + id)]);
+  const res = await Promise.all(msgFilsChauffeur().map(function(cv){ return fbQueryEq('messages', 'conv', cv); }));   // c48 : + fils des transferts
   if(res.every(function(r){ return r === null; })) return fbGet('messages');
   return _fusionParId(res).sort(function(a,b){ return new Date(a.at||0) - new Date(b.at||0); });
 }
@@ -893,14 +893,51 @@ async function fbMessagesChauffeur() {
 function msgFilsClient(courses) {
   const key = String((SESSION && (SESSION.uid || SESSION.name)) || 'inconnu').replace(/[^a-zA-Z0-9_-]/g,'_');
   const fils = ['client_' + key];
-  const ACTIFS = ['acceptee','en_route','sur_place','onboard'];
+  // c48 (21/12/2026) : un fil PAR TRANSFERT (crs_<id de la course>), ouvert dès que le chauffeur a accepté.
+  // Avant : fil drv_<id chauffeur> partagé par tous les clients du chauffeur, jamais vu par le chauffeur.
   (courses || D.courses || []).forEach(function(c){
-    if(!c || ACTIFS.indexOf(c.statut) < 0) return;
-    let id = c.chauffeurId;
-    if(!id && c.chauffeur) { const ch = (D.chauffeurs||[]).find(function(x){ return x.prenom+' '+x.nom === c.chauffeur; }); if(ch) id = ch._id; }
-    if(id && fils.indexOf('drv_' + id) < 0) fils.push('drv_' + id);
+    if(fils.length > 30 || !c || !c._id || MSG_CRS_ACTIFS.indexOf(c.statut) < 0 || !(c.chauffeur || c.chauffeurUid || c.chauffeurId)) return;
+    if(fils.indexOf('crs_' + c._id) < 0) fils.push('crs_' + c._id);
   });
   return fils;
+}
+// c48 : statuts où client et chauffeur peuvent s'écrire (dès l'acceptation, jusqu'à la fin du transfert).
+const MSG_CRS_ACTIFS = ['acceptee','en_route','sur_place','onboard'];
+// c48 : est-ce MA course (chauffeur) ? Même test que les règles Firebase (compte ou identifiant chauffeur).
+function msgEstMaCourse(c) {
+  if(!c || !SESSION || SESSION.role !== 'chauffeur') return false;
+  let monUid = ''; try { monUid = (window.fbAuth && window.fbAuth.currentUser && window.fbAuth.currentUser.uid) || ''; } catch(e) {}
+  return (!!monUid && c.chauffeurUid === monUid) || (!!SESSION.chauffeurId && c.chauffeurId === SESSION.chauffeurId);
+}
+// c48 : fils d'un CHAUFFEUR : support + ancien fil drv_ + un fil par transfert accepté en cours.
+function msgFilsChauffeur() {
+  const id = SESSION && SESSION.chauffeurId;
+  const fils = id ? ['support_drv_' + id, 'drv_' + id] : [];
+  (D.courses || []).forEach(function(c){
+    if(fils.length > 30 || !c || !c._id || MSG_CRS_ACTIFS.indexOf(c.statut) < 0 || !msgEstMaCourse(c)) return;
+    if(fils.indexOf('crs_' + c._id) < 0) fils.push('crs_' + c._id);
+  });
+  return fils;
+}
+function msgFilsMoi() {
+  if(SESSION && SESSION.role === 'chauffeur' && SESSION.chauffeurId) return msgFilsChauffeur();
+  if(SESSION && SESSION.role === 'client') return msgFilsClient();
+  return null;
+}
+// c48 : relancer l'écoute si la liste des fils a changé (nouveau transfert accepté, transfert terminé).
+function msgVerifierFils() {
+  try {
+    const f = msgFilsMoi();
+    if(f && _messagesListenerRef && window._msgFilsCle && f.join('|') !== window._msgFilsCle) { stopMessagesListener(); startMessagesListener(); }
+  } catch(e) {}
+}
+window.msgVerifierFils = msgVerifierFils;
+// c48 : message non lu qui me concerne. Le bureau (admin/dispatch) lit tous les messages, mais les échanges
+// client <-> chauffeur d'un transfert (crs_) ne comptent pas dans son badge : ils ne lui sont pas adressés.
+function msgNonLuPourMoi(m) {
+  if(!m || m.read || m.from === SESSION.uid) return false;
+  if((SESSION.role === 'admin' || SESSION.role === 'dispatch') && String(m.conv || '').indexOf('crs_') === 0) return false;
+  return true;
 }
 // Messages d'un client : ses fils seulement. Si toutes les lectures filtrées
 // échouent, on retombe sur la lecture complète, comme avant.
@@ -949,7 +986,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-21-c47';
+const APP_JEU = '2026-12-21-c49';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -1481,10 +1518,11 @@ function startMessagesListener() {
     const _drvMsgId = (SESSION.role === 'chauffeur') ? SESSION.chauffeurId : null;
     // CLIENT : seulement ses fils (support + chauffeurs de ses courses en cours).
     const _cliFils = (SESSION.role === 'client') ? msgFilsClient() : null;
-    window._msgFilsCle = _cliFils ? _cliFils.join('|') : null;
+    const _drvFils = _drvMsgId ? msgFilsChauffeur() : null;   // c48 : + un fil par transfert accepté
+    window._msgFilsCle = (_drvFils || _cliFils) ? (_drvFils || _cliFils).join('|') : null;
     let _arrDepuisSnap;
     if(_drvMsgId || _cliFils) {
-      const fils = _drvMsgId ? ['support_drv_' + _drvMsgId, 'drv_' + _drvMsgId] : _cliFils;
+      const fils = _drvFils || _cliFils;
       const seaux = {};
       window._msgFilsRefs = [];
       let _cbCommun = null;
@@ -1495,7 +1533,11 @@ function startMessagesListener() {
           seaux[cv] = val ? Object.entries(val).map(([k,v]) => ({_id:k, ...v})) : [];
           if(Object.keys(seaux).length < fils.length) return;      // attendre les 2 fils
           if(_cbCommun) _cbCommun({ val: function(){ return null; }, _arr: [].concat.apply([], Object.values(seaux)) });
-        }, function(err){ console.warn('Écoute messages interrompue:', err); stopMessagesListener(); });
+        }, function(err){
+          // c48 : un fil de transfert refusé (course réattribuée, archivée) est simplement vide ; le reste continue.
+          if(String(cv).indexOf('crs_') === 0) { seaux[cv] = []; if(Object.keys(seaux).length >= fils.length && _cbCommun) _cbCommun({ val: function(){ return null; }, _arr: [].concat.apply([], Object.values(seaux)) }); return; }
+          console.warn('Écoute messages interrompue:', err); stopMessagesListener();
+        });
         window._msgFilsRefs.push({ q: q, cb: cb });
       });
       _messagesListenerRef = window._msgFilsRefs[0].q;
@@ -1509,12 +1551,12 @@ function startMessagesListener() {
       const arr = snap._arr ? snap._arr.slice() : (val ? Object.entries(val).map(([k,v]) => ({_id:k, ...v})) : []);
       // Trier par date pour que "dernier message" soit fiable partout.
       arr.sort((a,b) => new Date(a.at||0) - new Date(b.at||0));
-      const avant = (D.messages||[]).filter(m => !m.read && m.from !== SESSION.uid).length;
+      const avant = (D.messages||[]).filter(msgNonLuPourMoi).length;   // c48
       D.messages = arr;
       try { _fbCache.set('messages', { t: Date.now(), data: arr.map(o=>({...o})) }); } catch(e){}
 
       // Badge global (menu Messagerie)
-      const nonLus = arr.filter(m => !m.read && m.from !== SESSION.uid).length;
+      const nonLus = arr.filter(msgNonLuPourMoi).length;   // c48
       const nb = document.getElementById('nb-msg');
       if(nb) { nb.textContent = nonLus || '0'; nb.style.display = nonLus ? '' : 'none'; }
 
@@ -1533,7 +1575,7 @@ function startMessagesListener() {
         let dernier = null;
         for(let i = arr.length - 1; i >= 0; i--) {
           const mm = arr[i];
-          if(!mm.read && mm.from !== SESSION.uid) { dernier = mm; break; }
+          if(msgNonLuPourMoi(mm)) { dernier = mm; break; }   // c48
         }
         const nomExp = (dernier && (dernier.fromName || '')) || 'Nouveau message';
         const apercu = dernier && dernier.text ? (dernier.text.length > 60 ? dernier.text.slice(0,57)+'…' : dernier.text) : '';
@@ -10096,12 +10138,15 @@ function getDriverContactInfo(c) {
       // Messagerie dès que le chauffeur a ACCEPTÉ la course (16/12/2026) : seul le bouton pour lui écrire apparaît ;
       // son nom, sa plaque et son téléphone restent masqués jusqu'à « en route ».
       const _idChat = (c.statut === 'acceptee') ? String(c.chauffeurId || (drv && drv._id) || '').replace(/[^A-Za-z0-9_-]/g, '') : '';
-      return { masque:true, chat: !!_idChat, name:'', id: _idChat || null, tel:'', immat:'', marque:'', modele:'' };
+      // c48 : la messagerie passe par le fil du TRANSFERT (crs_<id>), même si l'identifiant du chauffeur est inconnu.
+      const _cid = (c.statut === 'acceptee' && c._id) ? 'crs_' + String(c._id).replace(/[^A-Za-z0-9_-]/g, '') : '';
+      return { masque:true, chat: !!_cid, cid: _cid || null, name:'', id: _idChat || null, tel:'', immat:'', marque:'', modele:'' };
     }
     if(!CLI_DRV_VISIBLE.includes(c.statut)) return { id:null, name:c.chauffeur, tel:'', immat:'', marque:'', modele:'', apres:true };
   }
   return {
     id: drv ? drv._id : null,
+    cid: (c._id && MSG_CRS_ACTIFS.indexOf(c.statut) >= 0) ? 'crs_' + String(c._id).replace(/[^A-Za-z0-9_-]/g, '') : null,   // c48
     name: c.chauffeur,
     // Priorité aux infos enregistrées sur la course (visibles par le client qui
     // n'a pas accès aux listes globales chauffeurs/véhicules) ; sinon on lit les
@@ -10135,6 +10180,12 @@ async function cliDrvCharger() {
 
 // Ouvre directement la messagerie sur la conversation avec le chauffeur (depuis l'espace client)
 window.openDriverChatFromClient = function(convId, name) {
+  // c48 : un ancien bouton (drv_<id chauffeur>) ouvre le fil du transfert en cours avec ce chauffeur.
+  if(String(convId || '').indexOf('drv_') === 0) {
+    const _idc = String(convId).slice(4);
+    const _c = (D.courses || []).find(function(x){ return x && x._id && x.chauffeurId === _idc && MSG_CRS_ACTIFS.indexOf(x.statut) >= 0; });
+    if(_c) convId = 'crs_' + _c._id;
+  }
   gp('messagerie', null);
   setTimeout(function() {
     if(typeof openConv === 'function') openConv(convId, name, 'Chauffeur');
@@ -11331,6 +11382,10 @@ window.openCarteTrajets = async function(driverId, dateStr) {
     return;
   }
 
+  // c49 : fermer d'abord la fenêtre Trajets déjà ouverte (changement de jour, autre chauffeur) ; sinon la
+  // nouvelle carte se posait sur l'ancienne et plantait (« Map container is already initialized »).
+  try { if (window._ctMap) { window._ctMap.remove(); window._ctMap = null; } } catch(e) {}
+  { const _ancien = document.getElementById('ct-overlay'); if (_ancien) _ancien.remove(); }
   // Overlay plein écran
   const ov = document.createElement('div');
   ov.id = 'ct-overlay';
@@ -11355,6 +11410,7 @@ window.openCarteTrajets = async function(driverId, dateStr) {
 
   // Init map Leaflet
   const map = window.L.map('ct-map', { zoomControl: true, attributionControl: false }).setView([48.86, 2.35], 10);
+  window._ctMap = map;   // c49
   window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
   setTimeout(() => map.invalidateSize(), 100);
 
