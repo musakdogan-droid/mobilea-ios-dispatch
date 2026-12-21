@@ -170,7 +170,7 @@ window.gerantEditChauffeur = function(id) {
 
 // ── Service sécurisé des abonnements (création de chauffeurs et de véhicules, quotas) ──
 // La création passe par le service : il vérifie la société, l'abonnement et la capacité (faille F3 fermée).
-const ABO_SERVICE_URL = 'https://mobilea-abonnements.mus-akdogan.workers.dev/';
+const ABO_SERVICE_URL = 'https://abonnements.mobilea-app.com/';   // c43 : adresse MOBILEA (pare-feu)
 window.aboService = window.aboService || async function(corps) {
   const idToken = await getAuthToken();
   const r = await fetch(ABO_SERVICE_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ idToken: idToken }, corps || {})) });
