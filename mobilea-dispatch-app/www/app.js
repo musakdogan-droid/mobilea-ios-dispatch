@@ -901,7 +901,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-21-c43';
+const APP_JEU = '2026-12-21-c44';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -3843,8 +3843,7 @@ function marqueAppliquer() {
       'html.marque-bl #login .llogo a,html.marque-bl #rgpd-login-footer{color:#9e9e9e!important}',
       'html.marque-bl .sb-brand{letter-spacing:2px}',
       'html.marque-bl #bl-logo{width:150px;height:150px;display:block;margin:0 auto 12px;border-radius:28px;object-fit:cover}',
-      // adresse web : pas d'inscription libre (les accès clients sont créés par Black Limousine)
-      'html.marque-bl-web #cl-tab-signup{display:none!important}',
+      // adresse web et app client : inscription libre depuis le 21/12/2026 (c44) ; les clients restent rangés chez le gérant Black Limousine
       'html.marque-bl-web #login .llogo{margin-bottom:20px}',
       'html.marque-bl-web #bl-logo{width:132px;height:132px}',
       'html.marque-bl-web #lt-client{order:-1}',
@@ -9923,6 +9922,9 @@ window.doClientSignup = async function() {
       throw e;
     }
 
+    // Black Limousine (app client et adresse web) : le client devient un client du gérant Black Limousine.
+    if (typeof estMarqueBL === 'function' && estMarqueBL()) { await blInscriptionTerminer(cred.user, { prenom: prenom, nom: nom, tel: tel }, err); return; }
+
     // Sauvegarder le profil dans Firebase. fbPush ne lève pas d'erreur en cas
     // de refus serveur : on vérifie qu'un identifiant a bien été créé, sinon
     // le client se retrouverait bloqué à sa prochaine connexion
@@ -9977,6 +9979,37 @@ window.doClientSignup = async function() {
     else err.textContent='Erreur : '+e.message;
   }
 };
+
+// c44 — Fin d'inscription Black Limousine : le service des comptes crée la fiche client, l'accès « espace client »
+// et le rôle client_gerant chez le gérant Black Limousine (les règles interdisent au client de le faire lui-même).
+// En cas d'échec, le compte qui vient d'être créé est supprimé : le client peut recommencer.
+async function blInscriptionTerminer(user, info, err) {
+  let rep = null, motif = '';
+  try {
+    const tok = await user.getIdToken();
+    const r = await fetch(CHAUFFEUR_AUTH_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'inscription_marque', marque: 'blacklimousine', idToken: tok, prenom: info.prenom, nom: info.nom, tel: info.tel }) });
+    rep = await r.json().catch(function(){ return null; });
+    if (!r.ok || !rep || rep.ok !== true) motif = (rep && rep.error) || ('http_' + r.status);
+  } catch (e) { motif = 'reseau'; }
+  let s = null;
+  if (!motif) { try { s = await gcSession(user.uid, user.email || ''); } catch (e) {} if (!s) motif = 'session'; }
+  if (motif) {
+    if (motif !== 'session') { try { await user.delete(); } catch (e) { try { await window.fbAuth.signOut(); } catch (e2) {} } }
+    else { try { await window.fbAuth.signOut(); } catch (e) {} }
+    err.style.color = '';
+    err.textContent = motif === 'trop_de_demandes' ? 'Trop d\'inscriptions depuis cette connexion. Réessayez dans une heure.'
+      : motif === 'session' ? 'Compte créé. Connectez-vous avec votre e-mail et votre mot de passe.'
+      : 'Inscription impossible pour le moment. Réessayez plus tard ou écrivez à contact@black-limousine.com.';
+    if (motif === 'session') { try { clShowTab('login'); } catch (e) {} err.style.color = 'var(--green)'; }
+    return;
+  }
+  SESSION = s;
+  localStorage.setItem(ADMIN_KEY, JSON.stringify(SESSION)); sessionActivite(true);
+  document.getElementById('login').style.display = 'none';
+  await startApp();
+}
+window.blInscriptionTerminer = blInscriptionTerminer;
 
 // Réinitialisation mot de passe client
 window.resetClientPassword = async function() {
@@ -13725,7 +13758,7 @@ function applyLoginMode() {
     if (hash === 'chauffeur' || hash === 'gerant' || hash === 'equipe') { switchTab('chauffeur'); }
     else {
       switchTab('client');
-      window._clientType = 'partner';
+      window._clientType = 'bl';   // c44 : connexion par défaut, « Créer un compte » possible
       setTimeout(()=>{ if(window.clShowTab) clShowTab('login'); }, 150);
     }
     return;
