@@ -79,7 +79,7 @@
     offre_prioritaire: ['Transfert confirmé', 'Votre chauffeur vous sera communiqué avant le départ.'],
     offre_en_cours: ['Transfert confirmé', 'Votre chauffeur vous sera communiqué avant le départ.'],
     attribuee: ['Chauffeur attribué', 'Vous pourrez le suivre ici dès qu\'il sera en route.'],
-    acceptee: ['Chauffeur confirmé', 'Vous pourrez le suivre ici dès qu\'il sera en route.'],
+    acceptee: ['Chauffeur confirmé', 'Votre chauffeur a accepté votre transfert. Sa position s\'affiche sur la carte.'],
     en_route: ['Votre chauffeur arrive', 'Il est en route vers le point de prise en charge.'],
     sur_place: ['Votre chauffeur est arrivé', 'Il vous attend au point de prise en charge.'],
     onboard: ['Bonne route !', 'Vous êtes en route vers votre destination.'],
@@ -150,7 +150,7 @@
         var age = v.position.at ? Math.round((Date.now() - Date.parse(v.position.at)) / 60000) : null;
         $('maj').textContent = 'Position ' + (age == null || isNaN(age) ? 'actuelle' : age <= 1 ? 'à l\'instant' : 'il y a ' + age + ' min') + ' · mise à jour automatique';
       } else if (mkCh) { map.removeLayer(mkCh); mkCh = null; $('maj').textContent = ''; }
-      if (pts.length && (!cadre || v.statut === 'en_route')) {
+      if (pts.length && (!cadre || v.statut === 'en_route' || (v.statut === 'acceptee' && v.position))) {
         if (pts.length === 1) map.setView(pts[0], 14); else map.fitBounds(L.latLngBounds(pts).pad(0.3));
         cadre = true;
       }
