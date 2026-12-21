@@ -436,6 +436,7 @@ window.addEventListener('storage', function(e){
 // attend que l'application passe en arrière-plan ; la nouvelle version s'applique au retour.
 function saisieEnCours() {
   try {
+    if (document.getElementById('mfa-code-ov')) return true;   // c47 : fenêtre du code ouverte
     const a = document.activeElement;
     if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT') && a.type !== 'button' && a.type !== 'submit') return true;
     const lg = document.getElementById('login');
@@ -450,7 +451,10 @@ function rechargerSansCouperSaisie() {
   if (!saisieEnCours()) { location.reload(); return; }
   if (window._rechargeDiffere) return;
   window._rechargeDiffere = true;
-  document.addEventListener('visibilitychange', function () { try { if (document.visibilityState === 'hidden') location.reload(); } catch (e) {} });
+  // c47 : sur l'écran de connexion (ou pendant le code de double authentification), aucun rechargement :
+  // on va chercher le code dans une autre app, la page passe en arrière-plan. La nouvelle version
+  // s'appliquera au prochain lancement. Connecté : rechargement quand l'app passe en arrière-plan.
+  document.addEventListener('visibilitychange', function () { try { if (document.visibilityState === 'hidden' && SESSION && SESSION.role && !saisieEnCours()) location.reload(); } catch (e) {} });
 }
 window.saisieEnCours = saisieEnCours;
 window.rechargerSansCouperSaisie = rechargerSansCouperSaisie;
@@ -497,6 +501,11 @@ async function getAuthToken(forceRefresh) {
     // 3) Aucune session Firebase : la session locale est "fantôme". On le
     // signale une seule fois et on renvoie l'utilisateur vers la connexion,
     // au lieu d'afficher une app vide avec des 401 en boucle.
+    // c47 : écran de connexion (aucune session locale) : rien à signaler, pas de rechargement.
+    // Pendant la double authentification, Firebase n'a pas encore d'utilisateur : ce n'est pas une session fantôme.
+    let _aSessionLocale = false;
+    try { _aSessionLocale = !!(SESSION && SESSION.role) || !!localStorage.getItem(ADMIN_KEY); } catch(e) {}
+    if(!_aSessionLocale || document.getElementById('mfa-code-ov')) return null;
     if(!window._sessionFantomeSignalee) {
       window._sessionFantomeSignalee = true;
       if(window._diagShow) window._diagShow('Session Firebase absente — reconnexion nécessaire');
@@ -591,7 +600,7 @@ function appVisible() { return !_enArrierePlan; }
 document.addEventListener('visibilitychange', () => {
   const retourApresMs = Date.now() - (_dernierRetour || 0);
   _enArrierePlan = document.hidden;
-  if(!document.hidden) {
+  if(!document.hidden && SESSION && SESSION.role) {   // c47 : rien à charger sur l'écran de connexion
     _dernierRetour = Date.now();
     // Si l'app a dormi plus de 10 min, le token Firebase a probablement expiré.
     // On force un nouveau token AVANT de recharger, pour éviter que fbGet
@@ -940,7 +949,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-21-c46';
+const APP_JEU = '2026-12-21-c47';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
