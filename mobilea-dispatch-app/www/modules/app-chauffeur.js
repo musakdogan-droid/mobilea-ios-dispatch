@@ -706,6 +706,11 @@ function renderMesCourses() {
         + '<input type="text" placeholder="Note dispatch…" aria-label="Note pour le dispatch" id="note-'+c._id+'" style="flex:1;min-width:0;height:46px;box-sizing:border-box;background:#fff;border:1px solid #d5d8e0;border-radius:12px;padding:0 12px;font-size:16px;color:#111;outline:none" maxlength="200">'
         + '<button onclick="driverUpd(\''+c._id+'\',null,document.getElementById(\'note-'+c._id+'\').value)" aria-label="Envoyer la note au dispatch" style="height:46px;background:#8a5a00;border:none;border-radius:12px;padding:0 14px;font-size:14px;cursor:pointer;color:#fff;font-weight:800">OK</button></div>'
         + atterHtml
+        // c48 : écrire au client de ce transfert (dès l'acceptation, jusqu'à la fin).
+        + ((MSG_CRS_ACTIFS.indexOf(c.statut) >= 0 && msgEstMaCourse(c)) ? (function(){
+            const _nl = (D.messages||[]).filter(function(m){ return m.conv === 'crs_'+c._id && !m.read && m.fromRole !== 'chauffeur'; }).length;
+            return '<button onclick="gp(\'messagerie\',null);setTimeout(function(){openConv(\'crs_'+c._id+'\',\''+JA(msgNomFilTransfert(c,'chauffeur'))+'\',\'Client\')},150)" style="width:100%;height:46px;background:#fff;border:1px solid #d5d8e0;border-radius:12px;font-size:14px;font-weight:700;color:#111;cursor:pointer">💬 Message au client'+(_nl?' <span style="background:#dc2626;color:#fff;border-radius:10px;padding:1px 7px;font-size:12px;margin-left:4px">'+_nl+'</span>':'')+'</button>';
+          })() : '')
         + '<div style="display:flex;gap:8px">'
         + '<button '+(isBlocked?'disabled':'')+' onclick="driverNextStep(\''+c._id+'\',\''+flow.next+'\')" style="flex:1;min-width:0;height:56px;background:'+btnBg+';border:none;border-radius:14px;padding:0 12px;font-family:Inter,sans-serif;font-size:'+(isBlocked?'13':'16')+'px;font-weight:800;color:'+btnTxt+';cursor:'+(isBlocked?'not-allowed':'pointer')+';box-shadow:'+(isBlocked?'none':'0 4px 12px '+flow.color+'44')+'">'+btnLbl+'</button>'
         + noShowHtml + '</div>';
