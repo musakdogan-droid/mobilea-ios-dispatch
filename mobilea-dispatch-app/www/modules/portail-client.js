@@ -884,9 +884,18 @@ window.clReferralCode = function(){
 // de connexion). Les courses/factures passées sont conservées pour les
 // obligations comptables légales. Partenaire (compte créé par MOBILEA) :
 // demande transmise à l'équipe.
+// c45 (21/12/2026) : un client de Black Limousine (inscription libre dans l'app) supprime vraiment son compte,
+// par le service des comptes. Sa fiche client et ses transferts restent chez Black Limousine.
+function clSupprBL(){
+  try { return !!(SESSION && SESSION.role==='client' && SESSION.isGClient && typeof estMarqueBL==='function' && estMarqueBL() && typeof socEstBL==='function' && socEstBL(SESSION.socNom)); }
+  catch(e){ return false; }
+}
+window.clSupprBL = clSupprBL;
+
 window.clOuvrirSuppressionCompte = function(){
   var old=document.getElementById('cl-del-ov'); if(old) old.remove();
-  var estPart = !!(SESSION && SESSION.isPartenaire);
+  var estBLc = clSupprBL();
+  var estPart = !!(SESSION && SESSION.isPartenaire) && !estBLc;
   var ov=document.createElement('div');
   ov.id='cl-del-ov';
   ov.style.cssText='position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;padding:16px';
@@ -896,7 +905,9 @@ window.clOuvrirSuppressionCompte = function(){
     + (estPart
       ? '<p style="color:var(--muted);font-size:13px;line-height:1.5;margin:0 0 16px">Votre compte entreprise est géré par MOBILEA. Votre demande de suppression sera transmise à notre équipe, qui la traitera et vous confirmera par email.</p>'
         + '<button id="cl-del-go" onclick="clConfirmerSuppressionCompte()" style="width:100%;background:#e57373;border:none;border-radius:12px;padding:13px;color:#111;font-weight:800;cursor:pointer;margin-bottom:8px">Envoyer la demande de suppression</button>'
-      : '<p style="color:var(--muted);font-size:13px;line-height:1.5;margin:0 0 12px">Cette action est <b style="color:var(--white)">définitive</b> : votre profil, vos cartes enregistrées et votre accès seront supprimés. Les factures de vos courses passées sont conservées uniquement pour nos obligations comptables légales.</p>'
+      : (estBLc
+        ? '<p style="color:var(--muted);font-size:13px;line-height:1.5;margin:0 0 12px">Cette action est <b style="color:var(--white)">définitive</b> : votre compte et votre accès à l\'espace client Black Limousine seront supprimés. L\'historique de vos transferts est conservé par Black Limousine uniquement pour ses obligations comptables légales.</p>'
+        : '<p style="color:var(--muted);font-size:13px;line-height:1.5;margin:0 0 12px">Cette action est <b style="color:var(--white)">définitive</b> : votre profil, vos cartes enregistrées et votre accès seront supprimés. Les factures de vos courses passées sont conservées uniquement pour nos obligations comptables légales.</p>')
         + '<div class="fld"><label>Confirmez avec votre mot de passe</label><input type="password" id="cl-del-pass" autocomplete="current-password" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:10px;padding:11px;color:var(--white);font-size:14px;outline:none;box-sizing:border-box"></div>'
         + '<div id="cl-del-err" style="color:#e57373;font-size:12px;min-height:16px;margin:6px 0 10px"></div>'
         + '<button id="cl-del-go" onclick="clConfirmerSuppressionCompte()" style="width:100%;background:#e57373;border:none;border-radius:12px;padding:13px;color:#111;font-weight:800;cursor:pointer;margin-bottom:8px">Supprimer définitivement</button>')
@@ -911,8 +922,9 @@ window.clConfirmerSuppressionCompte = async function(){
   var errEl=document.getElementById('cl-del-err');
   var setErr=function(t){ if(errEl) errEl.textContent=t; else showToast(t); };
   if(!SESSION || SESSION.role!=='client') return;
-  // Partenaire : simple demande à l'équipe
-  if(SESSION.isPartenaire){
+  var estBLc = clSupprBL();
+  // Partenaire : simple demande à l'équipe (sauf client Black Limousine : vraie suppression, c45)
+  if(SESSION.isPartenaire && !estBLc){
     if(btn){ btn.disabled=true; btn.textContent='Envoi…'; }
     try { await fbPush('messages', _msgClientVersSupport({ type:'suppression_compte', client:SESSION.name, clientUser:SESSION.clientUser||'', email:SESSION.email||'', to:'staff', createdAt:new Date().toISOString(), lu:false }, '🗑️ Demande de suppression du compte entreprise ('+(SESSION.societe||SESSION.name||'')+' — '+(SESSION.email||'')+')')); } catch(e){}
     try { await sendPushNotification('🗑️ Demande de suppression de compte', (SESSION.societe||SESSION.name||'Partenaire')+' demande la suppression de son compte', null, null, { key:'role', value:'staff' }); } catch(e){}
@@ -928,8 +940,8 @@ window.clConfirmerSuppressionCompte = async function(){
   // Bloquer s'il reste une course en cours / à venir (sinon le chauffeur
   // viendrait chercher un client sans compte).
   var actifs=['nouvelle','en_attente','attribuee','acceptee','en_route','sur_place','onboard','offre_en_cours'];
-  var enCours=(D.courses||[]).filter(function(c){ return (c.createdByUid===uid || (SESSION.clientUser && c.clientUser===SESSION.clientUser)) && actifs.indexOf(c.statut)>=0; });
-  if(enCours.length){ setErr('Vous avez '+enCours.length+' course(s) en cours ou à venir. Annulez-les (ou attendez la fin) avant de supprimer votre compte.'); return; }
+  var enCours=(D.courses||[]).filter(function(c){ return (c.createdByUid===uid || (SESSION.clientUser && c.clientUser===SESSION.clientUser) || (estBLc && SESSION.gcle && c.gClient===SESSION.gcle)) && actifs.indexOf(c.statut)>=0; });
+  if(enCours.length){ setErr(estBLc ? 'Vous avez '+enCours.length+' transfert(s) en cours ou à venir. Contactez Black Limousine pour les annuler avant de supprimer votre compte.' : 'Vous avez '+enCours.length+' course(s) en cours ou à venir. Annulez-les (ou attendez la fin) avant de supprimer votre compte.'); return; }
   if(btn){ btn.disabled=true; btn.textContent='Suppression…'; }
   try {
     // 1) Ré-authentification (Firebase l'exige pour supprimer un compte)
@@ -938,6 +950,29 @@ window.clConfirmerSuppressionCompte = async function(){
   } catch(e){
     if(btn){ btn.disabled=false; btn.textContent='Supprimer définitivement'; }
     setErr((e && (e.code==='auth/wrong-password'||e.code==='auth/invalid-credential')) ? 'Mot de passe incorrect' : ('Vérification impossible : '+((e&&e.message)||e)));
+    return;
+  }
+  // Client Black Limousine : le service des comptes retire l'accès et supprime le compte de connexion.
+  if(estBLc){
+    var rep=null;
+    try {
+      var jt = await user.getIdToken(true);
+      var r = await fetch(CHAUFFEUR_AUTH_URL, { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ action:'suppression_marque', marque:'blacklimousine', idToken: jt }) });
+      rep = await r.json().catch(function(){ return null; });
+      if(!r.ok || !rep || rep.ok!==true) throw new Error((rep && rep.error) || ('http_'+r.status));
+    } catch(e){
+      if(btn){ btn.disabled=false; btn.textContent='Supprimer définitivement'; }
+      var code=String((e && e.message) || e || '');
+      setErr(code==='courses_en_cours' ? 'Vous avez un transfert en cours ou à venir. Contactez Black Limousine pour l\'annuler avant de supprimer votre compte.'
+        : code==='trop_de_demandes' ? 'Trop de tentatives. Réessayez dans une heure.'
+        : 'Suppression impossible pour le moment. Réessayez ou écrivez à contact@black-limousine.com.');
+      return;
+    }
+    try { ['mobilea_client_profil','mobilea_recurrences', clFavKey()].forEach(function(k){ localStorage.removeItem(k); }); } catch(e){}
+    try { if(typeof window.mobileaUnlinkPush==='function') window.mobileaUnlinkPush(); } catch(e){}
+    try { if(window.OneSignalDeferred) OneSignalDeferred.push(async function(OS){ try { await OS.logout(); } catch(e){} }); } catch(e){}
+    if(!rep.authSupprime){ try { await user.delete(); } catch(e){} }
+    clFinSuppression();
     return;
   }
   // 2) Cartes enregistrées chez Stripe (au mieux)
@@ -965,6 +1000,10 @@ window.clConfirmerSuppressionCompte = async function(){
     setErr('Suppression du compte de connexion impossible : '+((e&&e.message)||e)+' — contactez MOBILEA.');
     return;
   }
+  clFinSuppression();
+};
+
+function clFinSuppression(){
   try { localStorage.removeItem(ADMIN_KEY); } catch(e){}
   viderCacheOffline();
   try { stopCoursesListener(); } catch(e){}
