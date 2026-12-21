@@ -329,6 +329,7 @@ function cbNoteMaj() {
 function cbMajSelonDate() {
   try {
     const note = cbNoteMaj(), i = cbPrixInfo;
+    if(window._cbMode === 'mad') { if(note) { note.style.display = 'none'; note.textContent = ''; } return; }     // c50 : pas de majoration nuit/week-end à l'heure
     const cacher = function() { if(note) { note.style.display = 'none'; note.textContent = ''; } };
     // client d'un gérant : la date change → le prix de SON gérant est recalculé (majorations du gérant)
     if(SESSION && SESSION.isGClient) { cacher(); try { if(typeof gcPrixAfficher === 'function') gcPrixAfficher(); } catch(e) {} return; }
@@ -360,6 +361,7 @@ window.cbMajSelonDate = cbMajSelonDate;
 
 // Estimer le prix avec Google Maps Distance Matrix
 window.cbEstimatePrix = async function() {
+  if(window._cbMode === 'mad') { try { cbMadMaj(); } catch(e) {} return; }     // c50 : mise à disposition = prix à l'heure
   const dep = document.getElementById('cb-dep')?.value?.trim();
   const arr = document.getElementById('cb-arr')?.value?.trim();
   if(!dep || dep.length < 5 || !arr || arr.length < 5) return;
@@ -435,6 +437,7 @@ window.cbEstimatePrix = async function() {
 };
 
 async function cbUpdatePrixUI(prix, distKm, dureeMin, zoneName, zones, horsZone, dep, arr, isNuit) {
+  if(window._cbMode === 'mad') return;     // c50 : une estimation de trajet arrivée en retard n'écrase pas les tarifs à l'heure
   const fmt = p => p ? new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR',minimumFractionDigits:0}).format(p) : '—';
   // Client d'un gérant (17/12/2026) : les prix MOBILEA ne sont jamais écrits dans sa fenêtre ; ce sont les prix de
   // SON gérant qui s'affichent (gcPrixAfficher, à la fin).
@@ -664,10 +667,12 @@ function checkVehCapacityClient() {
 }
 
 window.cbStep2 = function() {
+  const _mad = window._cbMode === 'mad';     // c50 : mise à disposition
+  if(_mad && !cbMadVerifier()) return;
   const dep = document.getElementById('cb-dep')?.value?.trim();
   const arr = document.getElementById('cb-arr')?.value?.trim();
-  if(!dep || !arr) { showToast('Veuillez saisir les adresses de départ et d\'arrivée', true); return; }
-  if(!cbCurrentPrix) { showToast('Veuillez attendre l\'estimation du prix', true); return; }
+  if(!dep || (!arr && !_mad)) { showToast('Veuillez saisir les adresses de départ et d\'arrivée', true); return; }
+  if(!cbCurrentPrix && !(_mad && SESSION && SESSION.isGClient)) { showToast('Veuillez attendre l\'estimation du prix', true); return; }
 
   // Remplir le récap
   document.getElementById('cb-recap-dep').textContent = dep;
@@ -769,6 +774,7 @@ window.cbStep2 = function() {
     if(_imm && !_imm.dataset.maj) { _imm.dataset.maj = '1'; _imm.addEventListener('change', cbMajSelonDate); }
   } catch(e){}
   cbMajSelonDate();
+  try { cbMadEtape2(); } catch(e) {}     // c50
 };
 
 // c33 : délai minimum de l'étape 2 = le plus grand de la gamme choisie et, si « Fauteuil roulant (PMR) » est coché,
@@ -981,3 +987,293 @@ window.sendBroadcastChauffeurs = async function(){
   } catch(e){ showToast('Échec de l\'envoi', true); }
 };
 
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// c50 (21/12/2026) — MISE À DISPOSITION (application client et dispatch)
+// Demande de Mustafa : option « Mise à disposition » : 3 h minimum, 24 h maximum par jour, par heure entière ;
+// plusieurs jours possibles, chacun avec sa propre date et sa propre heure de début. Chaque jour devient un transfert
+// séparé (type 'mad'), reliés entre eux par « madGroupe » (madJour = 1, 2… ; madNbJours = n).
+// Prix client = heures × tarif à l'heure de la gamme ; prix chauffeur = heures × tarif chauffeur à l'heure (réglés
+// par l'admin : Tarifs → « Mise à disposition — tarif à l'heure », fiche config_tarif « madHeure » / « madHeureCh »).
+// Partenaire avec une commission MOBILEA en % (c42) : la commission reste prioritaire pour le prix chauffeur.
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
+const MAD_H_MIN = 3, MAD_H_MAX = 24, MAD_JOURS_MAX = 14;
+const MAD_GAMMES = ['eco','berline','van','sprinter','classes','limousine'];
+window.MAD_TX = { cl:{}, ch:{} };
+let _madTxLe = 0;
+function madEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]; }); }
+function madTxNettoyer(o) {
+  const r = {};
+  if(o && typeof o === 'object') MAD_GAMMES.forEach(function(k){ const n = parseFloat(o[k]); if(isFinite(n) && n > 0 && n <= 1000) r[k] = Math.round(n * 100) / 100; });
+  return r;
+}
+function madTarifsAppliquer(cfg) { if(!cfg || typeof cfg !== 'object') return; window.MAD_TX = { cl: madTxNettoyer(cfg.madHeure), ch: madTxNettoyer(cfg.madHeureCh) }; }
+async function madTarifsCharger(force) {
+  if(!force && Date.now() - _madTxLe < 120000) return window.MAD_TX;
+  try { const hz = await fbGet('config_tarif'); if(hz && hz[0]) madTarifsAppliquer(hz[0]); _madTxLe = Date.now(); } catch(e) {}
+  return window.MAD_TX;
+}
+function madTx(v) { return parseFloat((window.MAD_TX.cl || {})[v]) || 0; }
+function madTxCh(v) { return parseFloat((window.MAD_TX.ch || {})[v]) || 0; }
+function madHeures(v) { const n = Number(v); return (Number.isInteger(n) && n >= MAD_H_MIN && n <= MAD_H_MAX) ? n : 0; }
+function madOptionsHeures(sel) { let s = ''; for(let h = MAD_H_MIN; h <= MAD_H_MAX; h++) s += '<option value="' + h + '"' + (h === sel ? ' selected' : '') + '>' + h + ' h</option>'; return s; }
+function madJourISO(d) { const x = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return x.toISOString().slice(0, 10); }
+function madJourSuivant(iso) { const d = new Date(String(iso || '') + 'T12:00:00'); if(isNaN(d.getTime())) return madJourISO(new Date(Date.now() + 86400000)); d.setDate(d.getDate() + 1); return madJourISO(d); }
+function madDateTexte(dt) { try { return new Date(dt).toLocaleString('fr-FR', { weekday:'short', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit' }); } catch(e) { return dt; } }
+function madEuros(n) { return new Intl.NumberFormat('fr-FR', { style:'currency', currency:'EUR', minimumFractionDigits:0, maximumFractionDigits:2 }).format(n || 0); }
+function madGroupeId() { return 'mad' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+// Liste brute [{d:'AAAA-MM-JJ', t:'HH:MM', h:3}] → jours valides triés [{dt:'AAAA-MM-JJTHH:MM', h}]
+function madJoursValides(brut) {
+  return (brut || []).filter(function(x){ return x && /^\d{4}-\d{2}-\d{2}$/.test(x.d || '') && /^\d{2}:\d{2}/.test(x.t || '') && madHeures(x.h); })
+    .map(function(x){ return { dt: x.d + 'T' + x.t.slice(0, 5), h: madHeures(x.h) }; })
+    .sort(function(a, b){ return a.dt < b.dt ? -1 : (a.dt > b.dt ? 1 : 0); });
+}
+// Contrôle commun client / dispatch : chaque ligne complète, pas deux fois la même heure, pas de jour qui déborde
+// sur le suivant. Renvoie un message d'erreur, ou '' si tout va bien.
+function madControle(brut) {
+  if(!brut || !brut.length) return 'Ajoutez au moins un jour de mise à disposition.';
+  if(brut.length > MAD_JOURS_MAX) return MAD_JOURS_MAX + ' jours au maximum par réservation.';
+  for(let i = 0; i < brut.length; i++) {
+    const x = brut[i];
+    if(!x || !/^\d{4}-\d{2}-\d{2}$/.test(x.d || '') || !/^\d{2}:\d{2}/.test(x.t || '')) return 'Jour ' + (i + 1) + ' : indiquez la date et l\'heure de début.';
+    if(!madHeures(x.h)) return 'Jour ' + (i + 1) + ' : durée de 3 h minimum et 24 h maximum.';
+  }
+  const j = madJoursValides(brut);
+  for(let i = 1; i < j.length; i++) {
+    if(j[i].dt === j[i - 1].dt) return 'Deux jours ont la même date et la même heure de début.';
+    const fin = new Date(j[i - 1].dt).getTime() + j[i - 1].h * 3600000;
+    if(fin > new Date(j[i].dt).getTime()) return 'La mise à disposition du ' + madDateTexte(j[i - 1].dt) + ' (' + j[i - 1].h + ' h) déborde sur celle du ' + madDateTexte(j[i].dt) + '.';
+  }
+  return '';
+}
+function madLigneJour(x, i, n, pref) {
+  const auj = madJourISO(new Date());
+  return '<div class="mad-jour">'
+    + '<div class="mad-num">Jour ' + (i + 1) + '</div>'
+    + '<input type="date" aria-label="Date du jour ' + (i + 1) + '"' + (pref === 'cb' ? ' min="' + auj + '"' : '') + ' value="' + madEsc(x.d) + '" onchange="' + pref + 'MadChamp(' + i + ',\'d\',this.value)">'
+    + '<input type="time" aria-label="Heure de début du jour ' + (i + 1) + '" step="300" value="' + madEsc(x.t) + '" onchange="' + pref + 'MadChamp(' + i + ',\'t\',this.value)">'
+    + '<select aria-label="Durée du jour ' + (i + 1) + '" onchange="' + pref + 'MadChamp(' + i + ',\'h\',this.value)">' + madOptionsHeures(x.h) + '</select>'
+    + (n > 1 ? '<button type="button" class="mad-suppr" aria-label="Retirer le jour ' + (i + 1) + '" onclick="' + pref + 'MadRetirer(' + i + ')"><i class="fas fa-times" aria-hidden="true"></i></button>' : '')
+    + '</div>';
+}
+Object.assign(window, { madTarifsAppliquer, madTarifsCharger, madTx, madTxCh, madHeures, madOptionsHeures, madJourISO, madJourSuivant,
+  madDateTexte, madEuros, madGroupeId, madJoursValides, madControle, madLigneJour, madEsc, MAD_H_MIN, MAD_H_MAX, MAD_JOURS_MAX });
+
+// ─── Application client : fenêtre « Nouvelle réservation » ───
+window._cbMode = 'transfert';
+window._cbMadJours = [];
+function cbMadActif() { return window._cbMode === 'mad'; }
+function cbMadJourDefaut() { return { d: madJourISO(new Date(Date.now() + 86400000)), t: '09:00', h: MAD_H_MIN }; }
+function cbMadJours() { return madJoursValides(window._cbMadJours); }
+window.cbMadActif = cbMadActif; window.cbMadJours = cbMadJours;
+
+window.cbChoisirMode = function(mode, ouverture) {
+  const mad = mode === 'mad';
+  window._cbMode = mad ? 'mad' : 'transfert';
+  const bT = document.getElementById('cb-mode-tr'), bM = document.getElementById('cb-mode-mad');
+  if(bT) { bT.classList.toggle('on', !mad); bT.setAttribute('aria-pressed', String(!mad)); }
+  if(bM) { bM.classList.toggle('on', mad); bM.setAttribute('aria-pressed', String(mad)); }
+  const arr = document.getElementById('cb-arr'), dep = document.getElementById('cb-dep');
+  if(arr) arr.style.display = mad ? 'none' : '';
+  if(dep) dep.placeholder = mad ? 'Adresse de prise en charge' : 'Adresse de départ';
+  try {
+    const col = document.querySelector('#cb-adr-box > div > div');
+    if(col && col.children.length >= 3) { col.children[1].style.display = mad ? 'none' : ''; col.children[2].style.display = mad ? 'none' : ''; }
+  } catch(e) {}
+  const map = document.getElementById('cb-map-wrap'); if(map) map.style.display = mad ? 'none' : 'flex';
+  const est = document.getElementById('cb-prix-estimate'); if(est && mad) est.style.display = 'none';
+  const box = document.getElementById('cb-mad'); if(box) box.style.display = mad ? 'block' : 'none';
+  if(mad) {
+    if(!window._cbMadJours.length) window._cbMadJours = [cbMadJourDefaut()];
+    cbMadRendre(); cbMadMaj();
+    return;
+  }
+  if(ouverture) return;     // ouverture de la fenêtre : openClientBooking remet lui-même prix et gammes à zéro
+  cbCurrentPrix = 0;
+  CB_GAMMES.forEach(function(v){ const el = document.getElementById('veh-' + v + '-prix'); if(el) el.textContent = '—'; });
+  const gc = !!(SESSION && SESSION.isGClient);
+  try { cbGammesAfficher(gc ? { eco:true, classes:true, limousine:true } : {}); } catch(e) {}
+  if(!gc && CB_GAMMES_OPTION.includes(cbCurrentVeh)) { try { cbSelectVeh('berline'); } catch(e) {} }
+  else { try { cbEstimatePrix(); } catch(e) {} }
+};
+
+function cbMadRendre() {
+  const box = document.getElementById('cb-mad-jours'); if(!box) return;
+  const j = window._cbMadJours;
+  box.innerHTML = j.map(function(x, i){ return madLigneJour(x, i, j.length, 'cb'); }).join('');
+  const add = document.getElementById('cb-mad-ajouter'); if(add) add.style.display = j.length >= MAD_JOURS_MAX ? 'none' : '';
+}
+window.cbMadChamp = function(i, k, v) {
+  const x = window._cbMadJours[i]; if(!x) return;
+  if(k === 'h') x.h = madHeures(parseInt(v, 10)) || MAD_H_MIN; else x[k] = String(v || '');
+  cbMadMaj();
+};
+window.cbMadAjouter = function() {
+  const j = window._cbMadJours; if(j.length >= MAD_JOURS_MAX) return;
+  const der = j[j.length - 1] || cbMadJourDefaut();
+  j.push({ d: madJourSuivant(der.d), t: der.t || '09:00', h: der.h || MAD_H_MIN });
+  cbMadRendre(); cbMadMaj();
+};
+window.cbMadRetirer = function(i) {
+  const j = window._cbMadJours; if(j.length <= 1) return;
+  j.splice(i, 1); cbMadRendre(); cbMadMaj();
+};
+
+// Cartes véhicule : tarif à l'heure ; total = heures × tarif de la gamme choisie.
+async function cbMadMaj() {
+  await madTarifsCharger();
+  if(!cbMadActif()) return;
+  const gc = !!(SESSION && SESSION.isGClient);
+  CB_GAMMES.forEach(function(v){
+    const el = document.getElementById('veh-' + v + '-prix');
+    if(el && !gc) { const tx = madTx(v); el.textContent = tx > 0 ? madEuros(tx) + '/h' : '—'; }
+  });
+  const dispo = {};
+  CB_GAMMES_OPTION.forEach(function(v){ dispo[v] = cbGammeAutorisee(v) && (gc || madTx(v) > 0); });
+  try { cbGammesAfficher(dispo); } catch(e) {}
+  if(CB_GAMMES_OPTION.includes(cbCurrentVeh) && !dispo[cbCurrentVeh]) {
+    cbCurrentVeh = 'berline'; const hv = document.getElementById('cb-veh'); if(hv) hv.value = 'berline';
+    try { cbMarquerVeh(); } catch(e) {}
+  }
+  const jours = cbMadJours(), hTot = jours.reduce(function(s, x){ return s + x.h; }, 0), tx = madTx(cbCurrentVeh);
+  cbCurrentPrix = (!gc && tx > 0) ? Math.round(hTot * tx * 100) / 100 : 0;
+  const tot = document.getElementById('cb-mad-total');
+  if(tot) {
+    const nb = jours.length;
+    let s = nb + ' jour' + (nb > 1 ? 's' : '') + ' · ' + hTot + ' h';
+    if(!gc) s += tx > 0 ? ' · <strong style="color:var(--gold)">' + madEuros(cbCurrentPrix) + '</strong>' : ' · <span style="color:#b42318">tarif à l\'heure pas encore disponible pour ce véhicule</span>';
+    tot.innerHTML = nb ? s : '';
+  }
+}
+window.cbMadMaj = cbMadMaj;
+
+// Étape 1 → 2 : tout doit être correct avant d'aller plus loin.
+function cbMadVerifier() {
+  const dep = (document.getElementById('cb-dep')?.value || '').trim();
+  if(!dep) { showToast('Saisissez l\'adresse de prise en charge', true); return false; }
+  const err = madControle(window._cbMadJours);
+  if(err) { showToast(err, true); return false; }
+  const now = new Date(); now.setMinutes(now.getMinutes() - now.getTimezoneOffset()); const nowS = now.toISOString().slice(0, 16);
+  for(const j of cbMadJours()) {
+    if(j.dt < nowS) { showToast('Le ' + madDateTexte(j.dt) + ' est déjà passé', true); return false; }
+    if(resaTropTot(cbCurrentVeh, j.dt, false)) { showToast(resaMessage(cbCurrentVeh, true), true); return false; }
+  }
+  if(!(SESSION && SESSION.isGClient) && !(madTx(cbCurrentVeh) > 0)) { showToast('La mise à disposition n\'est pas encore disponible pour ce véhicule. Choisissez un autre véhicule ou contactez-nous.', true); return false; }
+  return true;
+}
+window.cbMadVerifier = cbMadVerifier;
+
+// Étape 2 : récapitulatif des jours, pas de champ date unique, pas de « chauffeur immédiatement » ; plusieurs
+// jours = paiement à bord ou en compte (le paiement par carte en ligne vaut pour une seule course).
+function cbMadEtape2() {
+  const mad = cbMadActif();
+  const dtEl = document.getElementById('cb-dt'), dtFld = dtEl && dtEl.closest('.fld');
+  if(dtFld) dtFld.style.display = mad ? 'none' : '';
+  let rec = document.getElementById('cb-mad-recap');
+  const note = document.getElementById('cb-mad-carte-note');
+  if(!mad) { if(rec) rec.style.display = 'none'; if(note) note.style.display = 'none'; return; }
+  const jours = cbMadJours(), nb = jours.length, hTot = jours.reduce(function(s, x){ return s + x.h; }, 0);
+  const gc = !!(SESSION && SESSION.isGClient), tx = madTx(cbCurrentVeh);
+  if(dtEl && jours[0]) { dtEl.removeAttribute('min'); dtEl.value = jours[0].dt; }
+  const imm = document.getElementById('cb-immediate');
+  if(imm) { imm.checked = false; const w = imm.closest('.fld'); if(w) w.style.display = 'none'; }
+  window._cbImmPossible = false;
+  const ra = document.getElementById('cb-recap-arr');
+  if(ra) ra.textContent = '⏱️ Mise à disposition · ' + nb + ' jour' + (nb > 1 ? 's' : '') + ' · ' + hTot + ' h';
+  if(!rec && dtFld && dtFld.parentNode) {
+    rec = document.createElement('div'); rec.id = 'cb-mad-recap'; rec.className = 'mad-recap';
+    const avant = dtFld.parentNode.classList && /fg/.test(dtFld.parentNode.className) ? dtFld.parentNode : dtFld;
+    avant.parentNode.insertBefore(rec, avant);
+  }
+  if(rec) {
+    rec.style.display = 'block';
+    rec.innerHTML = '<b>Vos jours de mise à disposition</b>' + jours.map(function(j, i){
+      return '<div>Jour ' + (i + 1) + ' — ' + madEsc(madDateTexte(j.dt)) + ' · ' + j.h + ' h' + ((!gc && tx > 0) ? ' · ' + madEsc(madEuros(j.h * tx)) : '') + '</div>';
+    }).join('');
+  }
+  const pmCarte = document.getElementById('cb-pm-carte');
+  let n2 = note;
+  if(nb > 1 && pmCarte) {
+    pmCarte.style.display = 'none';
+    const mp = document.getElementById('cb-mode-paiement');
+    if(mp && (mp.value === 'carte' || mp.value === 'paypal')) { try { cbSelectPaiement('onboard'); } catch(e) {} }
+    if(!n2 && pmCarte.parentNode) {
+      n2 = document.createElement('div'); n2.id = 'cb-mad-carte-note'; n2.className = 'mad-note';
+      n2.textContent = 'Plusieurs jours : paiement à bord du véhicule. Le paiement par carte en ligne est possible pour une mise à disposition d\'un seul jour.';
+      pmCarte.parentNode.appendChild(n2);
+    }
+    if(n2) n2.style.display = (typeof cbEstParticulier === 'function' && cbEstParticulier()) ? 'block' : 'none';
+  } else if(n2) n2.style.display = 'none';
+}
+window.cbMadEtape2 = cbMadEtape2;
+
+// Envoi : un transfert par jour. o = { base, gclient, jours, dep, vehTarif, tok, modePaiement, enLigne, isParticulier }
+async function cbMadEnvoyer(o) {
+  const jours = o.jours, n = jours.length, groupe = madGroupeId(), veh = o.vehTarif || 'berline';
+  const tx = madTx(veh), txCh = madTxCh(veh), _e = (typeof E === 'function') ? E : madEsc;
+  let pct = null;
+  if(!o.gclient && !o.isParticulier) {
+    try {
+      const nm = SESSION.societe || SESSION.name;
+      let g = clientGrids[nm];
+      if(!g) { try { await getClientGridPrice(nm, 'R', 'berline', 1); } catch(e) {} g = clientGrids[nm]; }
+      pct = cbCommissionPct(g || null);
+    } catch(e) { pct = null; }
+  }
+  const promo = window._cbPromo || null;
+  const ids = []; let code = 0, prixJ1 = 0;
+  for(let i = 0; i < n; i++) {
+    const j = jours[i], b = Object.assign({}, o.base);
+    b.type = 'mad'; b.datetime = j.dt; b.depart = String(o.dep).slice(0, 200); b.lieu = String(o.dep).slice(0, 200); b.arrivee = '';
+    b.duree = j.h + 'h'; b.dureeH = j.h; b.madGroupe = groupe; b.madJour = i + 1; b.madNbJours = n;
+    delete b.dropLat; delete b.dropLng; delete b.etapes; delete b.marge;
+    b.notes = ('⏱️ Mise à disposition ' + j.h + ' h' + (n > 1 ? ' — jour ' + (i + 1) + '/' + n : '') + (b.notes ? '\n' + b.notes : '')).slice(0, 560);
+    if(!o.gclient) {
+      const brut = Math.round(j.h * tx * 100) / 100;
+      let rem = 0;
+      if(promo && brut > 0 && (promo.type === 'pct' || i === 0)) rem = Math.round(cbPromoDiscount(brut));
+      const prix = Math.max(0, Math.round((brut - rem) * 100) / 100);
+      let pch = 0;
+      if(pct != null && prix > 0) pch = cbPrixApresCommission(prix, pct);
+      else if(txCh > 0) pch = Math.round(j.h * txCh * 100) / 100;
+      else if(prix > 0) pch = Math.round(prix * 0.7);
+      b.prix = prix || null; b.prixBrut = rem > 0 ? brut : null; b.remisePromo = rem || null; b.prixChauffeur = pch || null;
+      if(n > 1 && b.paiement_statut === 'en_attente') { b.paiement_statut = ''; b.mode_paiement = 'onboard'; }
+      if(b.mode_paiement === 'onboard') { b.payMode = 'direct'; if(prix > 0 && pch > 0) b.marge = Math.max(0, Math.round((prix - pch) * 100) / 100); }
+      try { if(typeof clJetonSuivi === 'function') b.suiviToken = clJetonSuivi(); } catch(e) {}
+      if(i === 0) prixJ1 = prix;
+    }
+    Object.keys(b).forEach(function(k){ if(b[k] === null || b[k] === undefined) delete b[k]; });
+    let r = null, d = null;
+    try {
+      r = await fetch(`${FB_URL}/courses.json${authParam(o.tok)}`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(b) });
+      if(!r.ok && !o.gclient && SESSION.isPartenaire && (r.status === 401 || r.status === 403)) {
+        r = await fetch(`${FB_URL}/courses.json${authParam(o.tok)}`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(Object.assign({}, b, { source:'client', viaPartenaire:true })) });
+      }
+      try { d = await r.json(); } catch(e) {}
+    } catch(e) {}
+    if(!r || !r.ok || !d || !d.name) { code = (r && r.status) || 0; break; }
+    ids.push(d.name);
+  }
+  const qui = o.gclient ? (SESSION.socNom || 'votre transporteur') : 'MOBILEA';
+  if(!ids.length) {
+    showToast('❌ La demande n\'a pas pu être envoyée (code R' + code + '). Réessayez ou contactez ' + qui + '.', true);
+    try { openMo('client-booking'); } catch(e) {}
+    return;
+  }
+  try { await loadAll(); } catch(e) {}
+  const incomplet = ids.length < n;
+  if(incomplet) showToast('⚠️ ' + ids.length + ' jour(s) sur ' + n + ' enregistré(s) ; les autres n\'ont pas pu être envoyés (code R' + code + '). Contactez ' + qui + '.', true);
+  if(o.gclient) { if(!incomplet) showToast('✓ Demande de mise à disposition envoyée à ' + qui + ' — vous serez prévenu dès qu\'un chauffeur est attribué'); return; }
+  const resume = o.dep + ' — ' + ids.length + ' jour' + (ids.length > 1 ? 's' : '') + ' à partir du ' + fdt(jours[0].dt);
+  const apres = async function() {
+    try { await notifierStaff('🆕 Nouvelle mise à disposition', `${_e(SESSION.societe || SESSION.name)} — ${resume}`, 'https://app.mobilea-app.com/#dispatch'); } catch(e) {}
+    if(!incomplet) showToast('✓ Demande de mise à disposition reçue — un dispatcher va vous attribuer un chauffeur');
+  };
+  if(o.enLigne && n === 1 && ids[0] && prixJ1 > 0 && typeof openStripePayment === 'function') {
+    openStripePayment({ courseId: ids[0], clientName: SESSION.societe || SESSION.name || 'Client', amount: prixJ1,
+      desc: 'Mise à disposition ' + jours[0].h + ' h — ' + o.dep, preferPaypal: o.modePaiement === 'paypal', onPaid: apres });
+  } else {
+    await apres();
+  }
+}
+window.cbMadEnvoyer = cbMadEnvoyer;
