@@ -1733,6 +1733,7 @@ window.openClientBooking = function() {  // Reset étape 1
   // tout de suite (pas de prix pour lui).
   try { cbGammesAfficher((SESSION && SESSION.isGClient) ? { eco:true, classes:true, limousine:true } : {}); } catch(e){}
   try { resaDelaisCharger(); } catch(e){}     // délais de réservation réglés par l'admin
+  try { window._cbMadJours = []; cbChoisirMode('transfert', true); } catch(e) {}     // c50
   cbCurrentPrix = 0; cbCurrentDist = 0; cbCurrentVeh = 'berline';
   cbSelectVeh('berline');
   // Afficher étape 1
