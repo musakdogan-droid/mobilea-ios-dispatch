@@ -61,26 +61,10 @@ function renderConvList() {
       contacts.push({id:'dsp_'+d._id, name:d.nom||d.user, role:'Dispatch', icon:'📋', locked:false});
     });
 
-    // 2. Chauffeur — seulement si course active (acceptee/en_route/sur_place/onboard) avec ce client
-    const ACTIVE_STATUTS = ['acceptee','en_route','sur_place','onboard'];
-    const clientSociete = SESSION.societe || SESSION.name;
-    const activeCourses = (D.courses||[]).filter(c=>
-      ACTIVE_STATUTS.includes(c.statut) &&
-      (c.client===clientSociete || c.clientUid===SESSION.uid || c.clientEmail===SESSION.email)
-    );
-    activeCourses.forEach(course=>{
-      const chauffeur = D.chauffeurs.find(ch=>ch.prenom+' '+ch.nom===course.chauffeur || ch._id===course.chauffeurId);
-      if(chauffeur) {
-        const exists = contacts.find(c=>c.id==='drv_'+chauffeur._id);
-        if(!exists) contacts.push({
-          id: 'drv_'+chauffeur._id,
-          name: chauffeur.prenom+(chauffeur.nom?' '+chauffeur.nom:''),
-          role: 'Chauffeur',
-          icon: '🚗',
-          locked: false,
-          courseRef: course.ref||course._id,
-        });
-      }
+    // 2. Chauffeur — c48 : un fil PAR TRANSFERT, dès que le chauffeur a accepté, jusqu'à la fin du transfert.
+    (D.courses||[]).forEach(course=>{
+      if(!course || !course._id || MSG_CRS_ACTIFS.indexOf(course.statut) < 0 || !(course.chauffeur || course.chauffeurUid || course.chauffeurId)) return;
+      contacts.push({ id: 'crs_'+course._id, name: msgNomFilTransfert(course, 'client'), role: 'Chauffeur', icon: '🚗', locked: false, courseRef: course.ref||course._id, toujours: true });
     });
   } else if(SESSION.role === 'chauffeur') {
     // CHAUFFEUR — un seul interlocuteur : le support MOBILEA. Canal basé sur son
@@ -90,6 +74,11 @@ function renderConvList() {
     contacts = [
       {id:'support_drv_'+drvId, name:'MOBILEA Support', role:'Support', icon:'🏢', locked:false},
     ];
+    // c48 : le client de chacun de ses transferts acceptés en cours (fil crs_<id>).
+    (D.courses||[]).forEach(course=>{
+      if(!course || !course._id || MSG_CRS_ACTIFS.indexOf(course.statut) < 0 || !msgEstMaCourse(course)) return;
+      contacts.push({ id: 'crs_'+course._id, name: msgNomFilTransfert(course, 'chauffeur'), role: 'Client', icon: '👤', locked: false, courseRef: course.ref||course._id, toujours: true });
+    });
   } else {
     // ADMIN/DISPATCH — tous les contacts + canaux support (clients & chauffeurs)
     contacts = [
@@ -142,6 +131,7 @@ function renderConvList() {
   const _aDesNonLus = (c) => !!(_IDX.get(c.id) && _IDX.get(c.id).unread > 0);
   const _estFilChauffeur = (c) => c.role==='Chauffeur' || (c.id||'').startsWith('support_drv_');
   const _visibleParDefaut = (c) => {
+    if(c.toujours) return true;                      // c48 : fil d'un transfert en cours, même sans message
     if(!_aDesMessages(c)) return false;              // jamais les fils vides
     // Le masquage des fils chauffeurs lus ne concerne QUE l'admin/dispatch
     // (côté chauffeur, son fil support est son unique canal, on le garde).
@@ -266,18 +256,21 @@ window.openConv = async function(convId, name, role) {
   // Vérifier si le client peut encore écrire à ce chauffeur
   let canWrite = true;
   let lockedMsg = '';
-  if(SESSION.role === 'client' && convId.startsWith('drv_')) {
-    const ACTIVE_STATUTS = ['acceptee','en_route','sur_place','onboard'];
-    const clientSociete = SESSION.societe || SESSION.name;
-    const activeCourse = (D.courses||[]).find(c=>
-      ACTIVE_STATUTS.includes(c.statut) &&
-      (c.client===clientSociete || c.clientUid===SESSION.uid || c.clientEmail===SESSION.email) &&
-      (D.chauffeurs||[]).find(ch=>'drv_'+ch._id===convId && (ch.prenom+' '+ch.nom===c.chauffeur||ch._id===c.chauffeurId))
-    );
-    if(!activeCourse) {
+  // c48 : fil du transfert (crs_<id>) : ouvert dès que le chauffeur a accepté, fermé à la fin du transfert.
+  if(convId.startsWith('crs_')) {
+    try { if(typeof msgVerifierFils === 'function') msgVerifierFils(); } catch(e){}
+    const _crs = (D.courses||[]).find(c => c && c._id === convId.slice(4));
+    const _st = _crs ? _crs.statut : '';
+    if(MSG_CRS_ACTIFS.indexOf(_st) < 0) {
       canWrite = false;
-      lockedMsg = '🔒 La messagerie avec ce chauffeur est disponible uniquement pendant la course.';
+      if(['nouvelle','en_attente','attribuee','offre_ouverte','offre_prioritaire','offre_en_cours','a_confirmer'].indexOf(_st) >= 0)
+        lockedMsg = SESSION.role === 'chauffeur' ? '🔒 Acceptez le transfert pour pouvoir écrire au client.' : '🔒 Vous pourrez écrire à votre chauffeur dès qu\'il aura accepté votre transfert.';
+      else
+        lockedMsg = SESSION.role === 'chauffeur' ? '✔ Transfert terminé : la messagerie avec le client est fermée.' : '✔ Transfert terminé : la messagerie avec le chauffeur est fermée. Pour toute question, écrivez au Support.';
     }
+  } else if(SESSION.role === 'client' && convId.startsWith('drv_')) {
+    canWrite = false;
+    lockedMsg = '🔒 Ancienne conversation fermée. Pour écrire à votre chauffeur, ouvrez votre transfert en cours et appuyez sur 💬.';
   }
 
   // Header
@@ -379,7 +372,10 @@ async function loadMessages(convId) {
   const box = document.getElementById('chat-messages');
   if(!box) return;
   if(!msgs.length){
-    box.innerHTML='<div style="text-align:center;color:var(--muted);font-size:12px;margin-top:40px"><i class="fas fa-comments" style="font-size:32px;display:block;margin-bottom:10px;opacity:0.3"></i>Début de la conversation</div>';
+    const _accueil = String(convId).indexOf('crs_') === 0
+      ? (SESSION.role === 'chauffeur' ? 'Écrivez ici au client de ce transfert. Il reçoit votre message dans son application.' : 'Écrivez ici à votre chauffeur. Il reçoit votre message dans son application.')
+      : 'Début de la conversation';
+    box.innerHTML='<div style="text-align:center;color:var(--muted);font-size:12px;margin-top:40px;padding:0 20px;line-height:1.5"><i class="fas fa-comments" style="font-size:32px;display:block;margin-bottom:10px;opacity:0.3"></i>'+E(_accueil)+'</div>';
     _convLastMsgIds = '';
     return;
   }
@@ -468,6 +464,15 @@ async function loadMessages(convId) {
 }
 
 function _capitalizeFirst(s){ return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
+// c48 : nom d'un fil de transfert — côté client « Votre chauffeur · 14:30 », côté chauffeur « Passager · 14:30 ».
+function msgNomFilTransfert(c, cote) {
+  let h = '';
+  try { if(c.datetime) { const s = String(c.datetime); h = s.slice(8,10) + '/' + s.slice(5,7) + ' ' + s.slice(11,16); } } catch(e) {}
+  let qui;
+  if(cote === 'chauffeur') { try { qui = (typeof nomPassagerChauffeur === 'function' && nomPassagerChauffeur(c)) || ''; } catch(e) { qui = ''; } qui = qui || c.passager || c.client || 'Client'; }
+  else qui = (c.statut === 'acceptee' || !c.chauffeur) ? 'Votre chauffeur' : String(c.chauffeur).split(' ')[0];
+  return String(qui).slice(0, 40) + (h.trim() ? ' · ' + h : '');
+}
 
 // ★ OPTI : avec le listener Firebase actif (startMessagesListener), les
 // nouveaux messages arrivent AUTOMATIQUEMENT via .on('value') — pas besoin de
@@ -586,7 +591,7 @@ window.sendMsg = async function() {
     // 3) Si c'est un non-staff qui écrit → notifier aussi le tag staff (dispatch
     // + admin), pour que quelqu'un prenne la main même si le destinataire
     // précis n'est pas en ligne.
-    if (SESSION.role !== 'admin' && SESSION.role !== 'dispatch') {
+    if (SESSION.role !== 'admin' && SESSION.role !== 'dispatch' && (!convId.startsWith('crs_') || estUrgent)) {   // c48 : client <-> chauffeur : pas d'alerte au bureau, sauf urgence
       await sendPushNotification(titreBase, corps, null, null, { key:'role', value:'staff' });
       if (estUrgent) { try { await addLog(`🚨 Message urgent de ${E(qui)} : « ${apercu} »`); } catch(e){} }
     }
@@ -622,6 +627,22 @@ function _getMyMsgExtId() {
 function _getMsgRecipientExtIds(convId) {
   if (!convId) return [];
   const out = [];
+
+  // c48 : fil d'un transfert (crs_<id>) : le client écrit -> le chauffeur ; le chauffeur écrit -> le client.
+  let mc = convId.match(/^crs_(.+)$/);
+  if (mc && mc[1]) {
+    const myId = _getMyMsgExtId();
+    if (SESSION && SESSION.role === 'chauffeur') {
+      const dernierCli = [...(D.messages || [])].reverse().find(mm => mm.conv === convId && mm.fromExtId && mm.fromRole !== 'chauffeur' && mm.fromRole !== 'admin' && mm.fromRole !== 'dispatch');
+      if (dernierCli && dernierCli.fromExtId !== myId) out.push(dernierCli.fromExtId);
+    } else {
+      const crs = (D.courses || []).find(c => c && c._id === mc[1]);
+      let cible = crs && crs.chauffeurId;
+      if (!cible) { const dernierCh = [...(D.messages || [])].reverse().find(mm => mm.conv === convId && mm.fromRole === 'chauffeur' && mm.fromExtId); cible = dernierCh && dernierCh.fromExtId; }
+      if (cible && cible !== myId) out.push(cible);
+    }
+    return out;
+  }
 
   // Fil chauffeur (support ou direct)
   let m = convId.match(/^(?:support_drv_|drv_)(.+)$/);
