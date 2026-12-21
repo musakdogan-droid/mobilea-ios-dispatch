@@ -809,8 +809,8 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
         <div id="pane-dispatch">
           <div style="font-family:'Inter',sans-serif;font-size:17px;font-weight:700;margin-bottom:4px">Connexion Dispatch</div>
           <div style="font-size:12px;color:var(--muted);margin-bottom:20px">Accès dispatch</div>
-          <div class="fld"><label>Identifiant</label><input type="text" id="d-user" placeholder="dispatch01" maxlength="200"></div>
-          <div class="fld"><label>Mot de passe</label><input type="password" id="d-pass" placeholder="••••••••" onkeydown="if(event.key==='Enter')doDispatchLogin()" maxlength="128"></div>
+          <div class="fld"><label>Identifiant</label><input type="text" id="d-user" placeholder="dispatch01" autocomplete="username" maxlength="200"></div>
+          <div class="fld"><label>Mot de passe</label><input type="password" id="d-pass" placeholder="••••••••" autocomplete="current-password" onkeydown="if(event.key==='Enter')doDispatchLogin()" maxlength="128"></div>
           <button class="btn-login" onclick="doDispatchLogin()">Se connecter →</button>
           <div class="lerr" id="d-err"></div>
         </div>
