@@ -538,3 +538,52 @@ setTimeout(function gpsPurgeDemarrer(){
   } catch(e) {}
   setTimeout(gpsPurgeDemarrer, 60000);
 }, 30000);
+
+// ── c49 (21/12/2026) : boutons RGPD de la page Paramètres ─────────────────────
+// « Télécharger mes données » et « Supprimer mon compte » appelaient des fonctions qui n'existaient pas
+// (rien ne se passait, erreur « rgpdExportMesDonnees is not defined »).
+window.rgpdExportMesDonnees = async function() {
+  try {
+    var s = (typeof SESSION !== 'undefined' && SESSION) || {};
+    var profil = {};
+    ['role','name','email','societe','socNom','chauffeurId','clientUser','isPartenaire','gerant'].forEach(function(k){ if (s[k] !== undefined && s[k] !== null && typeof s[k] !== 'object') profil[k] = s[k]; });
+    var uid = s.uid || '';
+    var mesCourses = [];
+    if (s.role === 'chauffeur' || s.role === 'client') {
+      mesCourses = (D.courses || []).filter(function(c){
+        if (!c) return false;
+        if (s.role === 'chauffeur') return (s.chauffeurId && c.chauffeurId === s.chauffeurId) || (s.name && c.chauffeur === s.name);
+        return (uid && c.createdByUid === uid) || (s.clientUser && c.clientUser === s.clientUser) || (s.gcle && c.gClient === s.gcle) || (s.isPartenaire && s.societe && c.client === s.societe);
+      }).map(function(c){ var o = {}; ['_id','ref','datetime','depart','lieu','arrivee','statut','client','passager','pax','vehicule','prix','chauffeur','createdAt'].forEach(function(k){ if (c[k] !== undefined) o[k] = c[k]; }); return o; });
+    }
+    var maFiche = null;
+    if (s.role === 'chauffeur' && s.chauffeurId) {
+      var f = (D.chauffeurs || []).find(function(x){ return x._id === s.chauffeurId; });
+      if (f) { maFiche = {}; ['prenom','nom','tel','email','soc_nom','vehicule','immat','langues'].forEach(function(k){ if (f[k] !== undefined) maFiche[k] = f[k]; }); }
+    }
+    var mesMessages = (D.messages || []).filter(function(m){ return m && m.from && (m.from === uid || m.from === s.name); })
+      .map(function(m){ return { at: m.at, conversation: m.conv, texte: m.text }; });
+    var donnees = { exporteLe: new Date().toISOString(), application: 'MOBILEA', profil: profil, fiche: maFiche, transferts: mesCourses, messagesEnvoyes: mesMessages };
+    var nom = 'mes-donnees-mobilea-' + new Date().toISOString().slice(0,10) + '.json';
+    var txt = JSON.stringify(donnees, null, 2);
+    if (typeof gEstNatif === 'function' && gEstNatif() && typeof gExporterFichier === 'function') { await gExporterFichier(nom, txt, 'application/json'); return; }
+    var url = URL.createObjectURL(new Blob([txt], { type: 'application/json;charset=utf-8' }));
+    var a = document.createElement('a'); a.href = url; a.download = nom; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function(){ try { URL.revokeObjectURL(url); } catch(e){} }, 5000);
+    showToast('✓ Vos données ont été téléchargées');
+  } catch(e) { showToast('Téléchargement impossible : ' + ((e && e.message) || e), true); }
+};
+window.rgpdDemandeSuppressionCompte = async function() {
+  var s = (typeof SESSION !== 'undefined' && SESSION) || {};
+  // Client : parcours complet déjà existant (vraie suppression pour Black Limousine et les particuliers).
+  if (s.role === 'client' && typeof window.clOuvrirSuppressionCompte === 'function') { window.clOuvrirSuppressionCompte(); return; }
+  if (!confirm('Demander la suppression de votre compte MOBILEA ?\n\nL\'équipe traitera votre demande et vous confirmera la suppression par e-mail.')) return;
+  var uid = ''; try { uid = (window.fbAuth && window.fbAuth.currentUser && window.fbAuth.currentUser.uid) || ''; } catch(e) {}
+  if (!uid) { showToast('Session expirée : reconnectez-vous puis réessayez.', true); return; }
+  try {
+    var cle = await fbPush('rgpd_suppression_requests', { uid: uid, statut: 'en_attente', createdAt: new Date().toISOString(), nom: String(s.name || '').slice(0, 200), email: String(s.email || '').slice(0, 200), role: String(s.role || '').slice(0, 30), motif: 'Demande depuis Paramètres' });
+    if (!cle) throw new Error('refus du serveur');
+    try { await sendPushNotification('🗑️ Demande de suppression de compte', (s.name || 'Un utilisateur') + ' demande la suppression de son compte', null, null, { key: 'role', value: 'staff' }); } catch(e) {}
+    showToast('✓ Demande envoyée — l\'équipe vous confirmera la suppression par e-mail');
+  } catch(e) { showToast('Demande non envoyée — réessayez ou écrivez au Support', true); }
+};
