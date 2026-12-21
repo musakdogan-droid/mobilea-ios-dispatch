@@ -785,7 +785,7 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
       <div class="brand">MOBILEA</div>
       <div class="sub">by MOBILEA — Système VTC Pro</div>
     <div id="rgpd-login-footer" style="text-align:center;font-size:10px;color:var(--muted);margin-top:16px;line-height:1.5">
-      En vous connectant, vous acceptez notre <a href="/privacy.html" target="_blank" style="color:var(--gold);text-decoration:underline">politique de confidentialité</a>.<br>
+      En vous connectant, vous acceptez notre <a href="/confidentialite.html" onclick="mobileaOuvrirConfidentialite();return false;" target="_blank" style="color:var(--gold);text-decoration:underline">politique de confidentialité</a>.<br>
       Données hébergées en Europe · Conforme RGPD · contact@mobilea.fr
     </div>
     </div>
@@ -1657,7 +1657,7 @@ body[data-driver-skin="premium"] .bdg{ border-radius:999px; font-weight:700; }
                 <button class="btn btn-s btn-sm" onclick="rgpdExportMesDonnees()" style="flex:1;min-width:160px"><i class="fas fa-download"></i> Télécharger mes données</button>
                 <button class="btn btn-d btn-sm" onclick="rgpdDemandeSuppressionCompte()" style="flex:1;min-width:160px"><i class="fas fa-user-slash"></i> Supprimer mon compte</button>
               </div>
-              <div style="font-size:10px;color:var(--muted2);line-height:1.5"><a href="/privacy.html" target="_blank" style="color:var(--gold);text-decoration:underline">Politique de confidentialité</a> · Pour toute question : contact@mobilea.fr</div>
+              <div style="font-size:10px;color:var(--muted2);line-height:1.5"><a href="/confidentialite.html" onclick="mobileaOuvrirConfidentialite();return false;" target="_blank" style="color:var(--gold);text-decoration:underline">Politique de confidentialité</a> · Pour toute question : contact@mobilea.fr</div>
             </div>
             <div style="margin-bottom:18px">
               <div style="font-family:'Inter',sans-serif;font-size:14px;font-weight:700;margin-bottom:10px">Mot de passe admin</div>
@@ -3952,6 +3952,8 @@ window.openMo = function(n) {
 function attachPlaces(id) {
   const el = document.getElementById(id);
   if(!el || el.dataset.placesReady) return;
+  // c49 : Google Maps pas (encore) chargé → on laisse un simple champ texte, sans plantage.
+  if(typeof google === 'undefined' || !google.maps || !google.maps.places) return;
 
   // Vérifier que l'élément est bien dans le DOM et visible
   if(!document.contains(el)) return;
