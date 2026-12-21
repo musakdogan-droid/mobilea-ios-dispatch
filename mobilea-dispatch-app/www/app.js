@@ -429,6 +429,45 @@ document.addEventListener('visibilitychange', function(){ try { if (document.vis
 window.addEventListener('storage', function(e){
   try { if (e && e.key === ADMIN_KEY && e.newValue === null && SESSION && SESSION.role && !window._sessionExpire) { window._sessionExpire = true; SESSION = { role:null, name:null, uid:null }; location.reload(); } } catch (x) {}
 });
+// c46 (21/12/2026) : ne jamais recharger la page pendant une saisie.
+// Une nouvelle version de l'application (ou une session à refaire) rechargeait la page
+// au premier lancement, en effaçant l'e-mail et le mot de passe en cours de saisie.
+// Désormais, si l'utilisateur tape (ou a commencé à remplir la connexion), le rechargement
+// attend que l'application passe en arrière-plan ; la nouvelle version s'applique au retour.
+function saisieEnCours() {
+  try {
+    const a = document.activeElement;
+    if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT') && a.type !== 'button' && a.type !== 'submit') return true;
+    const lg = document.getElementById('login');
+    if (lg && getComputedStyle(lg).display !== 'none') {
+      const ch = lg.querySelectorAll('input');
+      for (let i = 0; i < ch.length; i++) { if (ch[i].type !== 'checkbox' && ch[i].type !== 'radio' && ch[i].type !== 'hidden' && ch[i].value) return true; }
+    }
+  } catch (e) {}
+  return false;
+}
+function rechargerSansCouperSaisie() {
+  if (!saisieEnCours()) { location.reload(); return; }
+  if (window._rechargeDiffere) return;
+  window._rechargeDiffere = true;
+  document.addEventListener('visibilitychange', function () { try { if (document.visibilityState === 'hidden') location.reload(); } catch (e) {} });
+}
+window.saisieEnCours = saisieEnCours;
+window.rechargerSansCouperSaisie = rechargerSansCouperSaisie;
+// L'e-mail tapé dans un écran de connexion est gardé sur l'appareil (jamais le mot de passe).
+(function () {
+  const IDS = ['chl-email', 'd-user', 'cl-login-email'];
+  function brancherEmails() {
+    IDS.forEach(function (id) {
+      const el = document.getElementById(id); if (!el || el._emailGarde) return;
+      el._emailGarde = true;
+      try { const v = localStorage.getItem('mobilea_saisie_' + id); if (v && !el.value) el.value = v; } catch (e) {}
+      el.addEventListener('input', function () { try { const v = String(el.value || '').trim().slice(0, 200); if (v) localStorage.setItem('mobilea_saisie_' + id, v); else localStorage.removeItem('mobilea_saisie_' + id); } catch (e) {} });
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', brancherEmails); else brancherEmails();
+})();
+
 let SESSION = null;
 let D = { courses:[], chauffeurs:[], clients:[], tarifs:[], vehicules:[], logs:[], dispatch_accounts:[], client_accounts:[], messages:[], factures_chauffeurs:[] };
 
@@ -464,7 +503,7 @@ async function getAuthToken(forceRefresh) {
       try {
         localStorage.removeItem(ADMIN_KEY);
         if(typeof showToast === 'function') showToast('Session expirée — veuillez vous reconnecter', true);
-        if(!window._mdpActif) setTimeout(function(){ location.reload(); }, 1500);
+        if(!window._mdpActif) setTimeout(function(){ rechargerSansCouperSaisie(); }, 1500);
       } catch(e) {}
     }
   } catch(e) {
@@ -901,7 +940,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-21-c45';
+const APP_JEU = '2026-12-21-c46';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -13909,7 +13948,7 @@ try {
       if(window._mdpActif) return;    // page « mot de passe » ouverte : ne pas la couper
       if(_reloadingForSW) return;
       _reloadingForSW = true;
-      window.location.reload();
+      rechargerSansCouperSaisie();   // c46 : pas pendant une saisie
     });
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('/sw.js', { scope: '/' })
