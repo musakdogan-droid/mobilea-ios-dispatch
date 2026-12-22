@@ -1541,7 +1541,7 @@ window.generateCourseReceipt = function(courseId) {
       <div class="sec-label">Détails du trajet</div>
       <div class="row"><span class="row-label">Date & heure</span><span class="row-val">${dateCourse}</span></div>
       <div class="row"><span class="row-label">Départ</span><span class="row-val">${E(c.depart||c.lieu||'—')}</span></div>
-      <div class="row"><span class="row-label">Arrivée</span><span class="row-val">${E(c.arrivee||c.duree||'—')}</span></div>
+      <div class="row"><span class="row-label">${(c.type==='mad' && !c.arrivee)?'Mise à disposition':'Arrivée'}</span><span class="row-val">${E(c.arrivee||c.duree||'—')}</span></div>
       <div class="row"><span class="row-label">Véhicule</span><span class="row-val">${vehLabel}</span></div>
       <div class="row"><span class="row-label">Passagers</span><span class="row-val">${c.pax||1}</span></div>
       ${c.chauffeur?`<div class="row"><span class="row-label">Chauffeur</span><span class="row-val">${E(c.chauffeur)}</span></div>`:''}
