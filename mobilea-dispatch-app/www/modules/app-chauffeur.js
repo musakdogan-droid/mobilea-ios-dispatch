@@ -1462,7 +1462,7 @@ window.generateDriverPDF = function(courseId) {
       ${trajetLabel(c)?`<div class="row"><div class="lbl">Trajet estimé</div><div class="val">${trajetLabel(c)}</div></div>`:''}
       <div class="row"><div class="lbl">Client</div><div class="val">${E(nomPassagerChauffeur(c))}</div></div>
       <div class="row"><div class="lbl">Départ</div><div class="val">${E(c.depart||c.lieu||'—')}</div></div>
-      <div class="row"><div class="lbl">Arrivée</div><div class="val">${E(c.arrivee||c.duree||'—')}</div></div>
+      <div class="row"><div class="lbl">${(c.type==='mad' && !c.arrivee)?'Mise à disposition':'Arrivée'}</div><div class="val">${E(c.arrivee||c.duree||'—')}</div></div>
       ${c.terminaux?`<div class="row"><div class="lbl">Terminal</div><div class="val">${E(c.terminaux)}</div></div>`:''}
       ${c.vol?`<div class="row"><div class="lbl">N° de vol</div><div class="val">${E(c.vol)}</div></div>`:''}
       <div class="row"><div class="lbl">Passagers</div><div class="val">${c.pax||c.passagers?.length||1}${c.bags||c.bagages?' &bull; '+(c.bags||c.bagages)+' bagage(s)':''}</div></div>
