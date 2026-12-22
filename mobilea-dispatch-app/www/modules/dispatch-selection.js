@@ -581,7 +581,7 @@ window.editCourse = function(id) {
         <div><div style="font-size:10px;color:var(--muted);margin-bottom:3px">DATE / HEURE</div><div style="font-size:13px;font-weight:600">${fdt(c.datetime)}</div></div>
         <div><div style="font-size:10px;color:var(--muted);margin-bottom:3px">CHAUFFEUR</div><div style="font-size:13px;font-weight:600;color:var(--blue)">${E(c.chauffeur||'Non assigné')}</div></div>
         <div><div style="font-size:10px;color:var(--muted);margin-bottom:3px">DÉPART</div><div style="font-size:12px">${E(c.depart||c.lieu||'—')}</div></div>
-        <div><div style="font-size:10px;color:var(--muted);margin-bottom:3px">ARRIVÉE</div><div style="font-size:12px">${E(c.arrivee||c.duree||'—')}</div></div>
+        <div><div style="font-size:10px;color:var(--muted);margin-bottom:3px">${(c.type==='mad' && !c.arrivee)?'DURÉE (MISE À DISPO)':'ARRIVÉE'}</div><div style="font-size:12px">${E(c.arrivee||c.duree||'—')}</div></div>
         <div><div style="font-size:10px;color:var(--muted);margin-bottom:3px">VÉHICULE / TERMINAUX</div><div style="font-size:12px">${vI(c.vehicule)} ${c.terminaux?'• '+E(c.terminaux):''}</div></div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
