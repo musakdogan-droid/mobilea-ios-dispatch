@@ -1186,7 +1186,7 @@ window.viewCourseDetail = function(id) {
       <!-- Départ -->
       ${section('📍', 'DÉPART', E(c.depart||c.lieu||'—'))}
       <!-- Arrivée -->
-      ${section('🏁', 'ARRIVÉE', E(c.arrivee||c.duree||'—'))}
+      ${(c.type==='mad' && !c.arrivee) ? section('⏱️', 'MISE À DISPOSITION — DURÉE', E(c.duree||'—')) : section('🏁', 'ARRIVÉE', E(c.arrivee||c.duree||'—'))}
       <!-- Date / Heure -->
       ${section('🕐', 'DATE & HEURE', dateStr + ' <strong style="color:#000">' + time + '</strong>')}
 
@@ -1258,6 +1258,21 @@ window.viewCourseDetail = function(id) {
 // ─── bloc d'origine : lignes 5845 à 6085 de app.js (version du 14/12/2026, 14 modules) ───
 // ── ÉDITION RAPIDE STYLE GOOGLE AGENDA ──
 // Helpers de l'écran d'édition de course (prix + paiement)
+// c51 : durée d'une mise à disposition dans la fenêtre de modification (crayon).
+window.geMadHeuresDe = function(c) { const n = parseInt((c && (c.dureeH || c.duree)) || 0, 10); return (n >= 3 && n <= 24) ? n : 3; };
+window.geMadOptions = function(sel) { let s = ''; for(let h = 3; h <= 24; h++) s += '<option value="' + h + '"' + (h === sel ? ' selected' : '') + '>' + h + ' h</option>'; return s; };
+window.geMadDuree = function() {
+  const s = document.getElementById('ge-mad-h'); if(!s) return;
+  const avant = parseInt(s.dataset.avant, 10) || 0, h = parseInt(s.value, 10) || 0;
+  if(!avant || !h || avant === h) return;
+  ['ge-prix', 'ge-prix-chauffeur'].forEach(function(id){
+    const el = document.getElementById(id), v = el ? parseFloat(el.value) : NaN;
+    if(el && isFinite(v) && v > 0) el.value = String(Math.round(v / avant * h * 100) / 100);
+  });
+  s.dataset.avant = String(h);
+  try { geMajDiff(); } catch(e) {}
+  const info = document.getElementById('ge-mad-info'); if(info) info.textContent = 'Durée : ' + h + ' h. Prix ajustés au prorata — vérifiez-les avant OK.';
+};
 window.geMajDiff = function() {
   const pc = parseFloat(document.getElementById('ge-prix')?.value)||0;
   const pch = parseFloat(document.getElementById('ge-prix-chauffeur')?.value)||0;
@@ -1310,12 +1325,17 @@ window.editCourseGoogle = function(id) {
           placeholder="Adresse de départ"
           style="width:100%;border:none;outline:none;font-size:20px;font-weight:500;color:#1a1a1a;padding:4px 0" maxlength="200">
       </div>
-      <div style="padding:14px 0;border-bottom:1px solid #f0f0f0">
+      ${c.type==='mad' ? `<div style="padding:14px 0;border-bottom:1px solid #f0f0f0">
+        <label style="display:block;font-size:11px;color:#5f6368;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:4px">⏱️ Mise à disposition — durée</label>
+        <select id="ge-mad-h" data-avant="${geMadHeuresDe(c)}" onchange="geMadDuree()" style="width:100%;border:none;outline:none;font-size:20px;font-weight:500;color:#1a1a1a;padding:4px 0;background:transparent">${geMadOptions(geMadHeuresDe(c))}</select>
+        <div id="ge-mad-info" style="font-size:12px;color:#5f6368;margin-top:6px">Changer la durée ajuste les deux prix au prorata des heures. Vous pouvez les corriger avant OK.</div>
+        <input type="hidden" id="ge-arrivee" value="${(c.arrivee||'').replace(/"/g,'&quot;')}">
+      </div>` : `<div style="padding:14px 0;border-bottom:1px solid #f0f0f0">
         <label style="display:block;font-size:11px;color:#5f6368;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:4px">🏁 Arrivée</label>
         <input type="text" id="ge-arrivee" value="${(c.arrivee||'').replace(/"/g,'&quot;')}"
           placeholder="Adresse d'arrivée"
           style="width:100%;border:none;outline:none;font-size:20px;font-weight:500;color:#1a1a1a;padding:4px 0" maxlength="200">
-      </div>
+      </div>`}
 
       <!-- Date et heure -->
       <div style="display:flex;align-items:center;gap:16px;padding:18px 0;border-bottom:1px solid #f0f0f0">
