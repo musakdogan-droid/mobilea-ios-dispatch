@@ -356,7 +356,11 @@ window.saveCourseGoogle = async function(id) {
     }
   } catch(e){ console.warn('recalc prix auto:', e); }
 
+  // c51 : mise à disposition — durée choisie dans la fenêtre (3 à 24 h)
+  const _madSel = document.getElementById('ge-mad-h'), _madH = _madSel ? parseInt(_madSel.value, 10) : 0;
+  if(_madSel && !(_madH >= 3 && _madH <= 24)) { showToast('Durée de 3 h minimum et 24 h maximum', true); return; }
   const maj = {
+    ...(_madSel ? { duree: _madH + 'h', dureeH: _madH } : {}),
     depart, arrivee, datetime,
     codeFact: code,
     chauffeur,
@@ -383,7 +387,7 @@ window.saveCourseGoogle = async function(id) {
     syncToLogipax(updated, updated.logipaxNumBon ? 'update' : 'insert');
   } catch(e){ console.warn('syncToLogipax:', e); }
   const detail = diffChamps(avant, maj, {
-    depart:'Départ', arrivee:'Arrivée', datetime:'Date/heure', codeFact:'Code facturation',
+    depart:'Départ', arrivee:'Arrivée', duree:'Durée', datetime:'Date/heure', codeFact:'Code facturation',
     chauffeur:'Chauffeur', client:'Client', tel:'Téléphone', vehicule:'Véhicule',
     prix:'Prix client', prixChauffeur:'Prix chauffeur', payMode:'Paiement',
     pax:'Nb passagers', notes:'Notes', statut:'Statut'
