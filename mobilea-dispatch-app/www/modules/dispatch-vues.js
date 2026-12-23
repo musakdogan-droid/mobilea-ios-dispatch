@@ -1108,6 +1108,7 @@ window.viewCourseDetail = function(id) {
         <div style="font-size:11px;font-weight:700;color:#8a8a8a;letter-spacing:0.5px;text-transform:uppercase;margin-bottom:6px">✈️ Vol</div>
         <div style="font-size:17px;color:#1a1a1a;font-weight:700">${E(c.vol)}</div>
         <a href="https://www.flightradar24.com/data/flights/${encodeURIComponent(c.vol.replace(/\s+/g,'').toLowerCase())}" target="_blank" style="display:inline-block;margin-top:10px;background:#0891b2;border-radius:10px;padding:9px 14px;font-size:13px;color:#fff;font-weight:600;text-decoration:none">Suivre en direct →</a>
+        <a href="${volLien2(c.vol)}" target="_blank" rel="noopener" style="display:inline-block;margin-top:10px;margin-left:6px;background:#fff;border:1px solid #0891b2;border-radius:10px;padding:8px 14px;font-size:13px;color:#0e7490;font-weight:600;text-decoration:none">Heure et terminal →</a>
       </div>`;
   }
 
