@@ -643,6 +643,7 @@ window.renderGerantTransferts = async function(){
       +   '<div style="color:var(--muted)">👔 Créé par : <span style="color:var(--white);font-weight:700">'+E((c.donneurOrdre&&c.donneurOrdre.nom)||c.soc_nom||c.createdBy||'—')+'</span></div>'
       +   '<div style="color:var(--muted)">💳 Paiement : <span style="font-weight:700;color:'+(estPaiementABord(c)?'#16a34a':'#2563eb')+'">'+(estPaiementABord(c)?'💵 À bord (encaisse le client)':'🧾 En compte')+'</span></div>'
       +   '<div style="color:var(--muted)">🚕 Chauffeur : '+(c.chauffeur?('<span style="color:#16a34a;font-weight:700">'+E(c.chauffeur)+'</span>'):'<span style="color:#f59e0b;font-weight:700">'+(c.statut==='nouvelle'?'à attribuer':'en attente d\'acceptation')+'</span>')+'</div>'
+      +   (function(){ try { var _s = gaSuiviLigne(c); return _s ? '<div style="color:var(--muted)">⏱️ Suivi : <span style="color:var(--white);font-weight:700">'+E(_s)+'</span></div>' : ''; } catch(e){ return ''; } })()
       + '</div>'
       + contactHtml(c)
       + (gerantAccesTransferts() ? '<button onclick="gaDepuisListe(\''+c._id+'\',\'mod\')" style="margin-top:10px;margin-right:8px;background:#eff6ff;border:1px solid #93c5fd;border-radius:8px;padding:8px 14px;font-size:12px;color:#1d4ed8;font-weight:700;cursor:pointer">✏️ Modifier</button>'
