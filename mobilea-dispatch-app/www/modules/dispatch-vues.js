@@ -845,18 +845,18 @@ function renderAgenda() {
     // \u2605 D\u00e9tection auto couleur de texte (noir ou blanc) selon la luminosit\u00e9 du fond client.
     const txtColor = texteLisible(color);
     const bgContrast = badgeContraste(color);
-    const vehBadge = '<span style="display:inline-block;background:'+bgContrast+';border-radius:5px;padding:2px 8px;font-weight:800;margin-right:6px;font-size:11.5px;color:'+txtColor+';white-space:nowrap">'+vehNom+' \u00b7 '+pax+' pax</span>';
-    const codeFactPart = codeFact ? '<span style="opacity:0.85;color:'+txtColor+'">'+E(codeFact)+'</span>' : '';
+    const vehBadge = '<span class="ag-txt" style="display:inline-block;background:'+bgContrast+';border-radius:5px;padding:2px 8px;font-weight:800;margin-right:6px;font-size:11.5px;color:'+txtColor+';white-space:nowrap">'+vehNom+' \u00b7 '+pax+' pax</span>';
+    const codeFactPart = codeFact ? '<span class="ag-txt" style="opacity:0.85;color:'+txtColor+'">'+E(codeFact)+'</span>' : '';
     return `<div style="position:relative;margin-bottom:8px">
       <input type="checkbox" class="agenda-chk" data-id="${c._id}" onchange="onAgendaChkChange()" onclick="event.stopPropagation()"
         style="position:absolute;left:12px;top:10px;width:28px;height:28px;cursor:pointer;z-index:2;accent-color:${txtColor}">
-      <div onclick="viewCourseDetail('${c._id}')" style="background:${color};border-radius:12px;padding:10px 14px 10px 12px;cursor:pointer;color:${txtColor};position:relative;overflow:hidden;box-shadow:0 2px 6px rgba(0,0,0,0.08)${['annulee','noshow'].includes(c.statut)?';opacity:0.55;filter:saturate(0.4)':''}">
+      <div class="ag-carte" onclick="viewCourseDetail('${c._id}')" style="--ag-txt:${txtColor};background:${color};border-radius:12px;padding:10px 14px 10px 12px;cursor:pointer;color:${txtColor};position:relative;overflow:hidden;box-shadow:0 2px 6px rgba(0,0,0,0.08)${['annulee','noshow'].includes(c.statut)?';opacity:0.55;filter:saturate(0.4)':''}">
         <!-- Ligne 1 : Heure + Depart + Arrivee sur UNE SEULE ligne (ellipsis si trop long).
              Padding-left = 44px pour laisser passer la case a cocher (28px a left:12px),
              +2mm d'espace entre case et heure. Taille 16px gras. -->
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;padding-left:44px;padding-right:50px;min-width:0;min-height:28px">
-          <span style="font-family:'Inter',sans-serif;font-size:16px;font-weight:800;letter-spacing:-0.3px;line-height:1.2;flex-shrink:0;color:${txtColor}">${time}</span>
-          <span style="font-size:16px;font-weight:700;line-height:1.2;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:${txtColor}" title="${E(ligne1)}">${ligne1}</span>
+          <span class="ag-txt" style="font-family:'Inter',sans-serif;font-size:16px;font-weight:800;letter-spacing:-0.3px;line-height:1.2;flex-shrink:0;color:${txtColor}">${time}</span>
+          <span class="ag-txt" style="font-size:16px;font-weight:700;line-height:1.2;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:${txtColor}" title="${E(ligne1)}">${ligne1}</span>
         </div>
         <!-- Ligne 2 (17/12/2026, demande de Mustafa) : véhicule + chauffeur (ou À assigner) + suivi du transfert sur
              UNE SEULE ligne, pour gagner de la place et voir plus de transferts à l'écran. Le badge véhicule reste collé
