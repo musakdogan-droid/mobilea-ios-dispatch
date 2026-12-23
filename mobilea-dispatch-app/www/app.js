@@ -986,7 +986,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-22-c51';
+const APP_JEU = '2026-12-23-c52';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -3816,7 +3816,7 @@ function _doLogoutMaintenant() {
     if(me) fbUpdate('chauffeurs', me._id, {statut:'indisponible', gpsActive:false});
   }
   // Nettoyer la session
-  try { document.body.removeAttribute('data-driver-skin'); } catch(e){}
+  try { document.body.removeAttribute('data-driver-skin'); document.body.removeAttribute('data-nuit'); } catch(e){}
   localStorage.removeItem(ADMIN_KEY);
   viderCacheOffline();
   SESSION = { role:null, name:null, uid:null };
@@ -4462,6 +4462,8 @@ function startApp() {
   } else {
     try { document.body.removeAttribute('data-driver-skin'); } catch(e){}
   }
+  // c52 : thème nuit pour l'admin, le dispatch et les clients (présentation seulement)
+  try { if(['admin','dispatch','client'].includes(SESSION.role)) document.body.setAttribute('data-nuit','1'); else document.body.removeAttribute('data-nuit'); } catch(e){}
   // Suivi des vols : vérification MANUELLE uniquement (bouton dans la fiche course)
   // La vérification automatique est désactivée pour économiser les requêtes API
 }
