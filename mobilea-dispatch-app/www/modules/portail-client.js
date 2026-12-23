@@ -873,7 +873,7 @@ window.clNoterValider = async function(id){
 // ─── bloc d'origine : lignes 18271 à 18277 de app.js (version du 14/12/2026, 14 modules) ───
 // ── #5 Code promo / parrainage ────────────────────────────────────────────
 window.clReferralCode = function(){
-  try { if (typeof parrMonCode === 'function') { try { parrDemarrer(); } catch(e){} return parrMonCode(); } } catch(e){}   // c58 : code enregistré, unique
+  try { if (typeof parrMonCode === 'function') { if (!parrActif()) return ''; try { parrDemarrer(); } catch(e){} return parrMonCode(); } } catch(e){}   // c58 : code enregistré, unique ; c59 : rien si désactivé
   var seed = (SESSION.clientUser || SESSION.name || SESSION.email || 'MOBILEA')+'';
   var h=0; for(var i=0;i<seed.length;i++){ h=((h<<5)-h+seed.charCodeAt(i))|0; }
   return 'MOB-' + Math.abs(h).toString(36).toUpperCase().slice(0,6);
@@ -1018,7 +1018,7 @@ function clFinSuppression(){
 };
 
 window.clPartagerParrainage = async function(){
-  var code = clReferralCode();
+  var code = clReferralCode(); if (!code) return;
   var txt = 'Réservez vos trajets avec MOBILEA : avec mon code de parrainage '+code+', vous avez 10 % sur votre premier transfert 🚗';
   try {
     if(navigator.share){ await navigator.share({ title:'MOBILEA', text:txt }); return; }
@@ -2225,7 +2225,7 @@ window.clGPCompte = function () {
   var ov = document.createElement('div'); ov.id = 'gph-compte-ov'; ov.className = 'gph gph-ov'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-label', gphT('Mon compte', 'My account'));
   ov.innerHTML = '<div class="gph-feuille"><div class="gph-ident"><div class="gph-av">' + E(ini) + '</div><div style="min-width:0"><b>' + E(nom || gphT('Mon compte', 'My account')) + '</b><small>' + E((SESSION && SESSION.email) || '') + '</small></div>'
     + '<button type="button" class="gph-fx" onclick="clGPFermer()" aria-label="' + E(gphT('Fermer', 'Close')) + '">' + gphI('croix', 20) + '</button></div>'
-    + row('personne', gphT('Mon profil', 'My profile'), gphT('Coordonnées, parrainage, trajets récurrents', 'Contact details, referral, recurring rides'), 'clGPFermer();openClientProfil()')
+    + row('personne', gphT('Mon profil', 'My profile'), ((typeof parrActif === 'function' && parrActif()) ? gphT('Coordonnées, parrainage, trajets récurrents', 'Contact details, referral, recurring rides') : gphT('Coordonnées, trajets récurrents', 'Contact details, recurring rides')), 'clGPFermer();openClientProfil()')
     + row('carte', gphT('Moyens de paiement', 'Payment methods'), gphT('Mes cartes bancaires', 'My cards'), 'clGPFermer();openClientCards()')
     + '<a class="gph-row" href="tel:' + E(as.tel) + '"><span class="ic">' + gphI('tel', 20) + '</span><span class="tx"><b>' + E(gphT('Assistance 24h/24 · 7j/7', 'Support 24/7')) + '</b><small>' + E(as.aff) + '</small></span>' + gphI('fleche', 18) + '</a>'
     + (langues ? '<div class="gph-row" style="cursor:default"><span class="ic">' + gphI('globe', 20) + '</span><span class="tx"><b>' + E(gphT('Langue', 'Language')) + '</b></span><select id="gph-langue" aria-label="' + E(gphT('Langue', 'Language')) + '" onchange="setClientLang(this.value);clGPFermer()">' + langues + '</select></div>' : '')
