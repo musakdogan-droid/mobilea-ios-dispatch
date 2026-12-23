@@ -383,15 +383,114 @@ async function logSecurityEvent(type, details) {
   } catch(e) {} // silencieux
 }
 
+// ── c54 (23/12/2026) : GAMMES REÇUES PAR LE CHAUFFEUR ───────────────────────
+// Ce qu'un chauffeur REÇOIT (offres « à prendre », prioritaires, attribution automatique) :
+//   Éco → Éco seulement   ·   Berline → Éco + Berline   ·   Van → Éco + Berline + Van.
+// L'attribution À LA MAIN par l'admin ou le dispatch n'est pas limitée.
+// Autres gammes de chauffeur (Sprinter, Bus…) : règle d'avant (véhicule au moins aussi grand).
+const GAMME_RECOIT = { eco: ['eco'], berline: ['eco', 'berline'], van: ['eco', 'berline', 'van'] };
+function gammeChauffeurRecoit(chVeh, courseVeh) {
+  const g = String(chVeh || 'berline').toLowerCase(), v = String(courseVeh || 'berline').toLowerCase();
+  if (GAMME_RECOIT[g]) return GAMME_RECOIT[g].indexOf(v) >= 0;
+  const rang = { eco: 1, berline: 1, van: 2, sprinter: 3, bus: 4 };
+  if (v === 'bus') return g === 'bus';
+  return (rang[g] || 1) >= (rang[v] || 1);
+}
+// ── c54 : PHOTO DU CHAUFFEUR ────────────────────────────────────────────────
+// Le chauffeur ajoute sa photo depuis le rond du menu. Fichier : Firebase Storage (dossier du chauffeur) ;
+// adresse enregistrée dans sa fiche et dans sa fiche publique (lue par le client de SA course).
+function chPhotoUrl(u) {
+  u = String(u || '');
+  return (u.length <= 300 && /^https:\/\/firebasestorage\.googleapis\.com\/v0\/b\/[A-Za-z0-9._-]+\/o\/[A-Za-z0-9%._-]+\?alt=media(&token=[A-Za-z0-9-]+)?$/.test(u)) ? u : '';
+}
+// Contenu d'un rond : la photo si elle existe, sinon les initiales.
+function chAv(ch, ini) {
+  const u = chPhotoUrl(ch && ch.photo);
+  return u ? '<img alt="" src="' + u + '" style="width:100%;height:100%;border-radius:50%;object-fit:cover;display:block">' : E(ini || '');
+}
+// Petite photo ronde à placer devant un nom (rien s'il n'y a pas de photo).
+function chPhotoMini(photo, px) {
+  const u = chPhotoUrl(photo); px = px || 40;
+  return u ? '<img alt="" src="' + u + '" style="width:' + px + 'px;height:' + px + 'px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:8px;flex-shrink:0">' : '';
+}
+function chPhotoMoi() {
+  if (!(SESSION && SESSION.role === 'chauffeur')) return null;
+  const L = D.chauffeurs || [];
+  return L.find(function(x){ return x._id === SESSION.chauffeurId; }) || L.find(function(x){ return (x.prenom + (x.nom ? ' ' + x.nom : '')) === SESSION.name; }) || null;
+}
+// Rond du menu (chauffeur uniquement).
+function chPhotoMenu() {
+  const bloc = document.getElementById('sb-photo'); if (!bloc) return;
+  if (!(SESSION && SESSION.role === 'chauffeur')) { bloc.hidden = true; bloc.innerHTML = ''; return; }
+  const moi = chPhotoMoi(), u = chPhotoUrl(moi && moi.photo);
+  const ini = String(SESSION.name || '').split(/\s+/).map(function(x){ return x.charAt(0); }).join('').slice(0, 2).toUpperCase();
+  bloc.hidden = false;
+  bloc.innerHTML = '<button type="button" onclick="chPhotoChanger()" aria-label="' + (u ? 'Changer ma photo' : 'Ajouter ma photo') + '" style="display:flex;align-items:center;gap:12px;width:100%;background:none;border:none;padding:0;cursor:pointer;text-align:left;color:inherit;font:inherit">'
+    + '<span style="position:relative;flex:0 0 64px;width:64px;height:64px;border-radius:50%;border:2px solid var(--gold);background:rgba(200,169,110,0.15);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:20px;color:var(--gold)">'
+    + chAv(moi, ini)
+    + '<span style="position:absolute;right:-2px;bottom:-2px;width:24px;height:24px;border-radius:50%;background:var(--gold);color:#111;display:flex;align-items:center;justify-content:center;font-size:11px"><i class="fas fa-camera"></i></span></span>'
+    + '<span style="min-width:0"><span style="display:block;font-size:13px;font-weight:700">' + E(SESSION.name || '') + '</span>'
+    + '<span style="display:block;font-size:11px;color:var(--gold);margin-top:2px">' + (u ? 'Changer ma photo' : 'Ajouter ma photo') + '</span></span></button>';
+  try { const av = document.getElementById('sb-av'); if (av && u) av.innerHTML = chAv(moi, ini); } catch (e) {}
+}
+window.chPhotoChanger = function() {
+  if (!(SESSION && SESSION.role === 'chauffeur')) return;
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.style.display = 'none';
+  inp.onchange = function() { const f = inp.files && inp.files[0]; try { inp.remove(); } catch (e) {} if (f) chPhotoEnvoyer(f); };
+  document.body.appendChild(inp); inp.click();
+};
+// Photo recadrée au carré (centre), 480 px, JPEG.
+async function chPhotoCarre(file) {
+  if (!file || !/^image\//.test(file.type || '')) throw new Error('Choisissez une photo');
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise(function(ok, ko){ const i = new Image(); i.onload = function(){ ok(i); }; i.onerror = function(){ ko(new Error('Photo illisible')); }; i.src = url; });
+    const c = Math.min(img.width, img.height); if (!c) throw new Error('Photo illisible');
+    const cv = document.createElement('canvas'); cv.width = 480; cv.height = 480;
+    cv.getContext('2d').drawImage(img, (img.width - c) / 2, (img.height - c) / 2, c, c, 0, 0, 480, 480);
+    const blob = await new Promise(function(ok){ cv.toBlob(ok, 'image/jpeg', 0.85); });
+    if (!blob) throw new Error('Photo illisible');
+    return blob;
+  } finally { try { URL.revokeObjectURL(url); } catch (e) {} }
+}
+async function chPhotoEnvoyer(file) {
+  if (window._chPhotoEnCours) return;
+  const moi = chPhotoMoi();
+  if (!moi || !moi._id) { showToast('Fiche chauffeur introuvable — réessayez dans un instant', true); return; }
+  if (navigator.onLine === false) { showToast('Pas de réseau : ajoutez votre photo plus tard', true); return; }
+  window._chPhotoEnCours = true;
+  try {
+    showToast('Envoi de la photo…');
+    const blob = await chPhotoCarre(file);
+    const uid = window.fbAuth && window.fbAuth.currentUser && window.fbAuth.currentUser.uid;
+    if (!uid) throw new Error('Session expirée — reconnectez-vous');
+    const nom = 'docs_st/' + uid + '/photo_' + Date.now() + '.jpg';
+    const tok = await getAuthToken(), b = docsBucket();
+    const r = await fetch('https://firebasestorage.googleapis.com/v0/b/' + b + '/o?uploadType=media&name=' + encodeURIComponent(nom), { method: 'POST', headers: { 'Authorization': 'Firebase ' + tok, 'Content-Type': 'image/jpeg' }, body: blob });
+    if (!r.ok) throw new Error(r.status === 403 ? 'Envoi refusé par le stockage' : 'Envoi de la photo impossible (' + r.status + ')');
+    const j = await r.json();
+    const t = String(j.downloadTokens || '').split(',')[0];
+    const u = chPhotoUrl('https://firebasestorage.googleapis.com/v0/b/' + b + '/o/' + encodeURIComponent(j.name || nom) + '?alt=media' + (t ? '&token=' + t : ''));
+    if (!u) throw new Error('Adresse de la photo inattendue');
+    await fbUpdate('chauffeurs', moi._id, { photo: u, photoAt: new Date().toISOString() });
+    moi.photo = u;
+    try { await fetch(`${FB_URL}/chauffeurs_pub/${moi._id}.json${authParam(await getAuthToken())}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ photo: u }) }); } catch (e) {}
+    chPhotoMenu();
+    showToast('Photo enregistrée ✓');
+  } catch (e) { showToast((e && e.message) || 'Envoi de la photo impossible', true); }
+  finally { window._chPhotoEnCours = false; }
+}
+
 // ── DURÉE DES SESSIONS (durcie le 15/12/2026) ──
 // Déconnexion automatique après une durée SANS ACTIVITÉ, selon le compte :
-//   admin, dispatch, agent sécurité : 2 h   ·   client : 8 h   ·   chauffeur, gérant : 24 h
+//   admin, dispatch, agent sécurité, chauffeur, gérant : 18 h   ·   client : jamais (illimité)
+//   (c53, 23/12/2026, à la demande de Mustafa : avant 2 h / 8 h / 24 h)
 // L'heure de la dernière activité est GARDÉE dans l'appareil : la limite vaut
 // aussi quand on rouvre l'application (avant, fermer puis rouvrir remettait le
 // compteur à zéro). Le délai « chauffeur inactif » réglé par l'admin reste en plus.
 const SESSION_ACTIVITE_CLE = 'mobilea_activite';
-const SESSION_MAX_INACTIF_H = { admin: 2, dispatch: 2, securite: 2, client: 8, chauffeur: 24 };
-function sessionLimiteMs(role) { return (SESSION_MAX_INACTIF_H[role] || 8) * 3600000; }
+const SESSION_MAX_INACTIF_H = { admin: 18, dispatch: 18, securite: 18, chauffeur: 18, client: 0 };   // 0 = pas de déconnexion automatique
+function sessionLimiteMs(role) { const h = SESSION_MAX_INACTIF_H[role]; if (h === 0) return Infinity; return (h || 18) * 3600000; }
 function sessionActiviteLire() { let v = 0; try { v = parseInt(localStorage.getItem(SESSION_ACTIVITE_CLE) || '0', 10) || 0; } catch (e) {} return v; }
 let _sessionActiviteEcrit = 0;
 function sessionActivite(force) {
@@ -401,6 +500,7 @@ function sessionActivite(force) {
 // Vrai si la session en cours a dépassé sa durée sans activité.
 function sessionExpiree() {
   if (!SESSION || !SESSION.role) return false;
+  if (!isFinite(sessionLimiteMs(SESSION.role))) return false;                          // client : session sans limite
   const vu = sessionActiviteLire(); if (!vu) { sessionActivite(true); return false; }   // session ouverte avant cette version
   const ecart = Date.now() - vu;
   return ecart > sessionLimiteMs(SESSION.role) || ecart < -600000;                      // horloge reculée de plus de 10 min : on ferme aussi
@@ -415,8 +515,9 @@ let _sessionTimer = null;
 function resetSessionTimeout() {
   if(_sessionTimer) clearTimeout(_sessionTimer);
   if (SESSION && SESSION.role) sessionActivite();
-  const duree = Math.min(8 * 3600000, sessionLimiteMs(SESSION && SESSION.role));
-  _sessionTimer = setTimeout(() => { if (SESSION && SESSION.role) sessionExpirer(); }, duree);
+  const duree = sessionLimiteMs(SESSION && SESSION.role);
+  if (!SESSION || !SESSION.role || !isFinite(duree)) { _sessionTimer = null; return; }
+  _sessionTimer = setTimeout(() => { try { if (SESSION && SESSION.role && sessionExpiree()) sessionExpirer(); } catch (e) {} }, duree + 5000);
 }
 // Réinitialiser le timer à chaque interaction
 document.addEventListener('click', resetSessionTimeout);
@@ -986,7 +1087,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-23-c52';
+const APP_JEU = '2026-12-23-c54';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -2764,11 +2865,14 @@ async function loadAll() {
       //    un chauffeur qui vient de se logger et n'a pas encore cliqué
       //    "EN SERVICE" ne verrait rien, ce qui a cassé plein de scénarios)
       //  - les offres prioritaires si le chauffeur est marqué prioritaire
+      const maGamme = (moiCh && moiCh.vehicule) || 'berline';                               // c54
+      const gammeOk = (c) => (c.offerChauffeurId && monChauffeurId && c.offerChauffeurId === monChauffeurId) || gammeChauffeurRecoit(maGamme, c.vehicule);
       D.courses = D.courses.filter(c =>
         estAMoi(c)
-        || (c.statut === 'offre_ouverte' && !c.chauffeur)
-        || (jeSuisPrioritaire && c.statut === 'offre_prioritaire' && !c.chauffeur)
+        || (c.statut === 'offre_ouverte' && !c.chauffeur && gammeOk(c))
+        || (jeSuisPrioritaire && c.statut === 'offre_prioritaire' && !c.chauffeur && gammeOk(c))
       );
+      try { chPhotoMenu(); } catch(e) {}
       // DIAGNOSTIC : exposer les compteurs pour qu'un panneau debug puisse
       // afficher ce qui s'est passé (très utile quand "le chauffeur voit rien")
       try {
@@ -4209,6 +4313,7 @@ function startApp() {
   document.getElementById('sb-av').textContent = name.slice(0,2).toUpperCase();
   document.getElementById('sb-un').textContent = name;
   document.getElementById('sb-ue').textContent = SESSION.role;
+  try { chPhotoMenu(); } catch(e) {}
   const roleEl = document.getElementById('sb-role');
   roleEl.textContent = SESSION.role === 'admin' ? 'Administrateur' : SESSION.role === 'dispatch' ? 'Dispatch' : 'Chauffeur';
   roleEl.className = 'sb-role role-' + SESSION.role;
@@ -10158,7 +10263,8 @@ function getDriverContactInfo(c) {
     immat: c.vehImmat || veh?.immat || drv?.immat || '',
     marque: c.vehMarque || veh?.marque || drv?.marque || '',
     modele: c.vehModele || veh?.modele || drv?.modele || '',
-    couleur: veh?.couleur || drv?.couleur || ''
+    couleur: veh?.couleur || drv?.couleur || '',
+    photo: chPhotoUrl(drv && drv.photo)                                                    // c54
   };
 }
 
@@ -10176,7 +10282,7 @@ async function cliDrvCharger() {
     const [ch, veh] = await Promise.all([fbChauffeursPourClient().catch(()=>[]), _vehFrais ? Promise.resolve(st.veh) : fbGet('vehicules').catch(()=>[])]);
     if(!_vehFrais && veh && veh.length) st.vehAt = Date.now();
     st.ch = ch || []; st.veh = veh || []; st.at = Date.now();
-    const sig = JSON.stringify(st.ch.map(x => [x._id, x.tel, x.immat, x.prenom, x.nom])) + JSON.stringify(st.veh.map(v => [v.chauffeur, v.immat, v.marque, v.modele]));
+    const sig = JSON.stringify(st.ch.map(x => [x._id, x.tel, x.immat, x.prenom, x.nom, x.photo || ''])) + JSON.stringify(st.veh.map(v => [v.chauffeur, v.immat, v.marque, v.modele]));
     if(sig !== st.sig) { st.sig = sig; try { renderClientPortal(); } catch(e){} }
   } finally { st.enCours = false; }
 }
