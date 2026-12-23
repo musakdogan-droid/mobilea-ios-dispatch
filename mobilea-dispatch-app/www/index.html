@@ -2131,7 +2131,7 @@ body[data-nuit="1"] .cb-modes button{color:#c9d5ec!important}
             <div class="fld"><label>Email *</label><input type="email" id="cl-reg-email" placeholder="votre@email.com" maxlength="100"></div>
             <div class="fld"><label>Mot de passe *</label><input type="password" id="cl-reg-pass" placeholder="Min. 8 caractères" maxlength="128"></div>
             <div class="fld"><label>Confirmer *</label><input type="password" id="cl-reg-pass2" placeholder="••••••••" maxlength="128" onkeydown="if(event.key==='Enter')doClientSignup()"></div>
-            <div class="fld"><label>Code de parrainage (optionnel)</label><input type="text" id="cl-reg-parrain" placeholder="MOB-XXXXXX" maxlength="14" autocomplete="off" autocapitalize="characters" style="text-transform:uppercase"><div style="font-size:11px;color:var(--muted);margin-top:4px">Un ami vous a donné son code ? 10 % sur votre premier transfert.</div></div>
+            <div class="fld" id="cl-reg-parrain-bloc" hidden><label>Code de parrainage (optionnel)</label><input type="text" id="cl-reg-parrain" placeholder="MOB-XXXXXX" maxlength="14" autocomplete="off" autocapitalize="characters" style="text-transform:uppercase"><div style="font-size:11px;color:var(--muted);margin-top:4px">Un ami vous a donné son code ? 10 % sur votre premier transfert.</div></div>
             <button class="btn-login" onclick="doClientSignup()">Créer mon compte →</button>
             <p style="font-size:11px;color:var(--muted);text-align:center;margin:10px 0 0;line-height:1.4">En créant un compte, vous acceptez notre <a href="#" onclick="mobileaOuvrirConfidentialite();return false;" style="color:var(--gold)">politique de confidentialité</a>.</p>
             <div id="cl-signup-ok" style="display:none;margin-top:12px;padding:12px;background:#f0fdf4;border:1px solid #86efac;border-radius:var(--r-sm);font-size:13px;color:#166534;text-align:center">
@@ -3005,6 +3005,14 @@ body[data-nuit="1"] .cb-modes button{color:#c9d5ec!important}
               </div>
               <div style="font-size:11px;color:var(--muted2);margin-bottom:10px">Créez des codes de réduction (montant en € ou pourcentage). Le client les saisit à la réservation : la remise s'applique automatiquement sur l'estimation.</div>
               <div id="promo-list"></div>
+            </div>
+            <div class="admin-only" style="padding-top:18px;border-top:1px solid var(--border);margin-bottom:18px">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px">
+                <div style="font-family:'Inter',sans-serif;font-size:14px;font-weight:700">🎁 Parrainage des clients</div>
+                <button class="btn btn-p btn-sm" id="parr-admin-btn" onclick="parrBasculer()">Activer</button>
+              </div>
+              <div id="parr-admin-etat" style="font-size:12px;font-weight:600;margin-bottom:6px;color:var(--muted2)">⚪ Désactivé — personne ne voit le parrainage</div>
+              <div style="font-size:11px;color:var(--muted2)">Activé : chaque client a un code à partager ; son filleul a 10 % sur son premier transfert, une seule fois. Désactivé : le code, la case à l'inscription et la case à la réservation n'apparaissent nulle part.</div>
             </div>
             <div style="padding-top:18px;border-top:1px solid var(--border);margin-bottom:18px">
               <div style="font-family:'Inter',sans-serif;font-size:14px;font-weight:700;margin-bottom:10px">🔔 Notifications</div>
@@ -4174,7 +4182,7 @@ body[data-nuit="1"] .cb-modes button{color:#c9d5ec!important}
 
       <!-- #5 Code promo -->
       <div class="cb-sec">Compléments</div>
-      <div class="fld"><label>Code promo ou de parrainage (optionnel)</label>
+      <div class="fld"><label id="cb-promo-lib">Code promo (optionnel)</label>
         <input type="text" id="cb-promo" maxlength="40" placeholder="Entrez votre code" onchange="cbApplyPromo()" onblur="cbApplyPromo()" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:13px;outline:none;text-transform:uppercase">
         <div id="cb-promo-res" style="font-size:11px;margin-top:4px;min-height:14px"></div>
       </div>
