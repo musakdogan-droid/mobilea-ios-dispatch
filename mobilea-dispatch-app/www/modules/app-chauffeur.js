@@ -400,7 +400,9 @@ function renderMesCourses() {
   if(!container) return;
 
   // ── RÉSERVATIONS À VENIR (prioritaires + ouvertes à tous) ──
-  const offresOuvertes = (D.courses||[]).filter(c => (c.statut === 'offre_ouverte' || c.statut === 'offre_prioritaire') && !c.chauffeur)
+  const _moiG = (typeof chPhotoMoi === 'function') ? chPhotoMoi() : null;                       // c54 : seulement les offres de ma gamme
+  const offresOuvertes = (D.courses||[]).filter(c => (c.statut === 'offre_ouverte' || c.statut === 'offre_prioritaire') && !c.chauffeur
+      && ((c.offerChauffeurId && SESSION.chauffeurId && c.offerChauffeurId === SESSION.chauffeurId) || gammeChauffeurRecoit((_moiG && _moiG.vehicule) || 'berline', c.vehicule)))
     .sort((a,b)=>(a.datetime||'').localeCompare(b.datetime||''));
   let offresHtml = '';
   if(offresOuvertes.length) {
@@ -426,7 +428,7 @@ function renderMesCourses() {
               origineLine = '<div style="display:inline-block;font-size:11px;font-weight:700;color:#1e40af;background:rgba(37,99,235,0.1);padding:3px 10px;border-radius:10px;margin-bottom:10px;margin-left:4px">👔 Proposé par '+E(nomGerant)+(soc?' ('+E(soc)+')':'')+'</div>';
             }
           }
-          return '<div style="background:linear-gradient(135deg,#fffbeb,#fef3c7);border:2px solid #f59e0b;border-radius:14px;padding:18px;margin-bottom:12px">'
+          return '<div class="mc-offre" style="background:linear-gradient(135deg,#fffbeb,#fef3c7);border:2px solid #f59e0b;border-radius:14px;padding:18px;margin-bottom:12px">'
             + badgePrio + origineLine
             // Ligne 1 : Date + Heure
             + '<div style="font-size:17px;color:#92400e;font-weight:800;margin-bottom:12px">📅 '+dt+'</div>'
@@ -1607,12 +1609,19 @@ async function notifierOffreChauffeurs(courses, mode) {
   }
   var opts = courses.length === 1 ? { courseId: courses[0]._id } : undefined;
   try {
+    var _recoit = function(ch){ return courses.some(function(c){ return gammeChauffeurRecoit(ch.vehicule || 'berline', c.vehicule); }); };   // c54
+    var _staff = SESSION && (SESSION.role === 'admin' || SESSION.role === 'dispatch') && (D.chauffeurs||[]).length > 1;
     if(prio) {
-      var ids = (D.chauffeurs||[]).filter(function(ch){ return ch.prioritaire === true && !ch.archived && !ch.blocked; })
+      var ids = (D.chauffeurs||[]).filter(function(ch){ return ch.prioritaire === true && !ch.archived && !ch.blocked && _recoit(ch); })
         .map(function(ch){ return ch._id; }).filter(Boolean);
       // Le service de notifications accepte 50 destinataires par envoi.
       for(var i=0; i<ids.length; i+=50) {
         await sendPushNotification(titre, msg, null, ids.slice(i, i+50), null, opts);
+      }
+    } else if(_staff) {
+      var ids2 = (D.chauffeurs||[]).filter(function(ch){ return !ch.archived && !ch.blocked && _recoit(ch); }).map(function(ch){ return ch._id; }).filter(Boolean);
+      for(var k=0; k<ids2.length; k+=50) {
+        await sendPushNotification(titre, msg, null, ids2.slice(k, k+50), null, opts);
       }
     } else {
       await sendPushNotification(titre, msg, null, null, { key:'role', value:'chauffeur' }, opts);
@@ -1770,6 +1779,8 @@ window.accepterOffreOuverte = async function(id) {
   if(!c) return;
   if(!(await docsGarde((D.chauffeurs||[]).find(x=>x._id===SESSION.chauffeurId), { moi:true }))) return;
   if(!(await vjGarde())) return;
+  { const _m = chPhotoMoi();                                                                    // c54
+    if(!((c.offerChauffeurId && SESSION.chauffeurId && c.offerChauffeurId === SESSION.chauffeurId) || gammeChauffeurRecoit((_m && _m.vehicule) || 'berline', c.vehicule))) { showToast('Ce transfert ne correspond pas à votre gamme de véhicule', true); return; } }
   if(!confirm(`Accepter ce transfert ?\n\n📍 ${(c.depart||c.lieu||'')} → ${(c.arrivee||'')}\n📅 ${c.datetime ? new Date(c.datetime).toLocaleString('fr-FR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : ''}\n\nVous serez responsable de cette course.`)) return;
   try {
     // Relire l'état frais depuis Firebase (anti-collision entre chauffeurs)
