@@ -1087,7 +1087,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-23-c54';
+const APP_JEU = '2026-12-23-c55';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
