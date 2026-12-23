@@ -873,6 +873,7 @@ window.clNoterValider = async function(id){
 // ─── bloc d'origine : lignes 18271 à 18277 de app.js (version du 14/12/2026, 14 modules) ───
 // ── #5 Code promo / parrainage ────────────────────────────────────────────
 window.clReferralCode = function(){
+  try { if (typeof parrMonCode === 'function') { try { parrDemarrer(); } catch(e){} return parrMonCode(); } } catch(e){}   // c58 : code enregistré, unique
   var seed = (SESSION.clientUser || SESSION.name || SESSION.email || 'MOBILEA')+'';
   var h=0; for(var i=0;i<seed.length;i++){ h=((h<<5)-h+seed.charCodeAt(i))|0; }
   return 'MOB-' + Math.abs(h).toString(36).toUpperCase().slice(0,6);
@@ -1018,7 +1019,7 @@ function clFinSuppression(){
 
 window.clPartagerParrainage = async function(){
   var code = clReferralCode();
-  var txt = 'Réservez vos trajets avec MOBILEA et utilisez mon code parrainage '+code+' 🚗';
+  var txt = 'Réservez vos trajets avec MOBILEA : avec mon code de parrainage '+code+', vous avez 10 % sur votre premier transfert 🚗';
   try {
     if(navigator.share){ await navigator.share({ title:'MOBILEA', text:txt }); return; }
   } catch(e){}
@@ -1721,6 +1722,7 @@ window.openClientBooking = function() {  // Reset étape 1
   var _ot=document.getElementById('cb-other-toggle'); if(_ot){_ot.checked=false;} cbToggleOther(false);
   window._cbEtapes = []; try { cbRenderEtapes(); } catch(e){}
   window._cbPromo = null; var _pr=document.getElementById('cb-promo-res'); if(_pr) _pr.innerHTML='';
+  try { setTimeout(function(){ if (typeof parrPreremplir === 'function') parrPreremplir(); }, 600); } catch(e) {}   // c58
   try { loadPromos(); } catch(e){}
   document.getElementById('cb-pax').value = 1;
   document.getElementById('cb-bagages').value = 0;
