@@ -324,7 +324,7 @@ function renderClientPortal() {
           <span style="font-size:18px">✅</span><div style="flex:1;min-width:0"><b style="color:var(--white2)">Chauffeur assigné</b><br>${drvInfo.chat ? 'Il a accepté votre course : vous pouvez déjà lui écrire. ' : ''}Son nom, sa plaque et son téléphone s'afficheront dès qu'il sera en route vers vous.</div>${drvInfo.chat ? `<button onclick="openDriverChatFromClient('${drvInfo.cid}','Votre chauffeur')" style="flex-shrink:0;width:36px;height:36px;border-radius:50%;background:${color};border:none;color:#fff;cursor:pointer;font-size:14px" title="Message au chauffeur" aria-label="Message au chauffeur">💬</button>` : ''}</div>`
           : drvInfo ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding:10px 12px;background:rgba(255,255,255,0.03);border-radius:var(--r-xs);border:1px solid ${color}33">
           <div style="min-width:0">
-            <div style="font-size:13px;font-weight:700">${vehIco} ${E(drvInfo.name)}</div>
+            <div style="font-size:13px;font-weight:700">${chPhotoMini(drvInfo.photo, 40)}${vehIco} ${E(drvInfo.name)}</div>
             ${(drvInfo.marque||drvInfo.modele)?`<div style="font-size:11px;color:var(--muted2);margin-top:3px">🚘 ${E(((drvInfo.marque||'')+(drvInfo.modele?' '+drvInfo.modele:'')+(drvInfo.couleur?' · '+drvInfo.couleur:'')).trim())}</div>`:''}
             ${drvInfo.immat?`<div style="display:inline-block;font-size:12px;color:#111;background:#fff;border:1.5px solid #1f3a93;border-radius:4px;margin-top:5px;padding:1px 7px;font-weight:800;letter-spacing:1px;font-family:monospace">${E(drvInfo.immat)}</div>`:''}
             ${(drvInfo.tel && !drvInfo.apres)?`<div style="font-size:11px;margin-top:4px"><a href="tel:${E(drvInfo.tel).replace(/\s/g,'')}" style="color:var(--green);font-weight:700;text-decoration:none">📞 ${E(drvInfo.tel)}</a></div>`:''}
@@ -1651,7 +1651,7 @@ window.openClientCourseDetail = function(courseId) {
       : drvInfo?`<div style="margin-top:16px;padding:14px;background:#f7f7f8;border-radius:12px">
         <div style="font-size:12px;color:#999;margin-bottom:8px;font-weight:600">VOTRE CHAUFFEUR</div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
-          <div><div style="font-size:14px;font-weight:700">${E(drvInfo.name)}</div>
+          <div><div style="font-size:14px;font-weight:700">${chPhotoMini(drvInfo.photo, 44)}${E(drvInfo.name)}</div>
           ${(drvInfo.marque||drvInfo.modele)?`<div style="font-size:12px;color:#888;margin-top:2px">🚘 ${E(((drvInfo.marque||'')+(drvInfo.modele?' '+drvInfo.modele:'')+(drvInfo.couleur?' · '+drvInfo.couleur:'')).trim())}</div>`:''}${drvInfo.immat?`<div style="display:inline-block;font-size:13px;color:#111;background:#fff;border:1.5px solid #1f3a93;border-radius:4px;margin-top:5px;padding:1px 8px;font-weight:800;letter-spacing:1px;font-family:monospace">${E(drvInfo.immat)}</div>`:''}${(drvInfo.tel && !drvInfo.apres)?`<div style="font-size:13px;margin-top:5px"><a href="tel:${E(drvInfo.tel).replace(/\s/g,'')}" style="color:#16a34a;font-weight:700;text-decoration:none">📞 ${E(drvInfo.tel)}</a></div>`:''}</div>
           <div style="display:flex;gap:8px">
             ${drvInfo.tel?`<a href="tel:${E(drvInfo.tel).replace(/\\s/g,'')}" style="width:42px;height:42px;border-radius:50%;background:#22c55e;display:flex;align-items:center;justify-content:center;color:#fff;text-decoration:none;font-size:16px">📞</a>`:''}
@@ -2026,7 +2026,7 @@ function gphChauffeur(c) {
   var ini = nom.split(/\s+/).map(function (x) { return x.charAt(0); }).join('').slice(0, 2).toUpperCase();
   var veh = ((d.marque || '') + (d.modele ? ' ' + d.modele : '') + (d.couleur ? ' · ' + d.couleur : '')).trim();
   var tel = (d.tel && !d.apres) ? String(d.tel).replace(/[^\d+]/g, '') : '';
-  return '<div class="gph-ch"><div class="gph-av">' + E(ini) + '</div><div class="i"><div class="n">' + E(nom) + '</div>'
+  return '<div class="gph-ch"><div class="gph-av">' + chAv({ photo: d.photo }, ini) + '</div><div class="i"><div class="n">' + E(nom) + '</div>'
     + (veh ? '<div class="v">' + E(veh) + '</div>' : '')
     + (d.immat ? '<span class="gph-plaque">' + E(d.immat) + '</span>' : '') + '</div>'
     + (tel ? '<a class="gph-rond" href="tel:' + E(tel) + '" aria-label="' + E(gphT('Appeler le chauffeur', 'Call the driver')) + '">' + gphI('tel', 20) + '</a>' : '')
