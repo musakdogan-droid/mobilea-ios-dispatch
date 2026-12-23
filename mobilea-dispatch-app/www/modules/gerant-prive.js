@@ -620,6 +620,40 @@ window.gaLot = async function(action) {
 };
 
 // Fiche d'un transfert + actions
+// c56 : suivi horaire d'un transfert pour le gérant (mêmes étapes que l'historique de l'admin).
+function gaSuiviEtapes(c) {
+  let e = []; try { e = histoSuiviEtapes(c) || []; } catch (x) { e = []; }
+  return e.filter(function(s){ return s && s.t; }).sort(function(a, b){ return a.t - b.t; });
+}
+function gaSuiviHeure(t, avecJour) {
+  const d = new Date(t);
+  return (avecJour ? d.toLocaleDateString('fr-FR', { day:'numeric', month:'short' }) + ' ' : '') + d.toLocaleTimeString('fr-FR', { hour:'2-digit', minute:'2-digit' });
+}
+function gaSuiviMin(c, a, b) {
+  const ta = Date.parse(c[a] || ''), tb = Date.parse(c[b] || '');
+  if (isNaN(ta) || isNaN(tb) || tb < ta) return null;
+  return Math.round((tb - ta) / 60000);
+}
+function gaSuiviBloc(c) {
+  const e = gaSuiviEtapes(c);
+  if (!e.length) return '';
+  const jours = {}; e.forEach(function(s){ jours[new Date(s.t).toDateString()] = 1; });
+  const multi = Object.keys(jours).length > 1;
+  const att = gaSuiviMin(c, 'heureSurPlace', 'heureOnboard'), trajet = gaSuiviMin(c, 'heureOnboard', 'heureDepose');
+  return '<div id="ga-suivi" style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:12px;padding:10px 12px;margin:12px 0">'
+    + '<div style="font-size:11px;font-weight:800;color:#0369a1;margin-bottom:6px">⏱️ SUIVI DU TRANSFERT</div>'
+    + e.map(function(s){ return '<div style="display:flex;justify-content:space-between;gap:12px;padding:5px 0;font-size:13.5px"><span>' + s.ico + ' ' + E(s.text) + '</span><b style="flex-shrink:0">' + E(gaSuiviHeure(s.t, multi)) + '</b></div>'; }).join('')
+    + ((att != null || trajet != null) ? '<div style="border-top:1px solid #bae6fd;margin-top:6px;padding-top:6px;font-size:12.5px;color:#0c4a6e">'
+        + (att != null ? 'Attente sur place : <b>' + att + ' min</b>' : '') + (att != null && trajet != null ? ' · ' : '') + (trajet != null ? 'Trajet : <b>' + trajet + ' min</b>' : '') + '</div>' : '')
+    + '</div>';
+}
+// Ligne courte pour les listes : 🚗 10:02 · 📍 10:20 · 🧳 10:31 · 🏁 11:05
+function gaSuiviLigne(c) {
+  const P = [['heureEnRoute', '🚗'], ['heureSurPlace', '📍'], ['heureOnboard', '🧳'], ['heureDepose', '🏁']];
+  const o = P.map(function(p){ const t = Date.parse(c[p[0]] || ''); return isNaN(t) ? '' : p[1] + ' ' + gaSuiviHeure(t, false); }).filter(Boolean);
+  return o.join(' · ');
+}
+window.gaSuiviBloc = gaSuiviBloc; window.gaSuiviLigne = gaSuiviLigne;
 window.gaDetail = function(id) {
   const c = gaTrouver(id); if (!c) return;
   const st = gaStatut(c), actif = gaActif(c);
@@ -641,6 +675,7 @@ window.gaDetail = function(id) {
     + ligne('Paiement', estPaiementABord(c) ? '💵 À bord' : '🧾 En compte')
     + ligne('🌱 CO₂', (function(){ try { const r = co2Course(c, (window._gerantCache || {}).mesVehicules); return (r && r.kg != null) ? co2Fmt(r.kg) + ' CO₂e · ' + String(r.km).replace('.', ',') + ' km à bord' + (r.source === 'estime' ? ' (estimé)' : '') : ''; } catch(e) { return ''; } })())
     + ligne('Notes', E(c.notes || ''))
+    + gaSuiviBloc(c)
     + '<div style="background:#faf5ff;border:1px solid #e9d5ff;border-radius:12px;padding:10px 12px;margin:12px 0">'
     +   '<div style="font-size:11px;font-weight:800;color:#7e22ce;margin-bottom:4px">🔒 PRIVÉ — visible par vous seul</div>'
     +   (p.st ? ligne('Sous-traitant', '🤝 ' + E(p.st.nom || '')) : '')
