@@ -1478,7 +1478,7 @@ window.geSearchChauffeur = function(query) {
     return '<div onclick="geSelectChauffeur(\''+name.replace(/'/g,"\\'")+'\')" '
       + 'style="display:flex;align-items:center;gap:14px;padding:14px 18px;cursor:pointer;border-bottom:1px solid #eee" '
       + 'onmouseover="this.style.background=\'#eef\'" onmouseout="this.style.background=\'none\'">'
-      + '<div style="width:44px;height:44px;border-radius:50%;background:linear-gradient(135deg,#b8860b,#d4a017);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:16px;color:#fff;flex-shrink:0">'+av+'</div>'
+      + '<div style="width:44px;height:44px;border-radius:50%;background:linear-gradient(135deg,#b8860b,#d4a017);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:16px;color:#fff;flex-shrink:0">'+chAv(ch, av)+'</div>'
       + '<div style="flex:1"><div style="font-size:22px;font-weight:600;color:#111">'+name+'</div>'
       + '<div style="font-size:16px;color:#777">'+vehIco+' '+(ch.vehicule||'berline')+'</div></div>'
       + (dispo?'<span style="background:#dcfce7;color:#166534;font-size:14px;font-weight:700;padding:4px 12px;border-radius:20px">✓ Dispo</span>':'<span style="background:#fee;color:#c00;font-size:14px;font-weight:700;padding:4px 12px;border-radius:20px">✗ Indispo</span>')
