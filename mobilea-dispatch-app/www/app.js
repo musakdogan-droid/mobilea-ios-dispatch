@@ -1089,7 +1089,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-23-c58';
+const APP_JEU = '2026-12-23-c59';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -10083,7 +10083,7 @@ window.doClientSignup = async function() {
   const pass2=document.getElementById('cl-reg-pass2')?.value||'';
   const err=document.getElementById('cl-err');
   err.style.color=''; err.textContent='';
-  { const _pc = _promoCleanCode(document.getElementById('cl-reg-parrain')?.value||'');                // c58
+  { const _pc = parrActif() ? _promoCleanCode(document.getElementById('cl-reg-parrain')?.value||'') : '';   // c58, c59
     if(_pc && !parrEstCode(_pc)) { err.textContent='Code de parrainage invalide (exemple : MOB-AB12CD). Laissez la case vide si vous n\'en avez pas.'; return; }
     try { if(_pc) localStorage.setItem(PARR_ATTENTE, _pc); else localStorage.removeItem(PARR_ATTENTE); } catch(e){} }
   if(!prenom||!nom||!tel||!email||!pass){err.textContent='Tous les champs sont obligatoires';return;}
@@ -10354,8 +10354,8 @@ window.openClientProfil = function(){
     +   '<div class="fld"><label>Email</label><input type="email" id="cpf-email" maxlength="120" value="'+((p.email||SESSION.email||'')).replace(/"/g,'&quot;')+'" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:10px;padding:11px;color:var(--white);font-size:14px;outline:none;box-sizing:border-box"></div>'
     +   '<button onclick="clSaveProfil()" style="width:100%;background:var(--gold);border:none;border-radius:12px;padding:13px;color:#111;font-weight:800;cursor:pointer;margin-bottom:8px">Enregistrer</button>'
     +   '<p style="color:var(--muted);font-size:11px;text-align:center;margin:0 0 18px">Vos modifications sont transmises à notre équipe pour mise à jour de votre compte.</p>'
-    // Parrainage
-    +   '<div style="background:linear-gradient(135deg,rgba(200,169,110,0.12),rgba(200,169,110,0.05));border:1px solid rgba(200,169,110,0.3);border-radius:14px;padding:16px;margin-bottom:18px;text-align:center">'
+    // Parrainage (c59 : caché tant que l'admin ne l'a pas activé)
+    +   '<div id="cpf-parrain-bloc"'+(parrActif()?'':' hidden')+' style="background:linear-gradient(135deg,rgba(200,169,110,0.12),rgba(200,169,110,0.05));border:1px solid rgba(200,169,110,0.3);border-radius:14px;padding:16px;margin-bottom:18px;text-align:center">'
     +     '<div style="font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px">🎁 Votre code de parrainage</div>'
     +     '<div style="font-size:26px;font-weight:800;font-family:Inter,sans-serif;color:var(--gold);letter-spacing:.08em;margin-bottom:10px">'+clReferralCode()+'</div>'
     +     '<button onclick="clPartagerParrainage()" style="background:var(--gold);border:none;border-radius:10px;padding:10px 18px;color:#111;font-weight:800;cursor:pointer">📤 Partager</button>'
@@ -10779,6 +10779,7 @@ async function promoVerifier(code){
   } catch(e){ return undefined; }
 }
 window.renderPromos = async function(){
+  try { parrActifCharger(); } catch(e) {}
   const box = document.getElementById('promo-list'); if(!box) return;
   await loadPromos();
   const codes = Object.keys(window._promos||{});
@@ -10849,6 +10850,46 @@ window.deletePromo = function(code){
 const PARR_PCT = 10;
 const PARR_ATTENTE = 'mobilea_parrain_attente';
 function parrEstCode(code) { return /^MOB-[A-Z0-9]{4,10}$/.test(String(code || '')); }
+// c59 : interrupteur de l'admin (/parrainage/actif, lisible sans être connecté). Absent ou faux = parrainage désactivé :
+// ni case, ni code dans le profil, et un code MOB-… est refusé comme un code inconnu.
+window._parrActif = false;
+async function parrActifCharger() {
+  try {
+    const r = await fetch(`${FB_URL}/parrainage/actif.json`);
+    if (r.ok) window._parrActif = ((await r.json()) === true);
+  } catch (e) {}
+  parrAfficher();
+  return window._parrActif;
+}
+function parrActif() { return window._parrActif === true; }
+// Montre ou cache tout ce qui parle de parrainage.
+function parrAfficher() {
+  const on = parrActif();
+  try { const b = document.getElementById('cl-reg-parrain-bloc'); if (b) b.hidden = !on; } catch (e) {}
+  try { const l = document.getElementById('cb-promo-lib'); if (l) l.textContent = on ? 'Code promo ou de parrainage (optionnel)' : 'Code promo (optionnel)'; } catch (e) {}
+  try { const p = document.getElementById('cpf-parrain-bloc'); if (p) p.hidden = !on; } catch (e) {}
+  try {
+    const s = document.getElementById('parr-admin-etat'), bt = document.getElementById('parr-admin-btn');
+    if (s) { s.textContent = on ? '🟢 Activé — les clients voient leur code et la case de parrainage' : '⚪ Désactivé — personne ne voit le parrainage'; s.style.color = on ? 'var(--green)' : 'var(--muted2)'; }
+    if (bt) bt.textContent = on ? 'Désactiver' : 'Activer';
+  } catch (e) {}
+}
+// Admin : activer / désactiver.
+window.parrBasculer = async function() {
+  if (!(SESSION && SESSION.role === 'admin')) { showToast('Réservé à l\'administrateur', true); return; }
+  await parrActifCharger();
+  const cible = !parrActif();
+  if (!confirm(cible ? 'Activer le parrainage ?\n\nLes clients verront leur code de parrainage, la case à l\'inscription et à la réservation (10 % sur le premier transfert du filleul).' : 'Désactiver le parrainage ?\n\nPlus personne ne verra le code ni la case, et les codes de parrainage seront refusés.')) return;
+  try {
+    const r = await fetch(`${FB_URL}/parrainage/actif.json${authParam(await getAuthToken())}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cible) });
+    if (!r.ok) { showToast('Réglage refusé (' + r.status + ')', true); return; }
+    window._parrActif = cible; parrAfficher();
+    try { await addLog((cible ? '🎁 Parrainage activé' : '🎁 Parrainage désactivé') + ' par ' + SESSION.name); } catch (e) {}
+    showToast(cible ? 'Parrainage activé ✓' : 'Parrainage désactivé ✓');
+  } catch (e) { showToast('Réglage impossible', true); }
+};
+window.parrActifCharger = parrActifCharger; window.parrActif = parrActif; window.parrAfficher = parrAfficher;
+try { setTimeout(parrActifCharger, 1500); } catch (e) {}
 function parrUid() { try { return (window.fbAuth && window.fbAuth.currentUser && window.fbAuth.currentUser.uid) || (SESSION && SESSION.uid) || ''; } catch (e) { return ''; } }
 // Code du client connecté : tiré de son identifiant (unique), plus de son nom.
 function parrMonCode() {
@@ -10869,6 +10910,7 @@ async function parrEcrire(chemin, corps) {
 // Enregistre le code du client connecté (une fois), puis le code de parrainage saisi à l'inscription s'il y en a un.
 async function parrDemarrer() {
   if (!(SESSION && SESSION.role === 'client') || window._parrDemarre) return;
+  if (!(await parrActifCharger())) return;                                   // c59 : désactivé → rien
   const uid = parrUid(); if (!uid) return;
   window._parrDemarre = true;
   try {
@@ -10904,6 +10946,7 @@ function parrDejaVoyage(saufId) {
 // ou null ; la raison du refus est dans window._parrRaison.
 async function parrVerifier(code) {
   window._parrRaison = '';
+  if (!(await parrActifCharger())) { window._parrRaison = 'Code invalide ou expiré'; return null; }   // c59
   if (!(SESSION && SESSION.role === 'client')) { window._parrRaison = 'Code réservé aux clients'; return null; }
   if (SESSION.isGClient || SESSION.isPartenaire) { window._parrRaison = 'Le parrainage n\'est pas encore disponible pour ce compte'; return null; }
   if (parrDejaVoyage()) { window._parrRaison = 'Le code de parrainage est valable uniquement sur votre premier transfert'; return null; }
@@ -10923,6 +10966,7 @@ async function parrMarquerUtilise(courseId) {
 // À l'ouverture de la réservation : si un parrainage attend, le code est déjà rempli.
 async function parrPreremplir() {
   try {
+    if (!(await parrActifCharger())) return;                                 // c59
     if (!(SESSION && SESSION.role === 'client') || SESSION.isGClient || SESSION.isPartenaire || parrDejaVoyage()) return;
     const el = document.getElementById('cb-promo'); if (!el || String(el.value || '').trim()) return;
     const moi = await parrLire('filleuls/' + parrUid());
