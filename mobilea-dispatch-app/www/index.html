@@ -2131,6 +2131,7 @@ body[data-nuit="1"] .cb-modes button{color:#c9d5ec!important}
             <div class="fld"><label>Email *</label><input type="email" id="cl-reg-email" placeholder="votre@email.com" maxlength="100"></div>
             <div class="fld"><label>Mot de passe *</label><input type="password" id="cl-reg-pass" placeholder="Min. 8 caractères" maxlength="128"></div>
             <div class="fld"><label>Confirmer *</label><input type="password" id="cl-reg-pass2" placeholder="••••••••" maxlength="128" onkeydown="if(event.key==='Enter')doClientSignup()"></div>
+            <div class="fld"><label>Code de parrainage (optionnel)</label><input type="text" id="cl-reg-parrain" placeholder="MOB-XXXXXX" maxlength="14" autocomplete="off" autocapitalize="characters" style="text-transform:uppercase"><div style="font-size:11px;color:var(--muted);margin-top:4px">Un ami vous a donné son code ? 10 % sur votre premier transfert.</div></div>
             <button class="btn-login" onclick="doClientSignup()">Créer mon compte →</button>
             <p style="font-size:11px;color:var(--muted);text-align:center;margin:10px 0 0;line-height:1.4">En créant un compte, vous acceptez notre <a href="#" onclick="mobileaOuvrirConfidentialite();return false;" style="color:var(--gold)">politique de confidentialité</a>.</p>
             <div id="cl-signup-ok" style="display:none;margin-top:12px;padding:12px;background:#f0fdf4;border:1px solid #86efac;border-radius:var(--r-sm);font-size:13px;color:#166534;text-align:center">
@@ -4173,7 +4174,7 @@ body[data-nuit="1"] .cb-modes button{color:#c9d5ec!important}
 
       <!-- #5 Code promo -->
       <div class="cb-sec">Compléments</div>
-      <div class="fld"><label>Code promo (optionnel)</label>
+      <div class="fld"><label>Code promo ou de parrainage (optionnel)</label>
         <input type="text" id="cb-promo" maxlength="40" placeholder="Entrez votre code" onchange="cbApplyPromo()" onblur="cbApplyPromo()" style="width:100%;background:var(--dark);border:1px solid var(--border2);border-radius:var(--r-sm);padding:10px;color:var(--white);font-size:13px;outline:none;text-transform:uppercase">
         <div id="cb-promo-res" style="font-size:11px;margin-top:4px;min-height:14px"></div>
       </div>
