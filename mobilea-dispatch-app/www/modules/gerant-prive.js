@@ -749,7 +749,7 @@ window.gaAttribuerListe = function() {
   const rang = function(ch){
     const nom = ((ch.prenom||'') + ' ' + (ch.nom||'')).trim();
     return '<div onclick="gaAttribuerA(\'' + ch._id + '\')" style="padding:11px 12px;border:1px solid #e5e7eb;border-radius:10px;margin-bottom:6px;cursor:pointer">'
-      + '<div style="font-weight:700;font-size:14px">' + E(nom) + '</div>'
+      + '<div style="font-weight:700;font-size:14px">' + E(nom) + ((ch.uid && ch.uid === gUid()) ? ' <span style="font-size:11px;color:#7c3aed">👔 moi-même</span>' : '') + '</div>'
       + '<div style="font-size:12px;color:#6b7280">' + E(ch.tel || '(pas de téléphone)') + (ch.vehicule ? ' · ' + E(ch.vehicule) : '') + (ch.statut === 'disponible' ? ' · <span style="color:#16a34a">● disponible</span>' : '') + '</div></div>';
   };
   const miens = f(window._gaCh.miens), reseau = f(window._gaCh.reseau).slice(0, 60);
@@ -793,6 +793,7 @@ window.gaAttribuerA = async function(chId) {
     gSheetFermer('ga-sheet'); gJT('✅ Attribué à ' + nom, ctx.id);
   } catch(e) { showToast('Attribution impossible', true); }
   window.renderGerantAgenda(true);
+  try { const _pt = document.getElementById('page-gerant-transferts'); if (_pt && _pt.classList.contains('on')) window.renderGerantTransferts(); } catch(e) {}
 };
 
 // ── Confier un transfert à un sous-traitant ─────────────────────────────────
@@ -943,7 +944,7 @@ window.gaDepuisListe = async function(id, action) {
   if (!gerantAccesTransferts()) { showToast('Accès non autorisé', true); return; }
   if (!gaTrouver(id)) { try { GA.liste = await gMesTransferts(); } catch(e) {} }
   if (!gaTrouver(id)) { showToast('Transfert introuvable', true); return; }
-  if (action === 'dup') window.gaDupliquer(id); else window.gaModifier(id);
+  if (action === 'dup') window.gaDupliquer(id); else if (action === 'attr') window.gaAttribuer(id); else window.gaModifier(id);
 };
 window.gaModifierOK = async function(id) {
   const c = gaTrouver(id); if (!c) return;
