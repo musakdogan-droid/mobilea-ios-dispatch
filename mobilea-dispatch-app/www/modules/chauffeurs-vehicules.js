@@ -33,7 +33,7 @@ function renderChauffeurs() {
     const av=name.split(' ').map(n=>n[0]||'').join('').slice(0,2).toUpperCase();
     return`<div class="ic" style="cursor:pointer" onclick="viewChauffeurCourses('${c._id}')">
       <div class="ic-h">
-        <div style="width:42px;height:42px;border-radius:50%;background:linear-gradient(135deg,${c.vehicule==='van'||c.vehicule==='sprinter'?'var(--blue),var(--purple)':'var(--gold),var(--orange)'});display:flex;align-items:center;justify-content:center;font-family:'Inter',sans-serif;font-weight:700;font-size:14px;color:var(--black);flex-shrink:0">${av}</div>
+        <div style="width:42px;height:42px;border-radius:50%;background:linear-gradient(135deg,${c.vehicule==='van'||c.vehicule==='sprinter'?'var(--blue),var(--purple)':'var(--gold),var(--orange)'});display:flex;align-items:center;justify-content:center;font-family:'Inter',sans-serif;font-weight:700;font-size:14px;color:var(--black);flex-shrink:0">${chAv(c, av)}</div>
         <div style="flex:1;min-width:0">
           <div class="ic-t">${E(name)}</div>
           <div class="ic-s">${vI(c.vehicule)}</div>
@@ -102,7 +102,7 @@ window.viewChauffeurCourses = function(id) {
   ov.innerHTML = `
     <div style="background:#fff;border-radius:16px;width:560px;max-width:100%;max-height:85vh;overflow:hidden;display:flex;flex-direction:column">
       <div style="padding:16px 20px;border-bottom:1px solid #f0f2f5;display:flex;align-items:center;gap:12px">
-        <div style="width:42px;height:42px;border-radius:50%;background:linear-gradient(135deg,var(--gold),var(--orange));display:flex;align-items:center;justify-content:center;font-family:'Inter',sans-serif;font-weight:800;font-size:16px;color:#fff;flex-shrink:0">${name.split(' ').map(n=>n[0]||'').join('').slice(0,2).toUpperCase()}</div>
+        <div style="width:42px;height:42px;border-radius:50%;background:linear-gradient(135deg,var(--gold),var(--orange));display:flex;align-items:center;justify-content:center;font-family:'Inter',sans-serif;font-weight:800;font-size:16px;color:#fff;flex-shrink:0">${chAv(ch, name.split(' ').map(n=>n[0]||'').join('').slice(0,2).toUpperCase())}</div>
         <div>
           <div style="font-family:'Inter',sans-serif;font-size:17px;font-weight:800">${name}</div>
           <div style="font-size:12px;color:#777">${vI(ch.vehicule)} • ${courses.length} course(s) au total</div>
