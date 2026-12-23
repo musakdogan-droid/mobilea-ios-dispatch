@@ -125,9 +125,7 @@ window.dispatchToNearest = async function(courseId, departLat, departLng) {
     if(docsBloque(ch)) return false;
     if(!ch.gps||!ch.gpsActive) return false;
     const chVeh = ch.vehicule||'berline';
-    if(veh==='van'&&(chVeh==='berline'||chVeh==='eco')) return false;
-    if(veh==='sprinter'&&!['sprinter','bus'].includes(chVeh)) return false;
-    if(veh==='bus'&&chVeh!=='bus') return false;
+    if(!gammeChauffeurRecoit(chVeh, veh)) return false;      // c54 : Éco → Éco · Berline → Éco + Berline · Van → Éco + Berline + Van
     // Pas de conflit
     const name = ch.prenom+(ch.nom?' '+ch.nom:'');
     return !detectConflict(name, course.datetime, courseId, allCourses, course.depart||course.lieu);
@@ -203,9 +201,7 @@ async function buildOfferCandidates(course, departLat, departLng) {
     if(docsBloque(ch)) return false;
     if(!ch.gps||!ch.gpsActive) return false;
     const chVeh = ch.vehicule||'berline';
-    const chRank = rank[chVeh] || 1;
-    // Le véhicule du chauffeur doit être au moins aussi grand que celui demandé
-    if(chRank < need) return false;
+    if(!gammeChauffeurRecoit(chVeh, veh)) return false;      // c54
     const name = ch.prenom+(ch.nom?' '+ch.nom:'');
     return !detectConflict(name, course.datetime, course._id, allCourses, course.depart||course.lieu);
   });
