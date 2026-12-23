@@ -481,6 +481,8 @@ async function chPhotoEnvoyer(file) {
   finally { window._chPhotoEnCours = false; }
 }
 
+// c56 : 2e lien de vérification d'un vol (fiche Google du vol : statut, heure prévue, terminal).
+function volLien2(vol) { return 'https://www.google.com/search?q=' + encodeURIComponent('vol ' + String(vol || '').replace(/\s+/g, '').toUpperCase()); }
 // ── DURÉE DES SESSIONS (durcie le 15/12/2026) ──
 // Déconnexion automatique après une durée SANS ACTIVITÉ, selon le compte :
 //   admin, dispatch, agent sécurité, chauffeur, gérant : 18 h   ·   client : jamais (illimité)
@@ -1087,7 +1089,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-23-c55';
+const APP_JEU = '2026-12-23-c56';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -13683,7 +13685,7 @@ function extCourseCard() {
   }).join('');
   const msgBtn = (contacts.length && c.extChauffeurNom) ? `<button onclick="extMessagePassagers()" style="${EXT_BTN};width:100%;background:#7c3aed;margin-top:10px">✉️ Envoyer le message d'accueil aux passagers</button>` : '';
   // Vol
-  const volHtml = c.vol ? `<a href="https://www.flightradar24.com/data/flights/${encodeURIComponent(String(c.vol).replace(/\s+/g,'').toLowerCase())}" target="_blank" rel="noopener" style="display:block;background:#0e3a44;border:1px solid #0891b2;border-radius:10px;padding:10px 12px;color:#67e8f9;text-decoration:none;font-size:13px;font-weight:700;margin-top:12px">✈️ Vol ${E(c.vol)} — suivre le vol en direct</a>` : '';
+  const volHtml = c.vol ? `<a href="https://www.flightradar24.com/data/flights/${encodeURIComponent(String(c.vol).replace(/\s+/g,'').toLowerCase())}" target="_blank" rel="noopener" style="display:block;background:#0e3a44;border:1px solid #0891b2;border-radius:10px;padding:10px 12px;color:#67e8f9;text-decoration:none;font-size:13px;font-weight:700;margin-top:12px">✈️ Vol ${E(c.vol)} — suivre le vol en direct</a><a href="${volLien2(c.vol)}" target="_blank" rel="noopener" style="display:block;background:#0e3a44;border:1px solid #0891b2;border-radius:10px;padding:10px 12px;color:#67e8f9;text-decoration:none;font-size:13px;font-weight:700;margin-top:8px">🔎 Vol ${E(c.vol)} — vérifier l'heure et le terminal</a>` : '';
   // Paiement
   const payHtml = c.paiementBord
     ? `<div style="background:#052e1b;border:2px solid #16a34a;border-radius:12px;padding:12px;margin-top:12px">
