@@ -805,7 +805,7 @@ window.autoDispatch = function(courseId) {
           return `<div data-chname="${name.toLowerCase()}" style="display:flex;align-items:center;gap:12px;padding:12px;background:#f8f9fa;border-radius:12px;margin-bottom:8px;cursor:pointer;border:2px solid transparent;transition:all 0.15s"
             onmouseover="this.style.borderColor='#b8860b'" onmouseout="this.style.borderColor='transparent'"
             onclick="doAutoDispatch('${JA(courseId)}','${JA(name)}',this.closest('div[style*=fixed]'))">
-            <div style="width:40px;height:40px;border-radius:50%;background:linear-gradient(135deg,#b8860b,#d4a017);display:flex;align-items:center;justify-content:center;font-family:'Inter',sans-serif;font-weight:800;font-size:14px;color:#fff;flex-shrink:0">${av}</div>
+            <div style="width:40px;height:40px;border-radius:50%;background:linear-gradient(135deg,#b8860b,#d4a017);display:flex;align-items:center;justify-content:center;font-family:'Inter',sans-serif;font-weight:800;font-size:14px;color:#fff;flex-shrink:0">${chAv(ch, av)}</div>
             <div style="flex:1">
               <div style="font-size:14px;font-weight:700;color:#111">${name}</div>
               <div style="font-size:11px;color:#777">${vehIco} ${ch.vehicule||'berline'} • ${todayCourses} course(s) aujourd'hui${hint}</div>
