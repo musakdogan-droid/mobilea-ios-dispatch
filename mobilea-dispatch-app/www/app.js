@@ -1089,7 +1089,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-23-c57';
+const APP_JEU = '2026-12-23-c58';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -4326,6 +4326,7 @@ function startApp() {
   document.querySelectorAll('.nsec').forEach(n => n.style.display = '');
   document.querySelectorAll('.dyn-nav').forEach(n => n.remove());
   if (SESSION.role === 'client') {
+    try { setTimeout(function(){ parrDemarrer(); }, 2500); } catch(e) {}   // c58 : parrainage
     // Client portal — simplified nav
     document.querySelectorAll('.ni').forEach(n => n.style.display = 'none');
     document.querySelectorAll('.nsec').forEach(n => n.style.display = 'none');
@@ -10082,6 +10083,9 @@ window.doClientSignup = async function() {
   const pass2=document.getElementById('cl-reg-pass2')?.value||'';
   const err=document.getElementById('cl-err');
   err.style.color=''; err.textContent='';
+  { const _pc = _promoCleanCode(document.getElementById('cl-reg-parrain')?.value||'');                // c58
+    if(_pc && !parrEstCode(_pc)) { err.textContent='Code de parrainage invalide (exemple : MOB-AB12CD). Laissez la case vide si vous n\'en avez pas.'; return; }
+    try { if(_pc) localStorage.setItem(PARR_ATTENTE, _pc); else localStorage.removeItem(PARR_ATTENTE); } catch(e){} }
   if(!prenom||!nom||!tel||!email||!pass){err.textContent='Tous les champs sont obligatoires';return;}
   if(pass.length<8){err.textContent='Mot de passe min. 8 caractères';return;}
   if(pass!==pass2){err.textContent='Les mots de passe ne correspondent pas';return;}
@@ -10766,6 +10770,7 @@ async function loadPromos(){
 // vérification n'a pas pu se faire (hors connexion, serveur injoignable).
 async function promoVerifier(code){
   if(!code) return null;
+  if(parrEstCode(code)) { try { return await parrVerifier(code); } catch(e){ return undefined; } }   // c58
   try {
     const r = await fetch(`${FB_URL}/settings/promos/${encodeURIComponent(code)}.json${authParam(await getAuthToken())}`);
     if(!r.ok) return (r.status === 401 || r.status === 403) ? null : undefined;
@@ -10836,6 +10841,96 @@ window.deletePromo = function(code){
   });
 };
 
+// ═══ c58 (23/12/2026) : PARRAINAGE ═══════════════════════════════════════════
+// Chaque client a un code « MOB-XXXXXX » enregistré dans /parrainage/codes/{code} = { uid, at }.
+// Un nouveau client (le filleul) saisit le code d'un autre client, à l'inscription ou dans « Code promo » :
+// 10 % sur son PREMIER transfert, UNE seule fois (/parrainage/filleuls/{uid} = { code, parrainUid, at, utilise }).
+// La base refuse un code inventé, son propre code, et une deuxième utilisation (règles Firebase).
+const PARR_PCT = 10;
+const PARR_ATTENTE = 'mobilea_parrain_attente';
+function parrEstCode(code) { return /^MOB-[A-Z0-9]{4,10}$/.test(String(code || '')); }
+function parrUid() { try { return (window.fbAuth && window.fbAuth.currentUser && window.fbAuth.currentUser.uid) || (SESSION && SESSION.uid) || ''; } catch (e) { return ''; } }
+// Code du client connecté : tiré de son identifiant (unique), plus de son nom.
+function parrMonCode() {
+  const seed = String(parrUid() || (SESSION && (SESSION.email || SESSION.name)) || 'MOBILEA');
+  let h1 = 0, h2 = 7;
+  for (let i = 0; i < seed.length; i++) { h1 = ((h1 << 5) - h1 + seed.charCodeAt(i)) | 0; h2 = (h2 * 31 + seed.charCodeAt(i) * (i + 1)) | 0; }
+  return 'MOB-' + (Math.abs(h1).toString(36) + Math.abs(h2).toString(36)).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 7);
+}
+async function parrLire(chemin) {
+  const r = await fetch(`${FB_URL}/parrainage/${chemin}.json${authParam(await getAuthToken())}`);
+  if (!r.ok) return (r.status === 401 || r.status === 403) ? null : undefined;
+  return await r.json();
+}
+async function parrEcrire(chemin, corps) {
+  const r = await fetch(`${FB_URL}/parrainage/${chemin}.json${authParam(await getAuthToken())}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corps) });
+  return r.ok;
+}
+// Enregistre le code du client connecté (une fois), puis le code de parrainage saisi à l'inscription s'il y en a un.
+async function parrDemarrer() {
+  if (!(SESSION && SESSION.role === 'client') || window._parrDemarre) return;
+  const uid = parrUid(); if (!uid) return;
+  window._parrDemarre = true;
+  try {
+    const code = parrMonCode();
+    const d = await parrLire('codes/' + code);
+    if (d === null) await parrEcrire('codes/' + code, { uid: uid, at: new Date().toISOString() });
+  } catch (e) { window._parrDemarre = false; }
+  try {
+    const att = _promoCleanCode(localStorage.getItem(PARR_ATTENTE) || '');
+    if (att) { const r = await parrRattacher(att); if (r.ok || r.definitif) localStorage.removeItem(PARR_ATTENTE); }
+  } catch (e) {}
+}
+// Rattache le client connecté à un parrain. { ok, parrainUid } ou { ok:false, raison, definitif }.
+async function parrRattacher(code) {
+  code = _promoCleanCode(code);
+  const uid = parrUid();
+  if (!uid || !parrEstCode(code)) return { ok: false, raison: 'Code de parrainage invalide', definitif: true };
+  const moi = await parrLire('filleuls/' + uid);
+  if (moi === undefined) return { ok: false, raison: 'Vérification impossible pour le moment, réessayez' };
+  if (moi && moi.code) return (moi.code === code) ? { ok: true, parrainUid: moi.parrainUid, etat: moi } : { ok: false, raison: 'Un autre code de parrainage est déjà enregistré sur votre compte', definitif: true };
+  const c = await parrLire('codes/' + code);
+  if (c === undefined) return { ok: false, raison: 'Vérification impossible pour le moment, réessayez' };
+  if (!c || !c.uid) return { ok: false, raison: 'Code de parrainage inconnu', definitif: true };
+  if (c.uid === uid) return { ok: false, raison: 'Vous ne pouvez pas utiliser votre propre code', definitif: true };
+  const ok = await parrEcrire('filleuls/' + uid, { code: code, parrainUid: c.uid, at: new Date().toISOString() });
+  return ok ? { ok: true, parrainUid: c.uid, etat: { code: code, parrainUid: c.uid } } : { ok: false, raison: 'Code de parrainage refusé' };
+}
+// Le client a-t-il déjà un transfert (hors annulés) ? L'offre ne vaut que pour le premier.
+function parrDejaVoyage(saufId) {
+  return (D.courses || []).some(function(c){ return c && c._id !== saufId && ['annulee', 'refusee'].indexOf(c.statut) < 0; });
+}
+// Vérifie un code de parrainage pour la réservation en cours. Renvoie la remise ({type:'pct', valeur:10, parrainage:true})
+// ou null ; la raison du refus est dans window._parrRaison.
+async function parrVerifier(code) {
+  window._parrRaison = '';
+  if (!(SESSION && SESSION.role === 'client')) { window._parrRaison = 'Code réservé aux clients'; return null; }
+  if (SESSION.isGClient || SESSION.isPartenaire) { window._parrRaison = 'Le parrainage n\'est pas encore disponible pour ce compte'; return null; }
+  if (parrDejaVoyage()) { window._parrRaison = 'Le code de parrainage est valable uniquement sur votre premier transfert'; return null; }
+  const r = await parrRattacher(code);
+  if (!r.ok) { window._parrRaison = r.raison || 'Code de parrainage refusé'; return r.definitif ? null : undefined; }
+  const u = r.etat && r.etat.utilise;
+  if (u && u.courseId) {
+    const c = (D.courses || []).find(function(x){ return x && x._id === u.courseId; });
+    if (!c || c.statut !== 'annulee') { window._parrRaison = 'Votre code de parrainage a déjà été utilisé'; return null; }
+  }
+  return { type: 'pct', valeur: PARR_PCT, actif: true, parrainage: true, parrainUid: r.parrainUid };
+}
+// Après l'enregistrement de la réservation : l'offre est consommée (une seule fois).
+async function parrMarquerUtilise(courseId) {
+  try { const uid = parrUid(); if (uid && courseId) await parrEcrire('filleuls/' + uid + '/utilise', { courseId: courseId, at: new Date().toISOString() }); } catch (e) {}
+}
+// À l'ouverture de la réservation : si un parrainage attend, le code est déjà rempli.
+async function parrPreremplir() {
+  try {
+    if (!(SESSION && SESSION.role === 'client') || SESSION.isGClient || SESSION.isPartenaire || parrDejaVoyage()) return;
+    const el = document.getElementById('cb-promo'); if (!el || String(el.value || '').trim()) return;
+    const moi = await parrLire('filleuls/' + parrUid());
+    if (moi && moi.code && !(moi.utilise && moi.utilise.courseId) && !String(el.value || '').trim()) { el.value = moi.code; if (typeof cbApplyPromo === 'function') cbApplyPromo(); }
+  } catch (e) {}
+}
+window.parrDemarrer = parrDemarrer; window.parrPreremplir = parrPreremplir; window.parrMonCode = parrMonCode;
+
 // Validation côté client (au moment de la réservation)
 function cbPromoDiscount(gross){
   if(!window._cbPromo || !(gross>0)) return 0;
@@ -10851,8 +10946,8 @@ window.cbApplyPromo = async function(){
   if(!code){ if(res) res.innerHTML=''; return; }
   const p = await promoVerifier(code);
   if(p === undefined){ if(res) res.innerHTML='<span style="color:#e57373">Vérification impossible pour le moment, réessayez</span>'; return; }
-  if(!p || p.actif===false){ if(res) res.innerHTML='<span style="color:#e57373">Code invalide ou expiré</span>'; return; }
-  window._cbPromo={code:code,type:p.type,valeur:p.valeur};
+  if(!p || p.actif===false){ if(res) res.innerHTML='<span style="color:#e57373">'+E((parrEstCode(code) && window._parrRaison) || 'Code invalide ou expiré')+'</span>'; return; }
+  window._cbPromo={code:code,type:p.type,valeur:p.valeur,parrainage:(p.parrainage===true)};
   const gross=(typeof cbCurrentPrix!=='undefined'?cbCurrentPrix:0)||0;
   const rem=cbPromoDiscount(gross);
   if(res) res.innerHTML = gross>0 ? '<span style="color:#2ecc8a">✓ Code appliqué : -'+rem.toFixed(0)+' € → '+Math.max(0,gross-rem).toFixed(0)+' €</span>' : '<span style="color:#2ecc8a">✓ Code valide — remise appliquée au total</span>';
@@ -11294,6 +11389,7 @@ window.submitClientBooking=async function(){
     try { openMo('client-booking'); } catch(e){} // le formulaire garde ce qui a été saisi
     return;
   }
+  if(window._cbPromo && window._cbPromo.parrainage && _remisePromo > 0) await parrMarquerUtilise(newId);   // c58 : parrainage consommé
   await loadAll();
 
   // RÈGLE DES 20 MINUTES : le dispatch automatique au chauffeur le plus proche
