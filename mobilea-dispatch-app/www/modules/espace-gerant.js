@@ -642,11 +642,12 @@ window.renderGerantTransferts = async function(){
       + '<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border2);font-size:12px;line-height:1.7">'
       +   '<div style="color:var(--muted)">👔 Créé par : <span style="color:var(--white);font-weight:700">'+E((c.donneurOrdre&&c.donneurOrdre.nom)||c.soc_nom||c.createdBy||'—')+'</span></div>'
       +   '<div style="color:var(--muted)">💳 Paiement : <span style="font-weight:700;color:'+(estPaiementABord(c)?'#16a34a':'#2563eb')+'">'+(estPaiementABord(c)?'💵 À bord (encaisse le client)':'🧾 En compte')+'</span></div>'
-      +   '<div style="color:var(--muted)">🚕 Chauffeur : '+(c.chauffeur?('<span style="color:#16a34a;font-weight:700">'+E(c.chauffeur)+'</span>'):'<span style="color:#f59e0b;font-weight:700">en attente d\'acceptation</span>')+'</div>'
+      +   '<div style="color:var(--muted)">🚕 Chauffeur : '+(c.chauffeur?('<span style="color:#16a34a;font-weight:700">'+E(c.chauffeur)+'</span>'):'<span style="color:#f59e0b;font-weight:700">'+(c.statut==='nouvelle'?'à attribuer':'en attente d\'acceptation')+'</span>')+'</div>'
       + '</div>'
       + contactHtml(c)
       + (gerantAccesTransferts() ? '<button onclick="gaDepuisListe(\''+c._id+'\',\'mod\')" style="margin-top:10px;margin-right:8px;background:#eff6ff;border:1px solid #93c5fd;border-radius:8px;padding:8px 14px;font-size:12px;color:#1d4ed8;font-weight:700;cursor:pointer">✏️ Modifier</button>'
           + '<button onclick="gaDepuisListe(\''+c._id+'\',\'dup\')" style="margin-top:10px;margin-right:8px;background:#ecfeff;border:1px solid #67e8f9;border-radius:8px;padding:8px 14px;font-size:12px;color:#0e7490;font-weight:700;cursor:pointer">📄 Dupliquer</button>' : '')
+      + ((gerantAccesTransferts() && !c.chauffeur && ['nouvelle','offre_ouverte','offre_prioritaire'].indexOf(c.statut)>=0) ? '<button onclick="gaDepuisListe(\''+c._id+'\',\'attr\')" style="margin-top:10px;margin-right:8px;background:#f5f3ff;border:1px solid #c4b5fd;border-radius:8px;padding:8px 14px;font-size:12px;color:#6d28d9;font-weight:700;cursor:pointer">👤 Attribuer</button>' : '')
       + (canRepropose ? '<button onclick="gerantReproposerTransfert(\''+c._id+'\')" style="margin-top:10px;margin-right:8px;background:#fff7ed;border:1px solid #fdba74;border-radius:8px;padding:8px 14px;font-size:12px;color:#c2410c;font-weight:700;cursor:pointer">🔄 Reproposer au réseau</button>' : '')
       + (canCancel ? '<button onclick="gerantAnnulerTransfert(\''+c._id+'\')" style="margin-top:10px;background:#fef2f2;border:1px solid #fca5a5;border-radius:8px;padding:8px 14px;font-size:12px;color:#dc2626;font-weight:700;cursor:pointer">Annuler ce transfert</button>' : '')
       + '</div>';
@@ -767,7 +768,13 @@ window.renderGerantNouveau = async function(){
     var sel = document.getElementById('gn-mon-ch');
     if(sel && data && data.mesChauffeurs){
       var opts = '<option value="">— Choisir un de mes chauffeurs —</option>';
-      data.mesChauffeurs.filter(function(ch){ return ch.gerant!==true; }).forEach(function(ch){
+      // c55 : le gérant peut réaliser le transfert lui-même.
+      try {
+        var _uidG = (window.fbAuth && window.fbAuth.currentUser && window.fbAuth.currentUser.uid) || '';
+        var _moi = (data.mesChauffeurs||[]).concat(D.chauffeurs||[]).find(function(x){ return x && x._id && ((_uidG && x.uid === _uidG) || (SESSION.chauffeurId && x._id === SESSION.chauffeurId) || (x.prenom+(x.nom?' '+x.nom:'')) === SESSION.name); });
+        if(_moi){ window._gnMoi = _moi; opts += '<option value="'+_moi._id+'">👔 Moi-même — '+E(_moi.prenom + (_moi.nom?' '+_moi.nom:''))+'</option>'; }
+      } catch(e){}
+      data.mesChauffeurs.filter(function(ch){ return ch.gerant!==true && !(window._gnMoi && ch._id === window._gnMoi._id); }).forEach(function(ch){
         var nom = ch.prenom + (ch.nom?' '+ch.nom:'');
         opts += '<option value="'+ch._id+'">'+E(nom)+'</option>';
       });
@@ -991,6 +998,25 @@ window.gerantCreerTransfert = async function(mode){
   var _gPriv = null;
   try { _gPriv = gPrivPreparer(base, paiementBord); } catch(e){ _gPriv = null; }
 
+  if(mode==='plus_tard'){
+    // c55 : enregistré sans chauffeur, proposé à personne. Le gérant l'attribue ensuite (Agenda ou Mes transferts).
+    base.chauffeur = '';
+    base.statut = 'nouvelle';
+    showToast('Enregistrement…');
+    try {
+      var id0 = await fbPush('courses', base);
+      if(!id0){ showToast('⚠️ Échec : le transfert n\'a pas été enregistré (permissions ?)', true); return; }
+      fbInvalidate('courses');
+      if(_gPriv){ try { await gPrivEnregistrer(id0, _gPriv); } catch(e){ showToast('⚠️ Transfert créé, mais prix/client privés non enregistrés', true); } }
+      if(!_gPriv) try { await addLog('💾 Transfert gérant ('+SESSION.name+') enregistré sans chauffeur : '+dep+' → '+arr, id0); } catch(e){}
+      showToast('✅ Transfert enregistré — chauffeur à attribuer');
+      try { gJournal('Transfert créé sans chauffeur — '+dep+' → '+arr); } catch(e){}
+      gerantResetTransfert();
+      try { gnAutreChClear(); } catch(e){}
+      try { gp(gOpt('agenda') ? 'gerant-agenda' : 'gerant-transferts'); } catch(e){}
+    } catch(e){ showToast('Erreur lors de l\'enregistrement', true); }
+    return;
+  }
   if(mode==='mon_chauffeur' || mode==='autre_chauffeur'){
     // Pour "mon_chauffeur" : <select> gn-mon-ch
     // Pour "autre_chauffeur" : <input hidden> gn-autre-ch (rempli par gnAutreChPick)
@@ -1004,7 +1030,7 @@ window.gerantCreerTransfert = async function(mode){
       return;
     }
     var mes = (window._gerantCache && window._gerantCache.mesChauffeurs) || [];
-    var ch = mes.find(function(x){return x._id===chId;}) || (D.chauffeurs||[]).find(function(x){return x._id===chId;}) || (window._gnReseau||[]).find(function(x){return x._id===chId;});
+    var ch = mes.find(function(x){return x._id===chId;}) || (D.chauffeurs||[]).find(function(x){return x._id===chId;}) || (window._gnReseau||[]).find(function(x){return x._id===chId;}) || ((window._gnMoi && window._gnMoi._id===chId) ? window._gnMoi : null);
     if(!ch){ showToast('Chauffeur introuvable', true); return; }
     var nomCh = ch.prenom + (ch.nom?' '+ch.nom:'');
     base.chauffeur = nomCh;
