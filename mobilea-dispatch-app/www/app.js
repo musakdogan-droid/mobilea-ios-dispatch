@@ -1089,7 +1089,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-23-c59';
+const APP_JEU = '2026-12-25-c60';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -4115,7 +4115,10 @@ window.estMarqueBLDispatch = estMarqueBLDispatch;
 // App Black Limousine Dispatch : à l'ouverture, aller directement sur
 // « Mon dispatch » du gérant (ou son tableau de bord à défaut).
 function marqueAccueil() {
-  if (!estMarqueBLDispatch()) return;
+  // c60 : application unique Black Limousine (variante « web ») — le gérant arrive lui aussi sur « Mon dispatch ».
+  let gerantWeb = false;
+  try { gerantWeb = estMarqueBLWeb() && !!SESSION && SESSION.role === 'chauffeur' && (SESSION.gerant === true || SESSION.gerantPro === true); } catch (e) {}
+  if (!estMarqueBLDispatch() && !gerantWeb) return;
   let n = 0;
   const essai = function() {
     const b = document.querySelector('#main-nav .ni[data-p="gerant-agenda"]') || document.querySelector('#main-nav .ni[data-p="gerant-dashboard"]');
