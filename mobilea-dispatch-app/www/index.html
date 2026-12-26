@@ -208,7 +208,11 @@ if (location.hostname === 'app.black-limousine.com') { (function(){
               window._appCheck = firebase.appCheck();
               window._appCheck.activate(new firebase.appCheck.CustomProvider({
                 getToken: function() {
-                  return _acPret.then(function() { return _acP.getToken({ forceRefresh: false }); }).then(function(r) {
+                  // c62 : jamais d'attente sans fin — sans réponse du module en 4 s, on renonce à la preuve pour cette fois.
+                  return Promise.race([
+                    _acPret.then(function() { return _acP.getToken({ forceRefresh: false }); }),
+                    new Promise(function(_r, rej) { setTimeout(function() { rej(new Error('module natif sans réponse (4 s)')); }, 4000); })
+                  ]).then(function(r) {
                     if (!r || !r.token) throw new Error('jeton natif vide');
                     var exp = Number(r.expireTimeMillis) || 0;
                     // Échéance absente ou déjà passée : on suppose 30 min (évite de redemander en boucle).
