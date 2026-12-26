@@ -1089,7 +1089,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-27-c62';
+const APP_JEU = '2026-12-27-c63';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -13834,7 +13834,7 @@ function extCourseCard() {
     ? `<div style="background:#052e1b;border:2px solid #16a34a;border-radius:12px;padding:12px;margin-top:12px">
         <div style="font-size:13px;font-weight:800;color:#4ade80">💵 Paiement à bord</div>
         ${c.aEncaisser!=null?`<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><span style="font-size:13px">À encaisser du client</span><span style="font-size:20px;font-weight:800;color:#4ade80">${fmtE(c.aEncaisser)}</span></div>`
-          + ((c.prixChauffeur!=null && c.aEncaisser > c.prixChauffeur) ? `<div style="font-size:11px;color:#fbbf24;margin-top:4px">dont ${fmtE(c.aEncaisser - c.prixChauffeur)} à reverser à MOBILEA</div>` : '') : ''}
+          + ((c.prixChauffeur!=null && c.aEncaisser > c.prixChauffeur) ? `<div style="font-size:11px;color:#fbbf24;margin-top:4px">dont ${fmtE(c.aEncaisser - c.prixChauffeur)} à reverser à ${estMarqueBL() ? 'Black Limousine' : 'MOBILEA'}</div>` : '') : ''}
       </div>`
     : (c.paiementBord === false ? `<div style="display:inline-block;background:#0b2447;border:1px solid #2563eb;border-radius:20px;padding:6px 12px;margin-top:12px;font-size:12px;font-weight:800;color:#93c5fd">🧾 En compte — rien à encaisser</div>` : '');
   return `
@@ -13905,7 +13905,7 @@ function extRenderIdentif() {
   root.innerHTML = `
     <div style="max-width:480px;margin:0 auto;padding:22px">
       <div style="text-align:center;margin:20px 0 24px">
-        <div style="font-size:22px;font-weight:800;color:#d4a933">MOBILEA</div>
+        <div style="font-size:22px;font-weight:800;color:#d4a933">${estMarqueBL() ? 'BLACK LIMOUSINE' : 'MOBILEA'}</div>
         <div style="font-size:13px;color:#9aa0a6;margin-top:4px">Course qui vous est confiée</div>
       </div>
       ${extCourseCard()}
@@ -13990,7 +13990,7 @@ function extRenderSuivi() {
   root.innerHTML = `
     <div style="max-width:480px;margin:0 auto;padding:22px">
       <div style="text-align:center;margin:20px 0 20px">
-        <div style="font-size:22px;font-weight:800;color:#d4a933">MOBILEA</div>
+        <div style="font-size:22px;font-weight:800;color:#d4a933">${estMarqueBL() ? 'BLACK LIMOUSINE' : 'MOBILEA'}</div>
         <div style="font-size:13px;color:#9aa0a6;margin-top:4px">Bonjour ${E(c.extChauffeurNom)}</div>
       </div>
       ${fini ? '' : extGpsBandeau()}
