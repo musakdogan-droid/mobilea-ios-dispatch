@@ -508,13 +508,15 @@ window.genererLienExterne = async function(id) {
   const isCapacitor = (location.protocol === 'capacitor:')
     || (location.origin && location.origin.indexOf('capacitor://') === 0)
     || !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
-  const base = isCapacitor ? PUBLIC_BASE : (location.origin + location.pathname);
+  // c63 : envoyé pour Black Limousine (application, adresse ou compte de la société) → adresse Black Limousine.
+  let _blLien = false; try { _blLien = typeof blContexte === 'function' && blContexte(); } catch (e) {}
+  const base = _blLien ? (BL_SITE + '/') : (isCapacitor ? PUBLIC_BASE : (location.origin + location.pathname));
   const lien = base + '#c/' + token;
 
   const d = c.datetime ? c.datetime.slice(8,10)+'/'+c.datetime.slice(5,7)+' '+c.datetime.slice(11,16) : '';
   const dep = c.depart||c.lieu||'';
   const arr = c.arrivee||'';
-  const _marque = (c.creePar === 'gerant' && SESSION && SESSION.socNom) ? SESSION.socNom : 'MOBILEA';
+  const _marque = (c.creePar === 'gerant' && SESSION && SESSION.socNom) ? SESSION.socNom : (_blLien ? 'Black Limousine' : 'MOBILEA');
   const smsTxt = `Bonjour, course ${_marque} le ${d} : ${dep} vers ${arr}. Suivez et validez ici : ${lien}`;
 
   // Si un chauffeur est assigné et qu'on a son numéro, on pré-remplit le destinataire.
