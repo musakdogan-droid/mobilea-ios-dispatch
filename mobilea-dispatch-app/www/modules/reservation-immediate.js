@@ -18,6 +18,28 @@ async function geocodeAddress(address) {
 
 // ─── bloc d'origine : lignes 20337 à 20494 de app.js (version du 14/12/2026, 14 modules) ───
 // ── DISPATCH AU CHAUFFEUR LE PLUS PROCHE (réservation immédiate) ──
+// c61 : trajet routier par le service public gratuit (Géoplateforme IGN). Sert aux distances d'AFFICHAGE qui
+// dépendent de la position d'un chauffeur — jamais à un prix. Mémoire 3 min, positions arrondies à ~100 m.
+// Rend {km, min} ou null (hors de France, panne, pas de réponse en 4 s).
+var _rpMem = {};
+function routePublique(oLat, oLng, dLat, dLng) {
+  return new Promise(function(resolve){
+    var n = function(x){ return (+x).toFixed(3); };
+    if ([oLat, oLng, dLat, dLng].some(function(x){ return x == null || x === '' || isNaN(+x); })) { resolve(null); return; }
+    var k = n(oLat) + ',' + n(oLng) + '>' + n(dLat) + ',' + n(dLng), m = _rpMem[k];
+    if (m && m.exp > Date.now()) { resolve(m.r); return; }
+    var fini = false;
+    var rendre = function(r){ if (fini) return; fini = true; if (r) _rpMem[k] = { exp: Date.now() + 180000, r: r }; resolve(r); };
+    var to = setTimeout(function(){ rendre(null); }, 4000);
+    try {
+      fetch('https://data.geopf.fr/navigation/itineraire?resource=bdtopo-osrm&profile=car&optimization=fastest&getSteps=false&getBbox=false&distanceUnit=meter&timeUnit=second&start=' + (+oLng) + ',' + (+oLat) + '&end=' + (+dLng) + ',' + (+dLat))
+        .then(function(r){ return r.ok ? r.json() : null; })
+        .then(function(j){ clearTimeout(to); rendre(j && typeof j.distance === 'number' && typeof j.duration === 'number' && j.distance >= 0 && j.duration >= 0 ? { km: j.distance / 1000, min: j.duration / 60 } : null); })
+        .catch(function(){ clearTimeout(to); rendre(null); });
+    } catch(e) { clearTimeout(to); rendre(null); }
+  });
+}
+window.routePublique = routePublique;
 function distanceKm(lat1, lng1, lat2, lng2) {
   const R = 6371;
   const dLat = (lat2-lat1)*Math.PI/180;
@@ -65,6 +87,12 @@ function trajetLabel(c){
 
 // Temps d'arrivée estimé du chauffeur via Google Maps (Distance Matrix, trajet routier réel)
 function getGoogleEtaMinutes(originLat, originLng, destLat, destLng) {
+  // c61 : service public gratuit d'abord ; Google seulement s'il ne répond pas (étranger, panne).
+  return routePublique(originLat, originLng, destLat, destLng).then(function(r){
+    return r ? Math.max(1, Math.round(r.min)) : _etaGoogleSecours(originLat, originLng, destLat, destLng);
+  }).catch(function(){ return _etaGoogleSecours(originLat, originLng, destLat, destLng); });
+}
+function _etaGoogleSecours(originLat, originLng, destLat, destLng) {
   return new Promise((resolve) => {
     if(typeof google === 'undefined' || !google.maps || !google.maps.DistanceMatrixService) { resolve(null); return; }
     try {
@@ -560,24 +588,10 @@ async function _fillOfferDistance(course){
     el.innerHTML = '🚕 '+pre+km.toFixed(1).replace('.',',')+' km de vous · '+pre+Math.max(1,Math.round(mins))+' min de route';
   };
   var withCoords = function(dLat, dLng){
-    try {
-      if(window.google && google.maps && google.maps.DistanceMatrixService){
-        var svc = new google.maps.DistanceMatrixService();
-        svc.getDistanceMatrix({ origins:[{lat:dLat,lng:dLng}], destinations:[{lat:pLat,lng:pLng}], travelMode:'DRIVING' },
-          function(res, status){
-            try {
-              if(status==='OK' && res.rows[0].elements[0].status==='OK'){
-                var e0 = res.rows[0].elements[0];
-                show(e0.distance.value/1000, e0.duration.value/60, false);
-                return;
-              }
-            } catch(e){}
-            var km = distanceKm(dLat,dLng,pLat,pLng); show(km, km/30*60, true);
-          });
-        return;
-      }
-    } catch(e){}
-    var km = distanceKm(dLat,dLng,pLat,pLng); show(km, km/30*60, true);
+    // c61 : service public gratuit (plus de calcul Google par chauffeur et par offre) ; repli à vol d'oiseau (≈).
+    var approx = function(){ var km = distanceKm(dLat,dLng,pLat,pLng); show(km, km/30*60, true); };
+    try { routePublique(dLat, dLng, pLat, pLng).then(function(r){ if (r) show(r.km, r.min, false); else approx(); }).catch(approx); }
+    catch(e){ approx(); }
   };
   var me = (D.chauffeurs||[]).find(function(x){return (x.prenom+(x.nom?' '+x.nom:''))===SESSION.name;});
   if(me && me.gps && me.gps.lat){ withCoords(me.gps.lat, me.gps.lng); return; }
