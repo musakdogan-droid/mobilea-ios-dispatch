@@ -5370,12 +5370,29 @@ function attachPlaces(id) {
     // Saisie manuelle → les coordonnées mémorisées ne sont plus valides.
     el.dataset.lat = ''; el.dataset.lng = '';
     setTimeout(function() {
-      document.querySelectorAll('.pac-container').forEach(function(pac) {
+      // c64 : chaque champ (départ, arrivée…) a SA liste. On ne rouvre que la liste placée sous CE champ ;
+      // avant, toutes étaient rouvertes et l'ancienne liste d'un autre champ se superposait.
+      var pacs = [].slice.call(document.querySelectorAll('.pac-container')), mienne = null, ecartMin = Infinity;
+      try {
+        var r = el.getBoundingClientRect(), cT = r.bottom + window.scrollY, cL = r.left + window.scrollX;
+        pacs.forEach(function(pac) {
+          var t = parseFloat(pac.style.top), l = parseFloat(pac.style.left);
+          if (isNaN(t) || isNaN(l)) return;
+          var e = Math.abs(t - cT) + Math.abs(l - cL);
+          if (e < ecartMin) { ecartMin = e; mienne = pac; }
+        });
+      } catch (e) { mienne = null; }
+      pacs.forEach(function(pac) {
         if(pac.parentElement !== document.body) document.body.appendChild(pac);
         pac.style.setProperty('z-index', '2147483647', 'important');
         pac.style.setProperty('pointer-events', 'auto', 'important');
-        pac.style.setProperty('display', 'block', 'important');
-        pac.style.setProperty('visibility', 'visible', 'important');
+        var placee = !isNaN(parseFloat(pac.style.top)) && !isNaN(parseFloat(pac.style.left));
+        if (mienne && placee && pac !== mienne) {
+          pac.style.setProperty('display', 'none', 'important');
+        } else {
+          pac.style.setProperty('display', 'block', 'important');
+          pac.style.setProperty('visibility', 'visible', 'important');
+        }
       });
     }, 100);
   });
@@ -5440,7 +5457,8 @@ function attachPlaces(id) {
     .pac-item { background:#1a1d27!important; border-top:1px solid rgba(255,255,255,0.05)!important; color:#ccc!important; padding:10px 14px!important; cursor:pointer!important; font-size:13px!important; }
     .pac-item:hover, .pac-item-selected { background:#2a2d3a!important; }
     .pac-item-query { color:#fff!important; font-size:13px!important; font-weight:500!important; }
-    .pac-matched { color:var(--gold, #c8a96e)!important; font-weight:600!important; }
+    .pac-matched { color:#f0c66b!important; font-weight:700!important; }
+    html.marque-bl .pac-matched { color:#ffffff!important; }
     .pac-icon { display:none!important; }
     .hdpi .pac-icon { display:none!important; }
     .pac-logo:after { display:none!important; }
