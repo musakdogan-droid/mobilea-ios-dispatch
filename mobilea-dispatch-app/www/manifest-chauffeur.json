@@ -1,0 +1,14 @@
+{
+  "name": "MOBILEA Driver",
+  "short_name": "Driver",
+  "description": "Application chauffeur MOBILEA — courses, navigation et suivi.",
+  "lang": "fr",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0f1117",
+  "theme_color": "#b8860b",
+  "icons": []
+}
