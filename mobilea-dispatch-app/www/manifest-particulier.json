@@ -1,0 +1,14 @@
+{
+  "name": "MOBILEA",
+  "short_name": "MOBILEA",
+  "description": "MOBILEA — réservation de chauffeur privé.",
+  "lang": "fr",
+  "dir": "ltr",
+  "start_url": "/#client-particulier",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0f1117",
+  "theme_color": "#b8860b",
+  "icons": []
+}
