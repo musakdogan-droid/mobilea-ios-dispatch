@@ -1,0 +1,14 @@
+{
+  "name": "MOBILEA Partner",
+  "short_name": "Partner",
+  "description": "Espace partenaire MOBILEA — réservation et suivi des transferts.",
+  "lang": "fr",
+  "dir": "ltr",
+  "start_url": "/#client",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0f1117",
+  "theme_color": "#b8860b",
+  "icons": []
+}
