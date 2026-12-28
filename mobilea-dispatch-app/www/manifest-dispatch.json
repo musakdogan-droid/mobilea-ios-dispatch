@@ -1,0 +1,14 @@
+{
+  "name": "MOBILEA Dispatch",
+  "short_name": "Dispatch",
+  "description": "Dispatch MOBILEA — attribution et suivi des courses.",
+  "lang": "fr",
+  "dir": "ltr",
+  "start_url": "/#dispatch",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0f1117",
+  "theme_color": "#b8860b",
+  "icons": []
+}
