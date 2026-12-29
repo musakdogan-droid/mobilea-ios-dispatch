@@ -1089,7 +1089,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-28-c64';
+const APP_JEU = '2026-12-29-c66';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -2636,30 +2636,7 @@ window.migrerCoursesPartenaire = async function(societe, partenaireUid) {
   return { total: aRattacher.length, ok, ko };
 };
 
-// NETTOYAGE (admin) : supprime UNIQUEMENT la fiche /chauffeurs (pas le compte
-// Firebase Auth), utile quand un chauffeur partage par erreur l'uid d'un compte
-// admin/dispatch. Le compte Auth admin reste intact.
-//   Console (admin) : supprimerFicheChauffeur("nom ou email")
-window.supprimerFicheChauffeur = async function(critere) {
-  if(!SESSION || SESSION.role !== 'admin') { console.warn('Réservé à admin'); return; }
-  if(!critere) { console.log('Usage : supprimerFicheChauffeur("nom ou email")'); return; }
-  const c = (critere||'').toLowerCase().trim();
-  const chauf = await fbGet('chauffeurs') || [];
-  const cible = chauf.filter(x =>
-    ((x.prenom||'')+' '+(x.nom||'')).toLowerCase().includes(c) ||
-    (x.email||'').toLowerCase() === c
-  );
-  if(!cible.length) { console.log('Aucune fiche chauffeur trouvée pour :', critere); return; }
-  console.log(`${cible.length} fiche(s) trouvée(s) :`);
-  cible.forEach(x => console.log('  •', (x.prenom||'')+' '+(x.nom||''), '|', x.email||'', '| uid =', x.uid||'(aucun)', '| _id =', x._id));
-  for(const x of cible) {
-    await fbDelete('chauffeurs', x._id);
-    console.log('Supprimée :', x._id);
-  }
-  await loadAll();
-  showToast(`${cible.length} fiche(s) chauffeur supprimée(s) — compte de connexion NON touché`);
-  console.log("\u26a0\ufe0f Le compte Firebase Auth associe N A PAS ete supprime (il peut etre partage avec un admin).");
-};
+// (outil de console supprimerFicheChauffeur retiré le 29/12/2026 — audit de sécurité)
 
 async function fbDelete(path, key) {
   fbInvalidate(path);
@@ -5320,6 +5297,16 @@ function renderDispatch() {
       : `${list.length} course${list.length!==1?'s':''}`;
     cnt.className=filtre?'bdg bdg-gold':'bdg bdg-muted';
   }
+  // c66 : tableau caché (vue agenda) → on ne le construit pas ; on le vide s'il était rempli. Il est construit
+  // dès qu'on passe en vue « Tableau » (switchDispatchView appelle renderDispatch après l'avoir affiché).
+  try {
+    const _vueTab=document.getElementById('dv-planning-table');
+    if(_vueTab && _vueTab.style.display==='none'){
+      const _tb0=document.getElementById('tb-dispatch'); if(_tb0 && _tb0.firstChild) _tb0.innerHTML='';
+      const _kb0=document.getElementById('kb-dispatch'); if(_kb0 && _kb0.firstChild) _kb0.innerHTML='';
+      return;
+    }
+  } catch(e) {}
   const tb=document.getElementById('tb-dispatch');
   if(tb){
     if(!list.length){tb.innerHTML=`<tr><td colspan="11" class="t-empty"><i class="fas fa-inbox"></i><p>Aucune course</p></td></tr>`;}
