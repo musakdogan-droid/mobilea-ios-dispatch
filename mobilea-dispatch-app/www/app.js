@@ -878,8 +878,13 @@ async function fbChauffeursPourMoi() {
     const pleines = (await Promise.all(ids.map(function(id){ return fbLireNoeud('chauffeurs/' + id); })))
       .map(function(f, i){ return (f && typeof f === 'object') ? Object.assign({ _id: ids[i] }, f) : null; }).filter(Boolean);
     if(!pleines.some(function(f){ return f._id === SESSION.chauffeurId; })) return null;   // sa propre fiche illisible → comme avant
-    const pubO = await fbLireNoeud('chauffeurs_pub');
-    const pub = (pubO && typeof pubO === 'object') ? Object.keys(pubO).filter(function(k){ return ids.indexOf(k) < 0 && pubO[k] && typeof pubO[k] === 'object'; }).map(function(k){ return Object.assign({ _id: k, _pub: true }, pubO[k]); }) : [];
+    // c67 : le réseau n'est utile qu'au gérant (recherche d'un chauffeur du réseau) et il ne reçoit que l'annuaire.
+    let pubO = null, _annu = false;
+    if(_estGerant()) {
+      pubO = await fbLireNoeud('chauffeurs_annuaire'); _annu = !!(pubO && typeof pubO === 'object' && Object.keys(pubO).length);
+      if(!_annu) pubO = await fbLireNoeud('chauffeurs_pub');          // annuaire pas encore en place : comme avant
+    }
+    const pub = (pubO && typeof pubO === 'object') ? Object.keys(pubO).filter(function(k){ return ids.indexOf(k) < 0 && pubO[k] && typeof pubO[k] === 'object'; }).map(function(k){ return Object.assign({ _id: k, _pub: true }, _annu ? { _annuaire: true } : {}, pubO[k]); }) : [];
     return pleines.concat(pub);
   } catch(e) { return null; }
 }
@@ -1089,7 +1094,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-29-c66';
+const APP_JEU = '2026-12-29-c67';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -1240,6 +1245,22 @@ async function majIndexChauffeurs(force) {
     Object.keys(act).forEach(function(u){ if(!voulu[u]) maj[u] = null; });
     const token = await getAuthToken();
     if(Object.keys(maj).length) await fetch(`${FB_URL}/chauffeur_index.json${authParam(token)}`, { method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify(maj) });
+    // c67 : annuaire du réseau /chauffeurs_annuaire/<fiche> = { prenom, nom, uid, vehicule } — ni téléphone ni position.
+    try {
+      const anVoulu = {}; const court = function(v){ return String(v == null ? '' : v).trim().slice(0, 80); };
+      (D.chauffeurs||[]).forEach(function(c){
+        if(!c || c.archived || c.blocked || !c._id || /[.#$\/\[\]]/.test(c._id) || typeof c.uid !== 'string' || !/^[A-Za-z0-9_-]{6,128}$/.test(c.uid)) return;
+        if(!court(c.prenom) && !court(c.nom)) return;
+        anVoulu[c._id] = { prenom: court(c.prenom), nom: court(c.nom), uid: c.uid, vehicule: court(c.vehicule) };
+      });
+      const anActuel = await fbLireNoeud('chauffeurs_annuaire');
+      if(anActuel !== undefined) {                          // dossier pas encore ouvert par les règles : on ne fait rien
+        const aa = (anActuel && typeof anActuel === 'object') ? anActuel : {}; const anMaj = {};
+        Object.keys(anVoulu).forEach(function(k){ if(JSON.stringify(aa[k]) !== JSON.stringify(anVoulu[k])) anMaj[k] = anVoulu[k]; });
+        Object.keys(aa).forEach(function(k){ if(!anVoulu[k]) anMaj[k] = null; });
+        if(Object.keys(anMaj).length) await fetch(`${FB_URL}/chauffeurs_annuaire.json${authParam(token)}`, { method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify(anMaj) });
+      }
+    } catch(e) {}
     // Index par e-mail (première connexion d'un chauffeur, avant que son compte
     // soit inscrit sur sa fiche) : /chauffeur_email/<e-mail, « . » → « , »> = id de fiche
     try {
