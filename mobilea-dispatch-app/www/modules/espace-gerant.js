@@ -868,7 +868,7 @@ window.gnAutreChSearch = function(q) {
     var statut = ch.statut === 'disponible' ? '<span style="color:#16a34a">● disponible</span>' : (ch.statut === 'indisponible' ? '<span style="color:#dc2626">● indisponible</span>' : '');
     return '<div onclick="gnAutreChPick(\''+ch._id+'\')" style="padding:10px 14px;cursor:pointer;border-bottom:1px solid var(--border);color:var(--white);font-size:13px" onmouseover="this.style.background=\'var(--card)\'" onmouseout="this.style.background=\'transparent\'">'
       + '<div style="font-weight:700">' + E(nom) + '</div>'
-      + '<div style="font-size:11px;color:var(--muted);margin-top:2px">' + (tel?E(tel):'(pas de tel)') + veh + soc + '</div>'
+      + '<div style="font-size:11px;color:var(--muted);margin-top:2px">' + (tel?E(tel):(ch._annuaire?'Réseau MOBILEA':'(pas de tel)')) + veh + soc + '</div>'
       + (statut?'<div style="font-size:11px;margin-top:2px">' + statut + '</div>':'')
       + '</div>';
   }).join('');
@@ -1033,6 +1033,9 @@ window.gerantCreerTransfert = async function(mode){
     var mes = (window._gerantCache && window._gerantCache.mesChauffeurs) || [];
     var ch = mes.find(function(x){return x._id===chId;}) || (D.chauffeurs||[]).find(function(x){return x._id===chId;}) || (window._gnReseau||[]).find(function(x){return x._id===chId;}) || ((window._gnMoi && window._gnMoi._id===chId) ? window._gnMoi : null);
     if(!ch){ showToast('Chauffeur introuvable', true); return; }
+    if(ch._annuaire && !ch.tel) {   // c67
+      try { var _fp = await fbLireNoeud('chauffeurs_pub/' + ch._id); if(_fp && typeof _fp === 'object') ch = Object.assign({}, ch, { tel: _fp.tel || '', uid: ch.uid || _fp.uid || null }); } catch(e) {}
+    }
     var nomCh = ch.prenom + (ch.nom?' '+ch.nom:'');
     base.chauffeur = nomCh;
     base.chauffeurId = ch._id;
