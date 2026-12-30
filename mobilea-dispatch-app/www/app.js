@@ -1095,7 +1095,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-30-c71';
+const APP_JEU = '2026-12-30-c72';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -4034,13 +4034,12 @@ function blContexte() {
 function siteBase() { return blContexte() ? BL_SITE : MOBILEA_SITE; }
 // c71 : nom de marque AFFICHÉ. « Black Limousine » dans l'application, à l'adresse ou sur un compte Black Limousine ; « MOBILEA » sinon.
 function nomMarque() { try { return blContexte() ? 'Black Limousine' : 'MOBILEA'; } catch (e) { return 'MOBILEA'; } }
-// Assistance : le nom ENREGISTRÉ dans les messages reste « MOBILEA Support » (le tri des fils en dépend) ; seul l'affichage change.
-function nomSupport() { return nomMarque() + ' Support'; }
-function nomSupportAffiche(n) { return n === 'MOBILEA Support' ? nomSupport() : n; }
+// c72 : le nom affiché de l'assistance est décidé dans modules/messagerie.js (« MOBILEA Support » pour un chauffeur ou un
+// gérant, car c'est le bureau MOBILEA qui reçoit ; nom de la marque pour un client, comme avant).
 // Nom de l'application dans les réglages du téléphone : il dépend de l'application installée, pas du compte.
 function nomAppReglages() { try { return estMarqueBL() ? 'Black Limousine' : 'MOBILEA Driver'; } catch (e) { return 'MOBILEA Driver'; } }
 window.estMarqueBLWeb = estMarqueBLWeb; window.blContexte = blContexte; window.siteBase = siteBase;
-window.nomMarque = nomMarque; window.nomSupport = nomSupport; window.nomSupportAffiche = nomSupportAffiche; window.nomAppReglages = nomAppReglages;
+window.nomMarque = nomMarque; window.nomAppReglages = nomAppReglages;
 // Adresse web : après la déconnexion d'un client, l'écran de connexion reprend l'habillage commun
 // (sinon le compte suivant ouvert dans le même onglet garderait les masquages de l'espace client).
 function marqueWebRetour() {
