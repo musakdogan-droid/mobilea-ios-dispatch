@@ -310,45 +310,29 @@ window.copyApiKey = function(key) {
 };
 
 window.changeAdminPass = async function() {
+  // c70 : l'ancien bouton écrivait le mot de passe saisi, en clair, dans la base (/config/admin_pass) sans changer le
+  // vrai mot de passe de connexion. Il envoie maintenant le lien sécurisé de changement à l'adresse du compte.
   if(SESSION.role!=='admin'){showToast('Accès non autorisé',true);return;}
-  const p1=document.getElementById('new-pass').value;
-  const p2=document.getElementById('conf-pass').value;
-  if(!p1||!p2){showToast('Remplissez les deux champs',true);return;}
-  if(p1!==p2){showToast('Les mots de passe ne correspondent pas',true);return;}
-  if(p1.length<8){showToast('Minimum 8 caractères',true);return;}
-  await fetch(`${FB_URL}/config/admin_pass.json${authParam(await getAuthToken())}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(p1)});
-  showToast('Mot de passe changé ✓');
+  let email = '';
+  try { email = (window.fbAuth && window.fbAuth.currentUser && window.fbAuth.currentUser.email) || SESSION.email || ''; } catch(e) {}
+  if(!email){showToast('Adresse e-mail du compte introuvable : utilisez « Mot de passe oublié ? » sur l\'écran de connexion',true);return;}
+  try {
+    await mdpEnvoyerLien(email);
+    showToast('✓ Lien envoyé à ' + email + ' — ouvrez cet e-mail pour choisir votre nouveau mot de passe');
+  } catch(e) {
+    showToast(e && e.code === 'mobilea/cooldown' ? 'Un e-mail vient déjà de partir : attendez 1 minute et vérifiez vos spams.' : 'Envoi impossible pour le moment. Réessayez dans un instant.', true);
+  }
 };
 
+// c70 : « Données démo » et « Réinitialiser » sont retirés de la page Paramètres. Les deux noms restent définis et ne
+// font plus rien : une ancienne page restée en cache ne peut plus rien créer ni effacer.
+// (L'ancien « Réinitialiser » effaçait d'un coup /courses, /chauffeurs, /clients, /tarifs, /vehicules et /logs.)
 window.loadDemoData = async function() {
-  if(SESSION.role!=='admin'){showToast('Accès non autorisé',true);return;}
-  if(!confirm('Charger les 3 transferts de démonstration ?'))return;
-  showToast('Chargement en cours...');
-  if(!D.chauffeurs.length){
-    const ch=[
-      {prenom:'Florent',nom:'',tel:'+33 6 11 22 33 44',pin:'111111',vehicule:'berline',statut:'disponible'},
-      {prenom:'Mehdi',nom:'',tel:'+33 6 22 33 44 55',pin:'222222',vehicule:'van',statut:'disponible'},
-      {prenom:'Sofiane',nom:'',tel:'+33 6 33 44 55 66',pin:'333333',vehicule:'berline',statut:'disponible'},
-      {prenom:'Mourad',nom:'',tel:'+33 6 44 55 66 77',pin:'444444',vehicule:'van',statut:'disponible'}
-    ];
-    for(const c of ch) await fbPush('chauffeurs',{...c,createdAt:new Date().toISOString()});
-  }
-  const demos = [{"type":"transfert","client":"DEMO","datetime":"2026-01-15T09:00","depart":"CDG Terminal 2E","arrivee":"Paris Centre","vehicule":"berline","pax":1,"passagers":[{"prenom":"Jean","nom":"Exemple","tel":"+33600000001","vol":"AF1234","terminal":"2E","harrivee":"09:00","refClient":"DEMO-001","notes":""}]},{"type":"transfert","client":"DEMO","datetime":"2026-01-15T14:30","depart":"Disneyland Paris","arrivee":"ORY Orly 4","vehicule":"van","pax":3,"passagers":[{"prenom":"Marie","nom":"Test","tel":"+33600000002","vol":"","terminal":"","harrivee":"","refClient":"DEMO-002","notes":"Exemple"}]},{"type":"mise-a-disposition","client":"DEMO","datetime":"2026-01-16T18:00","depart":"Paris Gare de Lyon","arrivee":"","vehicule":"berline","pax":2,"passagers":[{"prenom":"Paul","nom":"Fictif","tel":"+33600000003","vol":"","terminal":"","harrivee":"","refClient":"DEMO-003","notes":""}]}]
-  let count = 0;
-  for(const d of demos) {
-    await fbPush('courses',{...d,createdAt:new Date().toISOString()});
-    count++;
-    if(count % 10 === 0) showToast(`Chargement... ${count}/3`);
-  }
-  await addLog('3 transferts de démo chargés');
-  await loadAll();
-  showToast('3 transferts de démo chargés ✓');
+  showToast('Cette fonction a été retirée', true);
 };
 
 window.resetAll = async function() {
-  for(const p of['courses','chauffeurs','clients','tarifs','vehicules','logs']) await fbDel(p);
-  await loadAll();
-  showToast('Base réinitialisée');
+  showToast('Cette fonction a été retirée : la base ne peut plus être remise à zéro depuis l\'application', true);
 };
 
 // ─── bloc d'origine : lignes 25537 à 25539 de app.js (version du 14/12/2026, 14 modules) ───
