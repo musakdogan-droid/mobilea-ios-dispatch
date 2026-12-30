@@ -106,7 +106,7 @@ async function sendTwilioSMS(to, body, isAuto, courseId) {
 async function notifyDriverBySMS(chauffeurTel, course, mention, chauffeurId) {
   if(!chauffeurTel) return;
   const heure = course.datetime?.slice(11,16)||'';
-  const msg = `🚗 MOBILEA${mention?' — '+mention:''}\nCourse : ${course.client||''}\n${heure} | ${course.depart||course.lieu||''} → ${course.arrivee||course.duree||''}\nOuvrez l'app pour voir les détails.`;
+  const msg = `🚗 ${window.nomMarque ? window.nomMarque() : 'MOBILEA'}${mention?' — '+mention:''}\nCourse : ${course.client||''}\n${heure} | ${course.depart||course.lieu||''} → ${course.arrivee||course.duree||''}\nOuvrez l'app pour voir les détails.`;
 
   // SMS INTELLIGENT : si on connaît l'id du chauffeur, on regarde s'il a été
   // actif dans l'app très récemment (battement de cœur lastSeen). Si oui, il va
