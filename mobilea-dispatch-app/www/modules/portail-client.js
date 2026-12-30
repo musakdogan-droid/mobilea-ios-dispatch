@@ -8,6 +8,8 @@
 // un motif (comme chez Uber), et on l'avertit si un chauffeur est déjà en
 // route ou arrivé sur place (frais possibles, comme sur Uber).
 // ═══════════════════════════════════════════════════════════════════════
+// c71 : nom à citer à un client. Client d'un gérant : la société de son gérant ; sinon la marque du contexte.
+function _nomCli() { try { if (typeof SESSION !== 'undefined' && SESSION && SESSION.isGClient && SESSION.socNom) return SESSION.socNom; return window.nomMarque ? window.nomMarque() : 'MOBILEA'; } catch (e) { return 'MOBILEA'; } }
 const CANCEL_REASONS = [
   'Chauffeur trop en retard',
   'Changement de plan',
@@ -140,7 +142,7 @@ window.confirmClientCancel = async function(courseId) {
     );
     // Numéro du chauffeur : à défaut, la fiche publique du chauffeur de CETTE course.
     if(!drvInfo?.tel && c.chauffeurId) { try { const _fp = await fbFicheChauffeurPosition(c.chauffeurId); if(_fp && _fp.tel) drvInfo = _fp; } catch(e){} }
-    if(drvInfo?.tel) await sendTwilioSMS(drvInfo.tel, `❌ MOBILEA — La course de ${c.client||''} prévue à ${c.datetime?.slice(11,16)||''} a été annulée par le client. Vous n'avez plus besoin de vous y rendre.`, true, c._id);
+    if(drvInfo?.tel) await sendTwilioSMS(drvInfo.tel, `❌ ${_nomCli()} — La course de ${c.client||''} prévue à ${c.datetime?.slice(11,16)||''} a été annulée par le client. Vous n'avez plus besoin de vous y rendre.`, true, c._id);
   }
   await loadAll();
   // Si des frais s'appliquent, on informe le client et on propose de les régler.
@@ -904,7 +906,7 @@ window.clOuvrirSuppressionCompte = function(){
       '<div style="background:var(--card);width:100%;max-width:440px;border-radius:16px;padding:20px;border:1px solid rgba(229,115,115,.4)">'
     +   '<h2 style="font-size:17px;font-weight:800;color:#e57373;margin:0 0 10px">🗑️ Supprimer mon compte</h2>'
     + (estPart
-      ? '<p style="color:var(--muted);font-size:13px;line-height:1.5;margin:0 0 16px">Votre compte entreprise est géré par MOBILEA. Votre demande de suppression sera transmise à notre équipe, qui la traitera et vous confirmera par email.</p>'
+      ? '<p style="color:var(--muted);font-size:13px;line-height:1.5;margin:0 0 16px">Votre compte entreprise est géré par ' + _nomCli() + '. Votre demande de suppression sera transmise à notre équipe, qui la traitera et vous confirmera par email.</p>'
         + '<button id="cl-del-go" onclick="clConfirmerSuppressionCompte()" style="width:100%;background:#e57373;border:none;border-radius:12px;padding:13px;color:#111;font-weight:800;cursor:pointer;margin-bottom:8px">Envoyer la demande de suppression</button>'
       : (estBLc
         ? '<p style="color:var(--muted);font-size:13px;line-height:1.5;margin:0 0 12px">Cette action est <b style="color:var(--white)">définitive</b> : votre compte et votre accès à l\'espace client Black Limousine seront supprimés. L\'historique de vos transferts est conservé par Black Limousine uniquement pour ses obligations comptables légales.</p>'
@@ -998,7 +1000,7 @@ window.clConfirmerSuppressionCompte = async function(){
   try { await user.delete(); }
   catch(e){
     if(btn){ btn.disabled=false; btn.textContent='Supprimer définitivement'; }
-    setErr('Suppression du compte de connexion impossible : '+((e&&e.message)||e)+' — contactez MOBILEA.');
+    setErr('Suppression du compte de connexion impossible : '+((e&&e.message)||e)+' — contactez ' + _nomCli() + '.');
     return;
   }
   clFinSuppression();
@@ -1019,9 +1021,9 @@ function clFinSuppression(){
 
 window.clPartagerParrainage = async function(){
   var code = clReferralCode(); if (!code) return;
-  var txt = 'Réservez vos trajets avec MOBILEA : avec mon code de parrainage '+code+', vous avez 10 % sur votre premier transfert 🚗';
+  var txt = 'Réservez vos trajets avec ' + _nomCli() + ' : avec mon code de parrainage '+code+', vous avez 10 % sur votre premier transfert 🚗';
   try {
-    if(navigator.share){ await navigator.share({ title:'MOBILEA', text:txt }); return; }
+    if(navigator.share){ await navigator.share({ title:_nomCli(), text:txt }); return; }
   } catch(e){}
   try { await navigator.clipboard.writeText(txt); showToast('Code copié : '+code); }
   catch(e){ showToast('Votre code : '+code); }
@@ -1228,8 +1230,8 @@ async function ebCalculer(c, dep, arr, veh, quand) {
   return { change: true, ok: brut > 0, raison: (brut > 0 ? '' : raison), avant: avant, brut: brut, remise: remise, prix: Math.max(0, brut - remise), zone: zone, km: km, nuit: (km > 0 && brut > 0 && nuit), heure: memeTrajet };
 }
 function ebRefus(r) {
-  if (r && r.raison === 'distance') return gphT('Le prix n\'a pas pu être calculé pour ce trajet. Vérifiez l\'adresse ou contactez MOBILEA.', 'The price could not be calculated for this trip. Check the address or contact MOBILEA.');
-  return gphT('Ce véhicule n\'est pas proposé pour ce trajet. Choisissez un autre véhicule ou contactez MOBILEA.', 'This vehicle is not available for this trip. Choose another vehicle or contact MOBILEA.');
+  if (r && r.raison === 'distance') return gphT('Le prix n\'a pas pu être calculé pour ce trajet. Vérifiez l\'adresse ou contactez ' + _nomCli() + '.', 'The price could not be calculated for this trip. Check the address or contact ' + _nomCli() + '.');
+  return gphT('Ce véhicule n\'est pas proposé pour ce trajet. Choisissez un autre véhicule ou contactez ' + _nomCli() + '.', 'This vehicle is not available for this trip. Choose another vehicle or contact ' + _nomCli() + '.');
 }
 // Encadré « Prix de la réservation » de la fenêtre. Renvoie l'état affiché.
 function ebMontrer(c, r, dep, arr, veh) {
