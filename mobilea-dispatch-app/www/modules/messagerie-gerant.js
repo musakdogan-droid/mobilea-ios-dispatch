@@ -6,7 +6,7 @@
 //  /gerant_msgs/{uidGérant}/{uidChauffeur}/m/{id} = { de:'g'|'c', t, at, nom }
 //  /gerant_msgs/{uidGérant}/{uidChauffeur}/lu/{g|c} = horodatage de lecture
 // ═══════════════════════════════════════════════════════════════════════════
-const GM = { fils: {}, equipe: [], fil: null, timer: null };
+const GM = { fils: {}, equipe: [], fil: null, timer: null, nonLusTotal: 0, dernierEquipe: null, equipeAt: 0, equipePour: '', lienAt: 0 };   // c72 : + état pour la page Messagerie
 
 window.renderGerantEquipe = async function() {
   const root = document.getElementById('gm-root'); if (!root) return;
@@ -18,7 +18,7 @@ window.renderGerantEquipe = async function() {
   GM.equipe = tous.filter(function(ch){ return soc && (ch.soc_nom||'').trim() === soc && !ch.archived && ch._id !== SESSION.chauffeurId; })
     .sort(function(a,b){ return String(a.prenom||'').localeCompare(String(b.prenom||''), 'fr'); });
   let err = '';
-  try { GM.fils = (await gRest('GET', 'gerant_msgs/' + gUid())) || {}; } catch(e) { GM.fils = {}; err = 'Messagerie indisponible (règles de sécurité pas encore à jour ?).'; }
+  try { const _moi = gUid(); GM.fils = (await gRest('GET', 'gerant_msgs/' + _moi)) || {}; gmEquipeEtat(GM.fils, _moi); } catch(e) { GM.fils = {}; err = 'Messagerie indisponible (règles de sécurité pas encore à jour ?).'; }
   let h = gBandeauPrive('Messagerie privée avec vos chauffeurs — chaque conversation n\'est lisible que par vous et le chauffeur concerné.')
     + (err ? '<div style="background:var(--red-dim);color:var(--red);border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px">⚠️ ' + E(err) + '</div>' : '');
   if (!GM.equipe.length) h += '<div style="padding:26px 16px;text-align:center;color:var(--muted);font-size:14px;background:var(--card);border-radius:12px">Aucun chauffeur rattaché à votre société.</div>';
@@ -45,8 +45,8 @@ window.gmOuvrir = function(chUid) {
   gmFil({ gUid: gUid(), cUid: chUid, moi: 'g', titre: ((ch.prenom||'') + (ch.nom ? ' ' + ch.nom : '')).trim(), cibleId: ch._id });
 };
 window.gmOuvrirGerant = function() {
-  const l = window._gGerantLien; if (!l) return;
-  gmFil({ gUid: l.gUid, cUid: gUid(), moi: 'c', titre: '👔 ' + l.gNom, cibleId: l.gChauffeurId });
+  const l = gmLien(); if (!l) return;
+  gmFil({ gUid: l.gUid, cUid: gUid(), moi: 'c', titre: gmNomSupportSoc(l.soc), cibleId: l.gChauffeurId });   // c72
 };
 function gmFil(ctx) {
   GM.fil = ctx;
@@ -111,43 +111,123 @@ window.gmEnvoyer = async function() {
   try {
     await gRest('POST', 'gerant_msgs/' + ctx.gUid + '/' + ctx.cUid + '/m', { de: ctx.moi, t: t, at: Date.now(), nom: SESSION.name || '' });
     await gmCharger(true);
-    if (ctx.cibleId) { try { await sendPushNotification('💬 ' + (SESSION.name || 'Message'), t.slice(0, 140), null, [ctx.cibleId]); } catch(e) {} }
+    // c72 : le chauffeur voit cette conversation sous le nom « <Société> Support » : la notification du gérant porte ce nom.
+    if (ctx.cibleId) { try { await sendPushNotification('💬 ' + ((ctx.moi === 'g' && gmSocAUnSupport(SESSION.socNom)) ? gmNomSupportSoc(SESSION.socNom) : (SESSION.name || 'Message')), t.slice(0, 140), null, [ctx.cibleId]); } catch(e) {} }
   } catch(e) { inp.value = t; showToast('Message non envoyé — réessayez', true); }
 };
 
-// Côté CHAUFFEUR (non gérant) : si le gérant de sa société a la messagerie,
-// un bouton « Mon gérant » apparaît dans son menu.
-async function gChauffeurLienGerant() {
-  const nav = document.getElementById('main-nav'); if (!nav) return;
-  if (!(SESSION && SESSION.role === 'chauffeur') || SESSION.gerant === true) return;
-  const soc = (SESSION.socNom || '').trim(), moi = gUid();
-  if (!soc || !moi) return;
-  let lien = window._gGerantLien;
-  if (!lien) {
-    let tous = [];
-    try { tous = await fbGet('chauffeurs') || []; } catch(e) {}
-    const g = tous.find(function(ch){ return ch.gerant === true && ch.uid && ch.uid !== moi && !ch.archived && (ch.soc_nom||'').trim() === soc; });
-    if (!g) return;
-    let actif = false;
-    try { actif = (await gRest('GET', 'gerant_options/' + g.uid + '/suivi')) === true; } catch(e) { actif = false; }
-    if (!actif) return;
-    lien = window._gGerantLien = { gUid: g.uid, gNom: ((g.prenom||'') + (g.nom ? ' ' + g.nom : '')).trim(), gChauffeurId: g._id };
-  }
-  let nonLus = 0;
-  try {
-    const fil = await gRest('GET', 'gerant_msgs/' + lien.gUid + '/' + moi);
-    const lu = (fil && fil.lu && fil.lu.c) || 0;
-    nonLus = gArr(fil && fil.m).filter(function(m){ return m.de === 'g' && (m.at||0) > lu; }).length;
-  } catch(e) {}
-  let btn = nav.querySelector('.g-nav-gerant');
-  if (!btn) {
-    btn = gNavBtn('gerant-fil', 'fa-user-tie', 'Mon gérant', function(){ closeMob(); window.gmOuvrirGerant(); });
-    btn.classList.add('g-nav-gerant');
-    const ancre = nav.querySelector('.dyn-nav[data-p="messagerie"]');
-    if (ancre) nav.insertBefore(btn, ancre); else nav.appendChild(btn);
-  }
-  btn.innerHTML = '<i style="width:16px;text-align:center" class="fas fa-user-tie"></i> Mon gérant' + (nonLus ? ' <span style="background:#dc2626;color:#fff;border-radius:10px;padding:1px 7px;font-size:11px;font-weight:800;margin-left:6px">' + nonLus + '</span>' : '');
+// ── c72 : SUPPORT DE LA SOCIÉTÉ ─────────────────────────────────────────────
+// Dans la page Messagerie, un chauffeur rattaché à un gérant qui a la messagerie d'équipe voit, en plus de
+// « MOBILEA Support » (bureau MOBILEA), le contact « <Société> Support » : c'est sa conversation privée avec son
+// gérant (ni le bureau MOBILEA ni les autres chauffeurs ne la lisent). Il remplace l'ancien bouton « Mon gérant ».
+// Le gérant, lui, y trouve l'entrée « <Société> Support » vers les messages de ses chauffeurs (sa messagerie d'équipe).
+function gmNomSupportSoc(soc) {
+  const s = String(soc || '').trim();
+  return ((typeof socEstBL === 'function' && socEstBL(s)) ? 'Black Limousine' : (s || 'Ma société')) + ' Support';
 }
+// La société MOBILEA elle-même (clé « MOBILEA », aussi celle des chauffeurs sans société) n'a pas de second support :
+// le sien est le bureau, et un second contact porterait le même nom « MOBILEA Support ».
+function gmSocAUnSupport(soc) {
+  return !!String(soc || '').trim() && typeof rgSocCle === 'function' && rgSocCle(soc) !== 'MOBILEA';
+}
+function gmRafraichirListe() {
+  try { const p = document.getElementById('page-messagerie'); if (p && p.classList.contains('on') && typeof renderConvList === 'function') renderConvList(); } catch(e) {}
+}
+// État d'une conversation privée vue d'un côté ('g' gérant, 'c' chauffeur) : non-lus et dernier message.
+function gmEtatFil(fil, moi) {
+  const msgs = gArr(fil && fil.m).sort(function(a,b){ return (a.at||0) - (b.at||0); });
+  const lu = (fil && fil.lu && fil.lu[moi]) || 0;
+  return { nonLus: msgs.filter(function(m){ return m.de !== moi && (m.at||0) > lu; }).length, dernier: msgs.length ? msgs[msgs.length - 1] : null };
+}
+// Le lien vers le gérant appartient au compte qui l'a calculé : un autre compte ouvert ensuite sur le même appareil
+// (la déconnexion ne recharge pas la page) n'en hérite pas.
+function gmLien() {
+  const l = window._gGerantLien, moi = gUid();
+  return (l && moi && l.pour === moi) ? l : null;
+}
+// Côté CHAUFFEUR (non gérant) : retrouver le gérant de SA société par l'index des sociétés (un chauffeur ne lit que sa
+// propre fiche), vérifier que ce gérant a la messagerie d'équipe, puis relever l'état de leur conversation.
+// Un chauffeur sans société (ou de la société MOBILEA) ne déclenche aucune lecture.
+async function gChauffeurLienGerant() {
+  if (!(SESSION && SESSION.role === 'chauffeur') || SESSION.gerant === true) return null;
+  const moi = gUid(); if (!moi) return null;
+  let lien = gmLien();
+  if (!lien) {
+    window._gGerantLien = null; GM.lienAt = Date.now();
+    const soc = (SESSION.socNom || '').trim();
+    if (!gmSocAUnSupport(soc)) return null;
+    let g = null;
+    try { g = await gRest('GET', 'gerant_par_soc/' + rgSocCle(soc)); } catch(e) { return null; }
+    if (typeof g !== 'string' || !g || g === moi) return null;
+    let actif = false;
+    try { actif = (await gRest('GET', 'gerant_options/' + g + '/suivi')) === true; } catch(e) { actif = false; }
+    if (!actif) return null;
+    let fiche = null;      // fiche publique du gérant : son nom, et l'identifiant qui sert à le notifier
+    try { const r = await fbQueryEq('chauffeurs_pub', 'uid', g); fiche = (r && r.length) ? r[0] : null; } catch(e) {}
+    lien = window._gGerantLien = { pour: moi, gUid: g, soc: soc, gNom: fiche ? ((fiche.prenom||'') + (fiche.nom ? ' ' + fiche.nom : '')).trim() : '',
+      gChauffeurId: fiche ? fiche._id : null, nonLus: 0, dernier: null };
+  }
+  try {
+    const e = gmEtatFil(await gRest('GET', 'gerant_msgs/' + lien.gUid + '/' + moi), 'c');
+    lien.nonLus = e.nonLus; lien.dernier = e.dernier;
+  } catch(e) {}
+  gmRafraichirListe();
+  return lien;
+}
+// Pas (encore) de lien : nouvelle recherche en arrière-plan, au plus une toutes les 5 minutes (connexion sans réseau,
+// gérant qui active sa messagerie plus tard…).
+function gmLienRelance() {
+  if (Date.now() - (GM.lienAt || 0) < 300000) return;
+  GM.lienAt = Date.now();
+  try { gChauffeurLienGerant(); } catch(e) {}
+}
+// Côté GÉRANT : total des non-lus et dernier message de toutes ses conversations privées (pour la page Messagerie).
+// Cet état appartient au compte gérant qui l'a relevé (même raison que gmLien).
+function gmEquipePourMoi() {
+  const moi = gUid();
+  if (GM.equipePour !== moi) { GM.nonLusTotal = 0; GM.dernierEquipe = null; GM.equipeAt = 0; GM.equipePour = moi; }
+}
+function gmEquipeEtat(fils, pour) {
+  if (pour !== gUid()) return false;           // réponse arrivée après un changement de compte : ignorée
+  gmEquipePourMoi();
+  let n = 0, dernier = null;
+  Object.keys((fils && typeof fils === 'object') ? fils : {}).forEach(function(k){
+    const e = gmEtatFil(fils[k], 'g'); n += e.nonLus;
+    if (e.dernier && (!dernier || (e.dernier.at||0) > (dernier.at||0))) dernier = e.dernier;
+  });
+  const change = (n !== GM.nonLusTotal) || ((dernier && dernier._id) !== (GM.dernierEquipe && GM.dernierEquipe._id));
+  GM.nonLusTotal = n; GM.dernierEquipe = dernier; GM.equipeAt = Date.now();
+  return change;
+}
+// Relevé en arrière-plan, au plus une lecture par minute ; la liste est redessinée seulement si quelque chose a changé.
+async function gmEquipeRafraichir() {
+  gmEquipePourMoi();
+  if (!gOpt('suivi') || Date.now() - (GM.equipeAt || 0) < 60000) return;
+  GM.equipeAt = Date.now();
+  const moi = gUid();
+  try { if (gmEquipeEtat((await gRest('GET', 'gerant_msgs/' + moi)) || {}, moi)) gmRafraichirListe(); } catch(e) {}
+}
+// Contact à ajouter à la liste de la page Messagerie (null s'il n'y en a pas pour ce compte).
+window.gmSupportSocContact = function() {
+  try {
+    if (!(SESSION && SESSION.role === 'chauffeur')) return null;
+    if (SESSION.gerant === true) {             // le gérant : l'entrée vers les messages de ses chauffeurs
+      if (!gOpt('suivi') || !gmSocAUnSupport(SESSION.socNom)) return null;
+      gmEquipeRafraichir();
+      const de = GM.dernierEquipe;
+      return { id: 'soc_equipe', name: gmNomSupportSoc(SESSION.socNom), role: 'Support', icon: '👥', locked: false, toujours: true, soc: true,
+        nonLus: GM.nonLusTotal || 0, apercu: de ? { text: de.t || '', at: de.at || 0, moi: de.de === 'g' } : null, sousTitre: 'Messages de vos chauffeurs' };
+    }
+    const l = gmLien(); if (!l) { gmLienRelance(); return null; }
+    const d = l.dernier;
+    return { id: 'soc_support', name: gmNomSupportSoc(l.soc), role: 'Support', icon: '👔', locked: false, toujours: true, soc: true,
+      nonLus: l.nonLus || 0, apercu: d ? { text: d.t || '', at: d.at || 0, moi: d.de === 'c' } : null };
+  } catch(e) { return null; }
+};
+window.gmSupportSocOuvrir = function(id) {
+  if (id === 'soc_support') { window.gmOuvrirGerant(); return; }
+  if (id === 'soc_equipe') gp('gerant-equipe', document.querySelector('#main-nav [data-p="gerant-equipe"]'));
+};
 // Vérification périodique des nouveaux messages du gérant (léger : 1 lecture / 2 min).
 setInterval(function(){ try { if (window._gGerantLien && !document.getElementById('gm-sheet') && document.visibilityState === 'visible') gChauffeurLienGerant(); } catch(e) {} }, 120000);
 
