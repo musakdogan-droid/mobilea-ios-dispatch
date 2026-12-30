@@ -1836,7 +1836,7 @@ window.driverNextStep = async function(id, nextStatut) {
       const retro = Math.max(0, prixClient - prixCh);
       const msg = `💵 PAIEMENT À BORD\n\n`
         + `Avez-vous bien encaissé ${prixClient.toFixed(2)}€ du client ?\n\n`
-        + (retro > 0 ? `• Votre part : ${prixCh.toFixed(2)}€\n• À reverser à MOBILEA : ${retro.toFixed(2)}€ (reporté sur votre facture)\n\n` : '')
+        + (retro > 0 ? `• Votre part : ${prixCh.toFixed(2)}€\n• À reverser à ${window.nomMarque ? window.nomMarque() : 'MOBILEA'} : ${retro.toFixed(2)}€ (reporté sur votre facture)\n\n` : '')
         + `Cliquez sur OK uniquement si le paiement est bien encaissé.`;
       if(!confirm(msg)) return; // annulé → la course reste en cours
     }
@@ -1879,7 +1879,7 @@ window.driverNextStep = async function(id, nextStatut) {
       en_route:  ['🚗 Votre chauffeur arrive', (SESSION.name||'Votre chauffeur')+' est en route vers '+(_cCli.depart||_cCli.lieu||'la prise en charge')],
       sur_place: ['📍 Votre chauffeur est arrivé', (SESSION.name||'Votre chauffeur')+' vous attend au point de prise en charge'],
       onboard:   ['🧳 Bonne route', 'Votre course a démarré. Bon voyage !'],
-      terminee:  ['✅ Course terminée', 'Merci d\'avoir voyagé avec MOBILEA !']
+      terminee:  ['✅ Course terminée', 'Merci d\'avoir voyagé avec nous !']
     }[nextStatut];
     if(_m) notifierClient(_cCli, _m[0], _m[1]);
   } catch(e){}
