@@ -469,6 +469,7 @@ window.restaurerCourse = async function(idArchive) {
     console.log('Course restaurée sous la clé', cle);
   } else {
     const nouveau = await fbPush('courses', donnees);
+    if(!nouveau) { showToast('❌ La course n\'a pas pu être restaurée (refus du serveur)', true); return; }   // c70
     console.log('Course restaurée sous une nouvelle clé', nouveau);
   }
   await loadAll();
