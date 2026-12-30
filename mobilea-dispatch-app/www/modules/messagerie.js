@@ -8,19 +8,17 @@
 let currentConv = null;
 let msgRefreshInterval = null;
 
-// c71 : nom de l'assistance tel qu'il est AFFICHÉ (« Black Limousine Support » dans le contexte Black Limousine).
+// c72 : le fil d'assistance (support_drv_<fiche>, client_<compte>) arrive au bureau MOBILEA.
+//  • Chauffeur ou gérant : il s'appelle « MOBILEA Support », y compris dans le contexte Black Limousine. Le support de la
+//    société d'un gérant est un autre contact (« <Société> Support », voir messagerie-gerant.js).
+//  • Client : rien ne change, le nom AFFICHÉ suit la marque (« Black Limousine Support » pour un client de Black Limousine).
 // Le nom enregistré dans les messages reste « MOBILEA Support ».
-function _nomSupportVu() { try { return window.nomSupport ? window.nomSupport() : 'MOBILEA Support'; } catch (e) { return 'MOBILEA Support'; } }
-function _nomAffiche(n) { return n === 'MOBILEA Support' ? _nomSupportVu() : n; }
-// Notification envoyée par le bureau : elle porte le nom que le destinataire voit dans son application.
-function _nomSupportPour(convId) {
-  try {
-    const m = String(convId || '').match(/^(?:support_drv_|drv_)(.+)$/);
-    const ch = m ? (D.chauffeurs || []).find(function (x) { return x._id === m[1]; }) : null;
-    if (ch && typeof socEstBL === 'function' && socEstBL(ch.soc_nom || ch.societe || '')) return 'Black Limousine Support';
-  } catch (e) {}
-  return _nomSupportVu();
+const MSG_NOM_SUPPORT = 'MOBILEA Support';
+function msgNomSupportVu() {
+  try { if (SESSION && SESSION.role === 'client' && typeof nomMarque === 'function') return nomMarque() + ' Support'; } catch (e) {}
+  return MSG_NOM_SUPPORT;
 }
+function msgNomAffiche(n) { return n === MSG_NOM_SUPPORT ? msgNomSupportVu() : n; }
 
 // Bascule "Nouvelle conversation" : affiche TOUS les contacts (pour démarrer
 // un échange), au lieu des seules conversations en cours. Un 2e appui referme.
@@ -69,7 +67,7 @@ function renderConvList() {
   if(SESSION.role === 'client') {
     // CLIENT — contacts limités selon les règles métier
     // 1. Toujours : Admin + Dispatch
-    const adminContact = {id:'admin_support', name:_nomSupportVu(), role:'Support', icon:'🏢', locked:false};
+    const adminContact = {id:'admin_support', name:msgNomSupportVu(), role:'Support', icon:'🏢', locked:false};   // client : nom selon la marque (inchangé)
     contacts.push(adminContact);
     D.dispatch_accounts.forEach(d=>{
       contacts.push({id:'dsp_'+d._id, name:d.nom||d.user, role:'Dispatch', icon:'📋', locked:false});
@@ -86,8 +84,10 @@ function renderConvList() {
     // que les deux côtés partagent exactement le même fil.
     const drvId = SESSION.chauffeurId || (SESSION.uid||'').replace('driver_','');
     contacts = [
-      {id:'support_drv_'+drvId, name:_nomSupportVu(), role:'Support', icon:'🏢', locked:false},
+      {id:'support_drv_'+drvId, name:MSG_NOM_SUPPORT, role:'Support', icon:'🏢', locked:false, toujours:true},   // c72 : toujours visible
     ];
+    // c72 : le support de SA société (conversation privée avec son gérant) ; pour le gérant, les messages de ses chauffeurs.
+    try { const _cs = (typeof window.gmSupportSocContact === 'function') ? window.gmSupportSocContact() : null; if (_cs) contacts.push(_cs); } catch(e) {}
     // c48 : le client de chacun de ses transferts acceptés en cours (fil crs_<id>).
     (D.courses||[]).forEach(course=>{
       if(!course || !course._id || MSG_CRS_ACTIFS.indexOf(course.statut) < 0 || !msgEstMaCourse(course)) return;
@@ -176,6 +176,7 @@ function renderConvList() {
   //   2. conversations avec historique (dernier message le plus récent d'abord)
   //   3. contacts sans aucun message (ordre alphabétique)
   const _infoConv = (c) => {
+    if (c.soc) return { unread: c.nonLus || 0, lastAt: (c.apercu && c.apercu.at) || 0, hasMsg: !!c.apercu };   // c72 : support de la société
     const o = _IDX.get(c.id);
     return { unread: o ? o.unread : 0, lastAt: o ? o.lastAt : 0, hasMsg: !!o };
   };
@@ -203,8 +204,9 @@ function renderConvList() {
 
   list.innerHTML = contacts.map(c=>{
     const _o = _IDX.get(c.id);
-    const last = _o ? _o.last : null;
-    const unread = _o ? _o.unread : 0;
+    // c72 : le support de la société n'est pas dans la messagerie générale : aperçu et non-lus viennent du contact.
+    const last = c.soc ? (c.apercu ? { at: c.apercu.at, text: c.apercu.text, from: c.apercu.moi ? SESSION.uid : '\u0000' } : null) : (_o ? _o.last : null);
+    const unread = c.soc ? (c.nonLus || 0) : (_o ? _o.unread : 0);
     const isActive = currentConv===c.id;
     const bgColor = c.role==='Chauffeur'?'linear-gradient(135deg,var(--gold),var(--orange))':c.role==='Client'?'linear-gradient(135deg,#f472b6,#ec4899)':c.role==='Support'?'linear-gradient(135deg,#6366f1,#8b5cf6)':'linear-gradient(135deg,var(--blue),var(--purple))';
     // Clignotement doux sur les conversations non lues et non ouvertes, pour
@@ -224,7 +226,7 @@ function renderConvList() {
           </div>
         </div>
         <div style="font-size:11px;color:${unread>0?'var(--white2)':'var(--muted)'};font-weight:${unread>0?'600':'400'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px">
-          ${last ? ((last.from===SESSION.uid?'<span style="color:var(--muted)">Vous : </span>':'') + E(last.text)) : '<span style="opacity:0.6">Aucun message</span>'}
+          ${last ? ((last.from===SESSION.uid?'<span style="color:var(--muted)">Vous : </span>':'') + E(last.text)) : '<span style="opacity:0.6">' + E(c.sousTitre || 'Aucun message') + '</span>'}
         </div>
       </div>
     </div>`;
@@ -232,6 +234,13 @@ function renderConvList() {
 }
 
 window.openConv = async function(convId, name, role) {
+  // c72 : « <Société> Support » n'est pas un fil de la messagerie générale : il ouvre la conversation privée avec le
+  // gérant (ou, pour le gérant, la messagerie d'équipe). Rien n'est écrit dans les messages du bureau.
+  if (String(convId).indexOf('soc_') === 0) {
+    if(window._msgNouvelleConv) { try { fermerNouvelleConv(); } catch(e){ window._msgNouvelleConv = false; } }
+    try { if (typeof window.gmSupportSocOuvrir === 'function') window.gmSupportSocOuvrir(convId); } catch(e) {}
+    return;
+  }
   // Quitter le mode "Nouvelle conversation" dès qu'un contact est choisi, pour
   // revenir à la liste normale (conversations en cours) au retour.
   if(window._msgNouvelleConv) { try { fermerNouvelleConv(); } catch(e){ window._msgNouvelleConv = false; } }
@@ -438,7 +447,7 @@ async function loadMessages(convId) {
     }
     html += '<div style="display:flex;'+(isMe?'justify-content:flex-end':'justify-content:flex-start')+';margin-bottom:4px">'
       + '<div style="max-width:72%;padding:9px 13px;border-radius:'+(isMe?'16px 16px 4px 16px':'16px 16px 16px 4px')+';background:'+(isMe?'linear-gradient(135deg,var(--gold),var(--gold2))':'var(--card2)')+';color:'+(isMe?'var(--black)':'var(--white)')+';font-size:13.5px;line-height:1.4;box-shadow:var(--shadow-sm);word-wrap:break-word;overflow-wrap:break-word">'
-      + ((!isMe && m.fromName) ? '<div style="font-size:11px;font-weight:700;color:var(--gold);margin-bottom:2px">'+E(_nomAffiche(m.fromName))+'</div>' : '')
+      + ((!isMe && m.fromName) ? '<div style="font-size:11px;font-weight:700;color:var(--gold);margin-bottom:2px">'+E(msgNomAffiche(m.fromName))+'</div>' : '')
       + '<div>'+E(m.text).replace(/\n/g,'<br>')+'</div>'
       + '<div style="font-size:11px;opacity:0.85;margin-top:3px;text-align:right;white-space:nowrap">'+timeStr+tick+'</div>'
       + '</div></div>';
@@ -596,7 +605,7 @@ window.sendMsg = async function() {
 
     // 2) Notifier le(s) destinataire(s)
     const titreBase = (SESSION.role === 'admin' || SESSION.role === 'dispatch')
-      ? ('💬 ' + _nomSupportPour(convId))   // c71
+      ? ('💬 ' + MSG_NOM_SUPPORT)   // c72 : le bureau MOBILEA signe « MOBILEA Support »
       : (estUrgent ? `🚨 URGENT — ${E(qui)}` : `💬 ${E(qui)}`);
     const corps = estUrgent ? ('⚠️ ' + apercu + ' ⚠️') : apercu;
     if (cibles.length) {
