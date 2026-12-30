@@ -705,14 +705,14 @@ window.saveCourse = async function() {
   const data = {
     type,
     client: clientName,
-    tel: firstPax.tel||'',
+    tel: (firstPax && firstPax.tel) || '',   // c70 : sans passager saisi, l'enregistrement plantait ici sans message
     datetime: document.getElementById('fc-dt').value,
     depart: type==='transfert'?dep:'',
     arrivee: type==='transfert'?arr:'',
     lieu: type==='mad'?lieu:'',
     duree: type==='mad'?document.getElementById('fc-duree').value:'',
     vehicule: document.getElementById('fc-veh').value,
-    pax: passagers.length,
+    pax: passagers.length || 1,   // c70 : au moins 1, comme à la modification d'un transfert
     bags: parseInt(document.getElementById('fc-bagages')?.value)||0,
     chauffeur: ch,
     prix, prixChauffeur, marge: margeCalc,
@@ -749,6 +749,13 @@ window.saveCourse = async function() {
 
 async function _saveCourseForce(data, clientName, paxCount) {
   const newId = await fbPush('courses', data);
+  // c70 : si le serveur refuse l'écriture, fbPush ne renvoie pas d'identifiant. Avant, la suite se déroulait quand même
+  // (journal « Nouvelle course », notification au dispatch, notification et SMS au chauffeur) alors que rien n'était enregistré.
+  if(!newId) {
+    showToast('❌ Le transfert n\'a pas pu être enregistré (refus du serveur). Rien n\'a été envoyé. Réessayez ou reconnectez-vous.', true);
+    try { openMo('course'); } catch(e) {}   // la fenêtre revient avec ce qui a été saisi
+    return;
+  }
   const dtLog = data.datetime ? new Date(data.datetime).toLocaleString('fr-FR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : '';
   const trajetLog = (data.depart||data.lieu||'?') + ' → ' + (data.arrivee||'?');
   const paxNoms = (data.passagers||[]).map(p=>((p.prenom||'')+' '+(p.nom||'')).trim()+(p.tel?' ('+p.tel+')':'')).filter(x=>x.trim()).join(', ');
