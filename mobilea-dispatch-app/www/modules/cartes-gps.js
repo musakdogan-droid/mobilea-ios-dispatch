@@ -1300,7 +1300,7 @@ async function fbChauffeursPourClient() {
     window._cliListeAt = Date.now();
     let pub = [], full = [];
     try { pub = await fbGet('chauffeurs_pub') || []; } catch(e) {}
-    try { full = await fbGet('chauffeurs') || []; } catch(e) {}
+    if(!(SESSION && SESSION.role === 'client')) { try { full = await fbGet('chauffeurs') || []; } catch(e) {} }   // c70 : liste complète refusée aux clients
     tous = _fusionParId([full, pub]);
     window._cliListeCache = tous;
   } else if(sansId.length) { tous = window._cliListeCache || []; }
