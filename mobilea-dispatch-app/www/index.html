@@ -613,11 +613,13 @@ tr:last-child td{border-bottom:none}
     document.head.appendChild(_osScript);
     window.OneSignalDeferred = window.OneSignalDeferred || [];
     OneSignalDeferred.push(async function(OneSignal) {
-      await OneSignal.init({
-        appId: "85e71302-1646-456d-9db4-a1875bb7d25c",
-        safari_web_id: "web.onesignal.auto.064b44a8-1dd7-4e10-9d87-452ef5b9c9dd",
-        notifyButton: { enable: true },
-      });
+      try {
+        await OneSignal.init({
+          appId: "85e71302-1646-456d-9db4-a1875bb7d25c",
+          safari_web_id: "web.onesignal.auto.064b44a8-1dd7-4e10-9d87-452ef5b9c9dd",
+          notifyButton: { enable: true },
+        });
+      } catch (e) { try { console.warn('[MOBILEA] Notifications web non disponibles sur ce site :', e && e.message); } catch (e2) {} }
     });
   }
 </script>
@@ -2981,11 +2983,8 @@ body[data-nuit="1"] .cb-modes button{color:#c9d5ec!important}
             </div>
             <div style="margin-bottom:18px">
               <div style="font-family:'Inter',sans-serif;font-size:14px;font-weight:700;margin-bottom:10px">Mot de passe admin</div>
-              <div class="fg2">
-                <div class="fld"><label>Nouveau mot de passe</label><input type="password" id="new-pass" placeholder="Nouveau mot de passe" maxlength="128"></div>
-                <div class="fld"><label>Confirmer</label><input type="password" id="conf-pass" placeholder="Confirmer" maxlength="128"></div>
-              </div>
-              <button class="btn btn-p btn-sm" onclick="changeAdminPass()"><i class="fas fa-key"></i> Changer</button>
+              <div style="font-size:12px;color:var(--muted);margin-bottom:10px;line-height:1.5">Pour changer votre mot de passe, recevez un lien sécurisé par e-mail (valable 1 heure), à l'adresse de votre compte.</div>
+              <button class="btn btn-p btn-sm" onclick="changeAdminPass()"><i class="fas fa-key"></i> Recevoir le lien par e-mail</button>
             </div>
             <div style="padding-top:18px;border-top:1px solid var(--border);margin-bottom:18px">
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
@@ -3122,13 +3121,7 @@ body[data-nuit="1"] .cb-modes button{color:#c9d5ec!important}
                 <button class="btn btn-sm" onclick="renderClientColors()" style="background:var(--card);color:var(--muted)"><i class="fas fa-rotate-left"></i> Annuler</button>
               </div>
             </div>
-            <div style="padding-top:18px;border-top:1px solid var(--border)">
-              <div style="font-family:'Inter',sans-serif;font-size:14px;font-weight:700;margin-bottom:10px">Données</div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap">
-                <button class="btn btn-p" onclick="loadDemoData()"><i class="fas fa-magic"></i> Données démo</button>
-                <button class="btn btn-d" onclick="if(confirm('Tout supprimer ?'))resetAll()"><i class="fas fa-trash"></i> Réinitialiser</button>
-              </div>
-            </div>
+            <!-- c70 : le bloc « Données » (boutons « Données démo » et « Réinitialiser ») est retiré. « Réinitialiser » effaçait tous les transferts, chauffeurs, clients, tarifs, véhicules et l'historique. -->
           </div>
         </div>
       </div>
@@ -3253,7 +3246,7 @@ body[data-nuit="1"] .cb-modes button{color:#c9d5ec!important}
         </div>
         <!-- TOTAL À REVERSER -->
         <div id="reverser-wrap" style="margin-top:14px;padding:14px 18px;background:var(--orange-dim);border:1px solid rgba(240,147,74,0.3);border-radius:var(--r-sm)">
-          <div style="font-family:'Inter',sans-serif;font-size:14px;font-weight:700;color:var(--orange);margin-bottom:6px"><i class="fas fa-hand-holding-usd"></i> Total à reverser à MOBILEA</div>
+          <div style="font-family:'Inter',sans-serif;font-size:14px;font-weight:700;color:var(--orange);margin-bottom:6px"><i class="fas fa-hand-holding-usd"></i> Total à reverser à <span id="rev-reverser-marque">MOBILEA</span></div>
           <div style="font-size:24px;font-weight:800;color:var(--orange);font-family:'Inter',sans-serif" id="rev-reverser">0€</div>
           <div style="font-size:11px;color:var(--muted);margin-top:4px">Courses payées directement par les clients</div>
         </div>
