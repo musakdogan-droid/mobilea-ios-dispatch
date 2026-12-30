@@ -8,6 +8,20 @@
 let currentConv = null;
 let msgRefreshInterval = null;
 
+// c71 : nom de l'assistance tel qu'il est AFFICHÉ (« Black Limousine Support » dans le contexte Black Limousine).
+// Le nom enregistré dans les messages reste « MOBILEA Support ».
+function _nomSupportVu() { try { return window.nomSupport ? window.nomSupport() : 'MOBILEA Support'; } catch (e) { return 'MOBILEA Support'; } }
+function _nomAffiche(n) { return n === 'MOBILEA Support' ? _nomSupportVu() : n; }
+// Notification envoyée par le bureau : elle porte le nom que le destinataire voit dans son application.
+function _nomSupportPour(convId) {
+  try {
+    const m = String(convId || '').match(/^(?:support_drv_|drv_)(.+)$/);
+    const ch = m ? (D.chauffeurs || []).find(function (x) { return x._id === m[1]; }) : null;
+    if (ch && typeof socEstBL === 'function' && socEstBL(ch.soc_nom || ch.societe || '')) return 'Black Limousine Support';
+  } catch (e) {}
+  return _nomSupportVu();
+}
+
 // Bascule "Nouvelle conversation" : affiche TOUS les contacts (pour démarrer
 // un échange), au lieu des seules conversations en cours. Un 2e appui referme.
 window.ouvrirNouvelleConv = function() {
@@ -55,7 +69,7 @@ function renderConvList() {
   if(SESSION.role === 'client') {
     // CLIENT — contacts limités selon les règles métier
     // 1. Toujours : Admin + Dispatch
-    const adminContact = {id:'admin_support', name:'MOBILEA Support', role:'Support', icon:'🏢', locked:false};
+    const adminContact = {id:'admin_support', name:_nomSupportVu(), role:'Support', icon:'🏢', locked:false};
     contacts.push(adminContact);
     D.dispatch_accounts.forEach(d=>{
       contacts.push({id:'dsp_'+d._id, name:d.nom||d.user, role:'Dispatch', icon:'📋', locked:false});
@@ -72,7 +86,7 @@ function renderConvList() {
     // que les deux côtés partagent exactement le même fil.
     const drvId = SESSION.chauffeurId || (SESSION.uid||'').replace('driver_','');
     contacts = [
-      {id:'support_drv_'+drvId, name:'MOBILEA Support', role:'Support', icon:'🏢', locked:false},
+      {id:'support_drv_'+drvId, name:_nomSupportVu(), role:'Support', icon:'🏢', locked:false},
     ];
     // c48 : le client de chacun de ses transferts acceptés en cours (fil crs_<id>).
     (D.courses||[]).forEach(course=>{
@@ -136,8 +150,7 @@ function renderConvList() {
     // Le masquage des fils chauffeurs lus ne concerne QUE l'admin/dispatch
     // (côté chauffeur, son fil support est son unique canal, on le garde).
     const staff = SESSION.role==='admin' || SESSION.role==='dispatch';
-    if(staff && _estFilChauffeur(c)) return _aDesNonLus(c);
-    return true;
+    return true;   // c68 : on garde aussi les fils chauffeurs déjà lus, pour voir avec qui on a parlé
   };
   if(!q && !window._msgNouvelleConv) {
     contacts = contacts.filter(_visibleParDefaut);
@@ -181,10 +194,11 @@ function renderConvList() {
     if(!ts) return '';
     const d = new Date(ts), now = new Date();
     const memeJour = d.toDateString() === now.toDateString();
-    if(memeJour) return d.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});
+    const hm = d.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});
+    if(memeJour) return "Aujourd'hui " + hm;
     const hier = new Date(now); hier.setDate(hier.getDate()-1);
-    if(d.toDateString() === hier.toDateString()) return 'hier';
-    return d.toLocaleDateString('fr-FR',{day:'2-digit',month:'2-digit'});
+    if(d.toDateString() === hier.toDateString()) return 'Hier ' + hm;
+    return d.toLocaleDateString('fr-FR', d.getFullYear() === now.getFullYear() ? {day:'2-digit',month:'2-digit'} : {day:'2-digit',month:'2-digit',year:'numeric'}) + ' ' + hm;
   };
 
   list.innerHTML = contacts.map(c=>{
@@ -205,7 +219,7 @@ function renderConvList() {
           <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${E(c.name)}</span>
           <div style="display:flex;gap:4px;align-items:center;flex-shrink:0">
             ${c.courseRef?`<span style="font-size:9px;color:var(--gold);background:var(--gold-dim);padding:1px 5px;border-radius:8px">${c.courseRef}</span>`:''}
-            ${last?`<span style="font-size:10px;color:${unread>0?'var(--gold)':'var(--muted)'}">${_heureMsg(last.at)}</span>`:''}
+            ${last?`<span style="font-size:11px;font-weight:600;white-space:nowrap;color:${unread>0?'var(--gold)':'var(--muted)'}">${_heureMsg(last.at)}</span>`:''}
             ${unread>0?`<span class="${_clignote?'conv-badge-pulse':''}" style="background:var(--red);color:#fff;font-size:9px;padding:2px 6px;border-radius:10px;font-weight:700">${unread}</span>`:''}
           </div>
         </div>
@@ -396,7 +410,7 @@ async function loadMessages(convId) {
     if (memeJour) return "Aujourd'hui";
     const hier = new Date(now); hier.setDate(hier.getDate()-1);
     if (dt.toDateString() === hier.toDateString()) return 'Hier';
-    return dt.toLocaleDateString('fr-FR', {weekday:'long', day:'numeric', month:'long'});
+    return dt.toLocaleDateString('fr-FR', {weekday:'long', day:'numeric', month:'long', year:'numeric'});
   };
 
   let html = '';
@@ -407,7 +421,7 @@ async function loadMessages(convId) {
     const dayLbl = m.at ? _dayLabel(m.at) : '';
     if (dayLbl && dayLbl !== currentDay) {
       currentDay = dayLbl;
-      html += '<div style="text-align:center;margin:18px 0 10px"><span style="background:rgba(255,255,255,0.08);color:var(--muted);font-size:10px;padding:4px 10px;border-radius:10px;font-weight:600;letter-spacing:0.3px">'+_capitalizeFirst(dayLbl)+'</span></div>';
+      html += '<div style="text-align:center;margin:18px 0 10px"><span style="background:rgba(127,127,127,0.18);color:var(--white2);font-size:12px;padding:5px 14px;border-radius:12px;font-weight:700;letter-spacing:0.2px">'+_capitalizeFirst(dayLbl)+'</span></div>';
     }
     // Accusé de réception style WhatsApp pour MES messages uniquement
     //   ✓ (gris) : envoyé
@@ -424,8 +438,9 @@ async function loadMessages(convId) {
     }
     html += '<div style="display:flex;'+(isMe?'justify-content:flex-end':'justify-content:flex-start')+';margin-bottom:4px">'
       + '<div style="max-width:72%;padding:9px 13px;border-radius:'+(isMe?'16px 16px 4px 16px':'16px 16px 16px 4px')+';background:'+(isMe?'linear-gradient(135deg,var(--gold),var(--gold2))':'var(--card2)')+';color:'+(isMe?'var(--black)':'var(--white)')+';font-size:13.5px;line-height:1.4;box-shadow:var(--shadow-sm);word-wrap:break-word;overflow-wrap:break-word">'
+      + ((!isMe && m.fromName) ? '<div style="font-size:11px;font-weight:700;color:var(--gold);margin-bottom:2px">'+E(_nomAffiche(m.fromName))+'</div>' : '')
       + '<div>'+E(m.text).replace(/\n/g,'<br>')+'</div>'
-      + '<div style="font-size:9.5px;opacity:0.68;margin-top:3px;text-align:right;white-space:nowrap">'+timeStr+tick+'</div>'
+      + '<div style="font-size:11px;opacity:0.85;margin-top:3px;text-align:right;white-space:nowrap">'+timeStr+tick+'</div>'
       + '</div></div>';
   });
   box.innerHTML = html;
@@ -581,7 +596,7 @@ window.sendMsg = async function() {
 
     // 2) Notifier le(s) destinataire(s)
     const titreBase = (SESSION.role === 'admin' || SESSION.role === 'dispatch')
-      ? '💬 MOBILEA Support'
+      ? ('💬 ' + _nomSupportPour(convId))   // c71
       : (estUrgent ? `🚨 URGENT — ${E(qui)}` : `💬 ${E(qui)}`);
     const corps = estUrgent ? ('⚠️ ' + apercu + ' ⚠️') : apercu;
     if (cibles.length) {
