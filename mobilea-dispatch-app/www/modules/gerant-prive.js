@@ -2565,7 +2565,7 @@ function gNomCh(c) { return ((c.prenom || '') + (c.nom ? ' ' + c.nom : '')).trim
 async function gJournal(texte, courseId) {
   try {
     if (!gOpt('historique') || !texte) return;
-    let t = String(texte).replace(/^[✅🙋⭐💾📧\s]+/, '');
+    let t = String(texte).replace(/^[✅🙋⭐💾📧\s]+/u, '');
     const c = courseId ? (GA.liste || []).find(function(x){ return x._id === courseId; }) : null;
     if (c) t += ' — ' + (c.datetime ? new Date(c.datetime).toLocaleString('fr-FR', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) + ' ' : '') + (c.depart || c.lieu || '?') + ' → ' + (c.arrivee || '?');
     await gRest('POST', gpChemin('journal'), { t: sanitize(t, 300), at: new Date().toISOString(), par: sanitize(SESSION.name || '', 80) });
