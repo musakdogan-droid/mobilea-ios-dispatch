@@ -1079,7 +1079,8 @@ async function fbChauffeursPourChauffeur() {
 }
 // Fiche (publique + complète) d'UN chauffeur, position la plus récente.
 async function fbFicheChauffeurPosition(id) {
-  const [pub, full] = await Promise.all([fbLireNoeud('chauffeurs_pub/' + id), fbLireNoeud('chauffeurs/' + id)]);
+  const _estClient = !!(typeof SESSION !== 'undefined' && SESSION && SESSION.role === 'client');   // c70 : lecture refusée d'avance, on ne la tente plus
+  const [pub, full] = await Promise.all([fbLireNoeud('chauffeurs_pub/' + id), _estClient ? Promise.resolve(undefined) : fbLireNoeud('chauffeurs/' + id)]);
   const tps = function(c){ const g = c && c.gps; const v = Date.parse((g && (g.at || g.ts)) || (c && (c.gpsUpdated || c.majAt)) || ''); return isNaN(v) ? 0 : v; };
   if(!(pub && typeof pub === 'object') && !(full && typeof full === 'object')) return null;
   const m = Object.assign({ _id:id }, full || {}, pub || {});
@@ -1094,7 +1095,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-29-c67';
+const APP_JEU = '2026-12-30-c71';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -1256,7 +1257,9 @@ async function majIndexChauffeurs(force) {
       const anActuel = await fbLireNoeud('chauffeurs_annuaire');
       if(anActuel !== undefined) {                          // dossier pas encore ouvert par les règles : on ne fait rien
         const aa = (anActuel && typeof anActuel === 'object') ? anActuel : {}; const anMaj = {};
-        Object.keys(anVoulu).forEach(function(k){ if(JSON.stringify(aa[k]) !== JSON.stringify(anVoulu[k])) anMaj[k] = anVoulu[k]; });
+        // c69 : comparaison champ par champ (la base rend les champs dans un autre ordre : tout était réécrit à chaque chargement)
+        const _anCle = function(o){ return (o && typeof o === 'object') ? [o.prenom || '', o.nom || '', o.uid || '', o.vehicule || '', Object.keys(o).length].join('\u0001') : ''; };
+        Object.keys(anVoulu).forEach(function(k){ if(_anCle(aa[k]) !== _anCle(anVoulu[k])) anMaj[k] = anVoulu[k]; });
         Object.keys(aa).forEach(function(k){ if(!anVoulu[k]) anMaj[k] = null; });
         if(Object.keys(anMaj).length) await fetch(`${FB_URL}/chauffeurs_annuaire.json${authParam(token)}`, { method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify(anMaj) });
       }
@@ -2039,6 +2042,7 @@ async function autoArchiveOldCourses() {
   try {
     if(!SESSION || SESSION.role !== 'admin') return;      // admin seulement
     if(window._autoArchiveDone) return;                    // une fois par session
+    if(navigator.onLine === false) return;                 // c70 : jamais hors connexion (on réessaiera au prochain chargement)
     window._autoArchiveDone = true;
 
     const JOURS = 30;                                      // seuil d'ancienneté
@@ -2068,10 +2072,12 @@ async function autoArchiveOldCourses() {
     for(const c of aArchiver) {
       try {
         // 1) copier dans l'archive (avec la clé d'origine)
-        await fbUpdate('courses_archive', c._id, { ...c, _archiveLe: new Date().toISOString() });
+        const _okArch = await fbUpdate('courses_archive', c._id, { ...c, _archiveLe: new Date().toISOString() });
+        // c70 : fbUpdate renvoie false, sans lever d'erreur, quand le serveur refuse ou que le réseau manque.
+        // La course ne quitte la liste vivante que si sa copie dans l'archive a bien été écrite.
+        if(_okArch !== true) continue;
         // 2) retirer du nœud vif
-        await fbDelete('courses', c._id);
-        ok++;
+        if(await fbDelete('courses', c._id)) ok++;
       } catch(e) { /* on continue : best-effort */ }
     }
     if(ok > 0) {
@@ -2674,6 +2680,8 @@ async function fbDelete(path, key) {
 }
 
 async function fbDel(path) {
+  // c70 : plus jamais un pan entier de la base (chemin sans sous-clé). Seul l'ancien « Réinitialiser » s'en servait ainsi.
+  if(String(path || '').split('/').filter(Boolean).length < 2) { console.warn('fbDel refusé : chemin trop large', path); return; }
   const token = await getAuthToken();
   await fetch(`${FB_URL}/${path}.json${authParam(token)}`, {method:'DELETE'});
 }
@@ -2774,7 +2782,18 @@ function sauverCacheOffline() {
   } catch(e) {}
 }
 
+// c69 : au démarrage, startApp et gp() lançaient chacun leur chargement complet (2 à 3 téléchargements de toutes
+// les données en parallèle à chaque ouverture). Un chargement en cours est maintenant réutilisé par ces deux-là.
+// Un « await loadAll() » après une écriture lance toujours un vrai chargement, comme avant.
 async function loadAll() {
+  const p = _loadAllCorps();
+  window._chargementEnCours = p; window._chargementDepuis = Date.now();
+  try { return await p; } finally { if (window._chargementEnCours === p) window._chargementEnCours = null; }
+}
+function chargementEnCours() {
+  return (window._chargementEnCours && (Date.now() - (window._chargementDepuis || 0)) < 20000) ? window._chargementEnCours : null;
+}
+async function _loadAllCorps() {
   // Si le téléphone est déjà détecté hors-ligne, on charge directement le
   // cache local sans tenter Firebase (évite d'attendre un fetch qui échouera).
   if(!navigator.onLine) {
@@ -3279,7 +3298,7 @@ function renderAlertesZone() {
     vus[key] = now; window['zonepush_' + key] = true; change = true;
     const nom = (c.prenom||'')+(c.nom?' '+c.nom:'');
     try {
-      afficherNotifZone('MOBILEA — Chauffeur en approche', nom + ' entre dans la zone — arrive dans ~' + c.zoneAlerte.etaMin + ' min');
+      afficherNotifZone(nomMarque() + ' — Chauffeur en approche', nom + ' entre dans la zone — arrive dans ~' + c.zoneAlerte.etaMin + ' min');
     } catch(e){}
   });
   if(change) { try { localStorage.setItem('mobilea_zone_vus', JSON.stringify(vus)); } catch(e){} }
@@ -3346,8 +3365,17 @@ function renderAll() {
     }
   } catch(e){}
   // Le reste est rendu juste après, laissant le navigateur peindre l'écran d'abord.
+  // c68 : pour l'admin / dispatch, une grande page cachée n'est pas reconstruite ; elle l'est à son ouverture (gp).
+  const _staff68 = !!(SESSION && (SESSION.role === 'admin' || SESSION.role === 'dispatch'));
+  const _pageCachee68 = function(fn) {
+    if(!_staff68) return false;
+    const nom = fn === renderHistorique ? 'historique' : fn === renderChauffeurs ? 'chauffeurs' : fn === renderRapports ? 'rapports' : fn === renderPlanning ? 'planning' : fn === renderFact ? 'facturation' : '';
+    if(!nom) return false;
+    const pg = document.getElementById('page-' + nom);
+    return !!(pg && !pg.classList.contains('on'));
+  };
   setTimeout(() => {
-    autres.forEach(fn => { try { fn(); } catch(e) { console.error((fn.name||'')+' error:', e); if(window._diagShow) window._diagShow((fn.name||'?')+' PLANTÉ: '+(e&&(e.stack||e.message||e))); } });
+    autres.forEach(fn => { if(_pageCachee68(fn)) return; try { fn(); } catch(e) { console.error((fn.name||'')+' error:', e); if(window._diagShow) window._diagShow((fn.name||'?')+' PLANTÉ: '+(e&&(e.stack||e.message||e))); } });
   }, 0);
 }
 
@@ -3924,6 +3952,7 @@ function _doLogoutMaintenant() {
   localStorage.removeItem(ADMIN_KEY);
   viderCacheOffline();
   SESSION = { role:null, name:null, uid:null };
+  window._chargementEnCours = null;   // c69 : un chargement lancé avant la déconnexion ne sert pas au compte suivant
   try { clGPSync(); } catch(e){}
   // Arrêter l'écoute temps réel des courses
   try { stopCoursesListener(); } catch(e){}
@@ -4003,7 +4032,15 @@ function blContexte() {
   return false;
 }
 function siteBase() { return blContexte() ? BL_SITE : MOBILEA_SITE; }
+// c71 : nom de marque AFFICHÉ. « Black Limousine » dans l'application, à l'adresse ou sur un compte Black Limousine ; « MOBILEA » sinon.
+function nomMarque() { try { return blContexte() ? 'Black Limousine' : 'MOBILEA'; } catch (e) { return 'MOBILEA'; } }
+// Assistance : le nom ENREGISTRÉ dans les messages reste « MOBILEA Support » (le tri des fils en dépend) ; seul l'affichage change.
+function nomSupport() { return nomMarque() + ' Support'; }
+function nomSupportAffiche(n) { return n === 'MOBILEA Support' ? nomSupport() : n; }
+// Nom de l'application dans les réglages du téléphone : il dépend de l'application installée, pas du compte.
+function nomAppReglages() { try { return estMarqueBL() ? 'Black Limousine' : 'MOBILEA Driver'; } catch (e) { return 'MOBILEA Driver'; } }
 window.estMarqueBLWeb = estMarqueBLWeb; window.blContexte = blContexte; window.siteBase = siteBase;
+window.nomMarque = nomMarque; window.nomSupport = nomSupport; window.nomSupportAffiche = nomSupportAffiche; window.nomAppReglages = nomAppReglages;
 // Adresse web : après la déconnexion d'un client, l'écran de connexion reprend l'habillage commun
 // (sinon le compte suivant ouvert dans le même onglet garderait les masquages de l'espace client).
 function marqueWebRetour() {
@@ -4166,7 +4203,8 @@ var MODULES_TEMOINS = {
   'import-excel':      ['impClientsListe', 'importExcel'],
   'securite-rgpd':     ['_srEsc', 'gpsPurgeRgpd'],
   'espace-securite':   ['secuNorm', 'checkArriveeSecurite'],
-  'espace-gerant':     ['estZoneChessy', 'gerantSetVan']
+  'espace-gerant':     ['estZoneChessy', 'gerantSetVan'],
+  'double-auth':       ['mfaDemanderCode', 'mfaReinitialiser']   // c69
 };
 function modulesManquants() {
   var manque = [];
@@ -4464,7 +4502,7 @@ function startApp() {
     // Forcer l'affichage des courses une fois les données chargées (loadAll est
     // asynchrone : sans ça, la page peut rester vide au démarrage jusqu'à la
     // première interaction).
-    loadAll().then(()=>{ try { renderMesCourses(); } catch(e){} });
+    (chargementEnCours() || loadAll()).then(()=>{ try { renderMesCourses(); } catch(e){} });
     setTimeout(()=>{ try { renderMesCourses(); } catch(e){} }, 2000);
   } else if (SESSION.role === 'dispatch') {
     document.querySelectorAll('.admin-only').forEach(n => n.style.display = 'none');
@@ -4491,7 +4529,7 @@ function startApp() {
   // IMPORTANT : le premier gp() ci-dessus a affiche l'ecran AVANT que les
   // donnees soient chargees. On recharge, puis on REDESSINE l'ecran visible
   // une fois les donnees arrivees — sinon l'agenda reste vide quelques instants.
-  loadAll().then(()=>{
+  (chargementEnCours() || loadAll()).then(()=>{
     try {
       const page = document.querySelector('.page.on');
       const pid = page ? page.id.replace('page-','') : '';
@@ -5322,16 +5360,22 @@ function renderDispatch() {
   // dès qu'on passe en vue « Tableau » (switchDispatchView appelle renderDispatch après l'avoir affiché).
   try {
     const _vueTab=document.getElementById('dv-planning-table');
-    if(_vueTab && _vueTab.style.display==='none'){
+    const _pgD=document.getElementById('page-dispatch');   // c69 : page Dispatch cachée → même traitement
+    if((_vueTab && _vueTab.style.display==='none') || (_pgD && !_pgD.classList.contains('on'))){
       const _tb0=document.getElementById('tb-dispatch'); if(_tb0 && _tb0.firstChild) _tb0.innerHTML='';
       const _kb0=document.getElementById('kb-dispatch'); if(_kb0 && _kb0.firstChild) _kb0.innerHTML='';
+      window._dsLimite = 0;
       return;
     }
   } catch(e) {}
   const tb=document.getElementById('tb-dispatch');
-  if(tb){
+  const _dvT=document.getElementById('dv-table'), _dvK=document.getElementById('dv-kanban');
+  const _kanbanVu=!!(_dvK && _dvK.style.display!=='none');
+  if(tb && !(_kanbanVu && _dvT && _dvT.style.display==='none')){
+    // c69 : 300 lignes à la fois (1 000 lignes = 50 000 éléments et un blocage à chaque rafraîchissement).
+    const _lim = window._dsLimite || 300; const _total = list.length; const _vues = _total > _lim ? list.slice(0, _lim) : list;
     if(!list.length){tb.innerHTML=`<tr><td colspan="11" class="t-empty"><i class="fas fa-inbox"></i><p>Aucune course</p></td></tr>`;}
-    else tb.innerHTML=list.map(c=>`<tr>
+    else tb.innerHTML=_vues.map(c=>`<tr>
       <td><input type="checkbox" class="row-chk" data-id="${c._id}" onchange="onChkChange()" style="cursor:pointer;width:14px;height:14px"></td>
       <td class="col-dt" style="font-size:10px;white-space:nowrap">${fdt(c.datetime)}</td>
       <td class="col-dep" style="font-size:11px;max-width:110px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${E(raccourcirLieu(c.depart||c.lieu))}</td>
@@ -5382,11 +5426,13 @@ function renderDispatch() {
           <button class="btn btn-d btn-xs" onclick="delCourse('${c._id}')" aria-label="Supprimer"><i class="fas fa-trash" aria-hidden="true"></i></button>
         </div>
       </td>
-    </tr>`).join('');
+    </tr>`).join('') + (_total > _vues.length ? `<tr><td colspan="11" style="text-align:center;padding:16px"><span style="color:var(--muted);font-size:12px;margin-right:10px">${_vues.length} transferts affichés sur ${_total}</span><button class="btn btn-ghost btn-sm" onclick="dsAfficherPlus(300)">Afficher 300 de plus</button> <button class="btn btn-ghost btn-sm" onclick="dsAfficherPlus(0)">Tout afficher</button></td></tr>` : '');
   }
-  // Kanban
+  else if(tb && tb.firstChild) tb.innerHTML='';
+  // Kanban (c69 : construit seulement quand il est affiché)
   const kb=document.getElementById('kb-dispatch');
-  if(kb){
+  if(kb && !_kanbanVu){ if(kb.firstChild) kb.innerHTML=''; }
+  else if(kb){
     const cols=[{k:['nouvelle','en_attente'],l:'En attente',c:'var(--orange)'},{k:['attribuee','acceptee'],l:'Attribuée',c:'var(--blue)'},{k:['en_route','onboard','en_cours'],l:'En cours',c:'var(--green)'},{k:['terminee','facturee','payee'],l:'Terminée',c:'var(--muted2)'}];
     kb.innerHTML=cols.map(col=>{
       const items=list.filter(c=>col.k.includes(c.statut));
@@ -5408,7 +5454,10 @@ window.switchView = function(view) {
   const kb = document.getElementById('dv-kanban');
   if(tbl) tbl.style.display = view === 'kanban' ? 'none' : 'block';
   if(kb) kb.style.display = view === 'kanban' ? 'block' : 'none';
+  try { renderDispatch(); } catch(e) {}   // c69 : la vue choisie est construite à ce moment-là
 };
+// c69 : tableau du Dispatch — afficher plus de lignes (0 = tout).
+window.dsAfficherPlus = function(n) { window._dsLimite = n ? ((window._dsLimite || 300) + n) : 1000000; try { renderDispatch(); } catch(e) {} };
 
 // ── TOUS LES TRANSFERTS D'UN CLIENT ──
 window.viewClientCourses = function(clientName) {
@@ -5479,7 +5528,8 @@ window.duplicateCourse = async function(id) {
   copy.dupliqueDe = id;
   copy.dupliqueDate = copy.datetime || null;   // date héritée de l'original (voir resaCopieSansDate)
   copy.createdAt = new Date().toISOString();
-  await fbPush('courses', copy);
+  const _idCopie = await fbPush('courses', copy);
+  if(!_idCopie) { showToast('❌ La copie n\'a pas pu être enregistrée (refus du serveur). Réessayez ou reconnectez-vous.', true); return; }   // c70
   const ov = document.getElementById('course-detail-ov');
   if(ov) ov.remove();
   await loadAll();
@@ -6563,7 +6613,8 @@ async function docsAutomatiser(force) {
         const cur = data[e.ent] || {};
         const acc = e.kind === 'ch' ? Object.assign({}, e.ch.uid ? { [e.ch.uid]: true } : {}, Object.keys(gOpts).filter(function(u){ return gOpts[u] && gOpts[u].soc === soc; }).reduce(function(o, u){ o[u] = true; return o; }, {})) : uids;
         const meta = { _type: e.kind, _soc: soc, _ref: e.kind === 'ch' ? e.ch._id : e.kind === 'veh' ? e.v._id : soc, _acces: Object.keys(acc).length ? acc : null };
-        if (JSON.stringify(cur._acces || null) !== JSON.stringify(meta._acces) || cur._soc !== soc || cur._type !== e.kind) {
+        const _accCle = function(o){ return (o && typeof o === 'object') ? Object.keys(o).sort().join('|') : ''; };   // c69 : sans tenir compte de l'ordre
+        if (_accCle(cur._acces) !== _accCle(meta._acces) || cur._soc !== soc || cur._type !== e.kind) {
           try { await docsReq('PATCH', 'docs_st/' + e.ent, meta); data[e.ent] = Object.assign(cur, meta); bilan.acces++; } catch (er) {}
         }
         // 2) Relances
@@ -7244,6 +7295,7 @@ window.vjOuvrir = function(opts) {
   opts = opts || {};
   if (window._vjPromesse) return window._vjPromesse;
   window._vjPromesse = new Promise(async function(fin){
+   try {
     const ch = maFicheChauffeur();
     if (!ch || !SESSION || SESSION.role !== 'chauffeur') { window._vjPromesse = null; fin(false); return; }
     const L = await vjListe(ch);
@@ -7288,6 +7340,12 @@ window.vjOuvrir = function(opts) {
         fermer(true);
       } catch (e) { this.disabled = false; showToast('Enregistrement impossible, réessayez', true); }
     };
+   } catch (e) {   // c69
+     try { const _o = document.getElementById('vj-ov'); if (_o) _o.remove(); } catch (e2) {}
+     window._vjPromesse = null;
+     try { showToast('Choix du véhicule indisponible pour le moment, réessayez', true); } catch (e3) {}
+     fin(false);
+   }
   });
   return window._vjPromesse;
 };
@@ -9972,7 +10030,7 @@ window.doClientLogin = async function() {
       } catch(e) { /* silencieux */ }
     } else if(byEmail.length > 1) {
       // Plusieurs comptes avec le même email — situation anormale, bloquer
-      err.textContent = 'Erreur de compte. Contactez le support MOBILEA.';
+      err.textContent = 'Erreur de compte. Contactez le support ' + nomMarque() + '.';
       await window.fbAuth.signOut();
       return;
     }
@@ -9999,7 +10057,7 @@ window.doClientLogin = async function() {
     } else if(autreRole === 'staff') {
       err.textContent = 'Ce compte n\'est pas un compte client.';
     } else {
-      err.textContent = 'Aucun compte client associé à ces identifiants. Contactez MOBILEA.';
+      err.textContent = 'Aucun compte client associé à ces identifiants. Contactez ' + nomMarque() + '.';
     }
     logSecurityEvent('login_wrong_portal', { attempted:'client', email, detectedRole:autreRole||'inconnu' });
     return;
@@ -10082,7 +10140,7 @@ window.clShowTab = function(tab) {
 window.doClientSignup = async function() {
   if (window._clientType === 'partner') {
     const err = document.getElementById('cl-err');
-    if (err) { err.style.color = ''; err.textContent = 'Inscription partenaire non disponible. Contactez MOBILEA pour ouvrir votre compte.'; }
+    if (err) { err.style.color = ''; err.textContent = 'Inscription partenaire non disponible. Contactez ' + nomMarque() + ' pour ouvrir votre compte.'; }
     try { window.clShowTab('login'); } catch(e){}
     return;
   }
@@ -10151,7 +10209,7 @@ window.doClientSignup = async function() {
       try { const _tk = await cred.user.getIdToken(); const _rt = await fetch(`${FB_URL}/client_tel/${_telCle}.json${authParam(_tk)}`); if(_rt.ok) _dejaPris = await _rt.json(); } catch(e){}
       if(_dejaPris && _dejaPris !== cred.user.uid) {
         try { await cred.user.delete(); } catch(e) { try { await window.fbAuth.signOut(); } catch(e2){} }
-        err.textContent = 'Ce numéro de téléphone est déjà utilisé par un autre compte. Connectez-vous, ou contactez MOBILEA.';
+        err.textContent = 'Ce numéro de téléphone est déjà utilisé par un autre compte. Connectez-vous, ou contactez ' + nomMarque() + '.';
         return;
       }
     }
@@ -10165,7 +10223,7 @@ window.doClientSignup = async function() {
     });
     if(!_newProfileId) {
       try { await cred.user.delete(); } catch(e) { try { await window.fbAuth.signOut(); } catch(e2){} }
-      err.textContent = 'Inscription impossible pour le moment (serveur). Réessayez plus tard ou contactez MOBILEA.';
+      err.textContent = 'Inscription impossible pour le moment (serveur). Réessayez plus tard ou contactez ' + nomMarque() + '.';
       return;
     }
     // Réserver le numéro pour ce compte (index des téléphones clients).
@@ -12806,8 +12864,8 @@ function gpsGardienDemarrer() {
         const st = document.getElementById('gps-status');
         if(err && err.code === 1) {
           gpsDiag('refusee', 'localisation refusée sur le téléphone');
-          if(st){ st.textContent = '⚠️ Localisation refusée — Réglages › MOBILEA Driver › Position › « Toujours »'; st.style.color = '#ef4444'; }
-          if(!window._gpsAlerteMontree) { window._gpsAlerteMontree = true; try { showToast('⚠️ Votre position n\'est pas partagée : Réglages › MOBILEA Driver › Position › « Toujours »', true); } catch(e){} }
+          if(st){ st.textContent = '⚠️ Localisation refusée — Réglages › ' + nomAppReglages() + ' › Position › « Toujours »'; st.style.color = '#ef4444'; }
+          if(!window._gpsAlerteMontree) { window._gpsAlerteMontree = true; try { showToast('⚠️ Votre position n\'est pas partagée : Réglages › ' + nomAppReglages() + ' › Position › « Toujours »', true); } catch(e){} }
         } else {
           gpsDiag('aucune_position', (err && err.message) || 'pas de signal');
           if(st){ st.textContent = '⚠️ Position introuvable pour le moment'; st.style.color = '#f0934a'; }
@@ -12850,8 +12908,8 @@ function gpsPrecisionVerifier(pos) {
     if ((window._gpsApproxN || 0) >= 4 && !window._gpsApprox) {
       window._gpsApprox = true;
       gpsDiag('approximative', 'Position exacte désactivée (précision ~' + Math.round(acc) + ' m)');
-      if (st) { st.textContent = '⚠️ Position approximative — Réglages › MOBILEA Driver › Position › activer « Position exacte »'; st.style.color = '#ef4444'; }
-      try { showToast('⚠️ Votre position est approximative : Réglages › MOBILEA Driver › Position › activez « Position exacte »', true); } catch (e) {}
+      if (st) { st.textContent = '⚠️ Position approximative — Réglages › ' + nomAppReglages() + ' › Position › activer « Position exacte »'; st.style.color = '#ef4444'; }
+      try { showToast('⚠️ Votre position est approximative : Réglages › ' + nomAppReglages() + ' › Position › activez « Position exacte »', true); } catch (e) {}
     } else if (window._gpsApprox && window._gpsApproxN === 0) {
       window._gpsApprox = false;
       gpsDiag('ok');
@@ -13682,7 +13740,9 @@ function gp(name, btn) {
   const now = Date.now();
   if(!window._lastLoadAll || (now - window._lastLoadAll) > 30000) {
     window._lastLoadAll = now;
-    loadAll();
+    // c68 : la page ouverte est affichée tout de suite avec les données en mémoire, sans attendre le rechargement.
+    try { const _r68 = { historique: renderHistorique, chauffeurs: renderChauffeurs, rapports: renderRapports, planning: renderPlanning, facturation: renderFact }[name]; if(_r68) _r68(); } catch(e){}
+    if(!chargementEnCours()) loadAll();   // c69
   } else {
     // Données récentes déjà en mémoire : on réaffiche sans retélécharger.
     try { renderAll(); } catch(e){}
@@ -14326,7 +14386,7 @@ try {
         .then(reg => {
           console.log('[MOBILEA] SW enregistré v3.1', reg.scope);
           // Vérifier périodiquement s'il y a une nouvelle version (toutes les 60s)
-          setInterval(() => { try { reg.update(); } catch(e){} }, 60000);
+          setInterval(() => { try { const _u = reg.update(); if(_u && _u.catch) _u.catch(function(){}); } catch(e){} }, 60000);
           reg.addEventListener('updatefound', () => {
             const newWorker = reg.installing;
             newWorker.addEventListener('statechange', () => {
