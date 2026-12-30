@@ -20,6 +20,7 @@
   function cle() { try { return (typeof firebaseConfig !== 'undefined' && firebaseConfig && firebaseConfig.apiKey) || ''; } catch (e) { return ''; } }
   function E2(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function toast(m, err) { try { showToast(m, !!err); } catch (e) {} }
+  function marque() { try { return window.nomMarque ? window.nomMarque() : 'MOBILEA'; } catch (e) { return 'MOBILEA'; } }   // c71
 
   async function itPost(chemin, corps) {
     var r = await fetch(IT + chemin + '?key=' + encodeURIComponent(cle()), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corps) });
@@ -32,7 +33,7 @@
     if (/INVALID_CODE|INVALID_VERIFICATION_CODE|MISSING_CODE/.test(m)) return 'Code incorrect. Vérifiez l\u2019heure de votre téléphone et réessayez.';
     if (/EXPIRED|SESSION/.test(m)) return 'Le délai est dépassé. Recommencez.';
     if (/CREDENTIAL_TOO_OLD|REQUIRES_RECENT_LOGIN|TOKEN_EXPIRED/.test(m)) return 'Pour votre sécurité, confirmez votre mot de passe.';
-    if (/OPERATION_NOT_ALLOWED|TOTP/.test(m)) return 'La double authentification n\u2019est pas encore activée pour MOBILEA. Un administrateur doit l\u2019activer.';
+    if (/OPERATION_NOT_ALLOWED|TOTP/.test(m)) return 'La double authentification n\u2019est pas encore activée pour ' + marque() + '. Un administrateur doit l\u2019activer.';
     if (/TOO_MANY/.test(m)) return 'Trop d\u2019essais. Patientez quelques minutes.';
     return 'Erreur : ' + m;
   }
@@ -58,12 +59,12 @@
       if (!hint) { var e0 = new Error('Ce compte utilise une double authentification non prise en charge ici.'); e0.code = 'auth/mfa-non-pris-en-charge'; reject(e0); return; }
       var ov = fenetre('mfa-code-ov',
         '<div style="font-size:19px;font-weight:800;margin-bottom:4px">🔐 Double authentification</div>'
-        + '<div style="font-size:13.5px;color:#4b5563;line-height:1.5">Ouvrez votre application d\u2019authentification et saisissez le code à 6 chiffres de <b>MOBILEA</b>.</div>'
+        + '<div style="font-size:13.5px;color:#4b5563;line-height:1.5">Ouvrez votre application d\u2019authentification et saisissez le code à 6 chiffres de <b>' + marque() + '</b>.</div>'
         + '<input id="mfa-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" style="' + champCode + '">'
         + '<div id="mfa-err" style="min-height:18px;font-size:12.5px;color:#c0392b"></div>'
         + '<button type="button" id="mfa-ok" style="' + btnP + '">Valider</button>'
         + '<button type="button" id="mfa-annuler" style="' + btnS + '">Annuler</button>'
-        + '<div style="font-size:11.5px;color:#6b7280;margin-top:12px;line-height:1.45">Téléphone perdu ou changé ? Demandez à un administrateur MOBILEA de réinitialiser votre double authentification.</div>', true);
+        + '<div style="font-size:11.5px;color:#6b7280;margin-top:12px;line-height:1.45">Téléphone perdu ou changé ? Demandez à un administrateur ' + marque() + ' de réinitialiser votre double authentification.</div>', true);
       var inp = ov.querySelector('#mfa-code'), err = ov.querySelector('#mfa-err'), ok = ov.querySelector('#mfa-ok');
       setTimeout(function () { try { inp.focus(); } catch (e) {} }, 50);
       var envoyer = async function () {
@@ -183,10 +184,10 @@
     var info = sess.totpSessionInfo || {};
     var secret = info.sharedSecretKey || '';
     var email = user.email || 'compte';
-    var uri = 'otpauth://totp/MOBILEA:' + encodeURIComponent(email) + '?secret=' + secret + '&issuer=MOBILEA&algorithm=SHA1&digits=' + (info.verificationCodeLength || 6) + '&period=' + (info.periodSec || 30);
+    var uri = 'otpauth://totp/' + encodeURIComponent(marque()) + ':' + encodeURIComponent(email) + '?secret=' + secret + '&issuer=' + encodeURIComponent(marque()) + '&algorithm=SHA1&digits=' + (info.verificationCodeLength || 6) + '&period=' + (info.periodSec || 30);
     boite.innerHTML =
       '<div style="font-size:19px;font-weight:800;margin-bottom:4px">🔐 Activer la double authentification</div>'
-      + '<div style="font-size:13px;color:#4b5563;line-height:1.5;margin-bottom:10px">Protège votre compte MOBILEA même si votre mot de passe est volé.'
+      + '<div style="font-size:13px;color:#4b5563;line-height:1.5;margin-bottom:10px">Protège votre compte ' + marque() + ' même si votre mot de passe est volé.'
       + (obligatoire ? ' <b>Obligatoire pour continuer.</b>' : (restant != null ? ' À faire dans les <b>' + restant + ' jour' + (restant > 1 ? 's' : '') + '</b>.' : '')) + '</div>'
       + '<div style="font-size:13px;line-height:1.55"><b>1.</b> Installez <b>Google Authenticator</b> (ou Microsoft Authenticator) sur votre téléphone.<br>'
       + '<b>2.</b> Dans l\u2019application, ajoutez un compte en scannant ce code :</div>'
