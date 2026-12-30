@@ -336,7 +336,7 @@ function buildOfferSMS(course, drv) {
   const prix = course.prixChauffeur;
   const prixStr = (canSeePrice && prix != null && prix > 0) ? ` - ${Math.round(prix)} EUR` : '';
 
-  return `Bonjour ${prenom}, course MOBILEA :\n${veh} ${heure} - ${dep} vers ${arr}${prixStr}\nRepondez sous 1 min pour accepter.`;
+  return `Bonjour ${prenom}, course ${window.nomMarque ? window.nomMarque() : 'MOBILEA'} :\n${veh} ${heure} - ${dep} vers ${arr}${prixStr}\nRepondez sous 1 min pour accepter.`;
 }
 
 // Passe à l'offre suivante (chauffeur suivant le plus proche). S'arrête après
