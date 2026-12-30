@@ -119,8 +119,13 @@ window.supprimerCoursesSelectionnees = async function() {
   let ok = 0, ko = 0;
   for(const c of courses) {
     try {
-      await fbDelete('courses', c._id);
-      ok++;
+      // c70 : comme pour la suppression d'une seule course, une copie part d'abord dans la corbeille
+      // (/courses_supprimees) : une suppression en groupe faite par erreur reste récupérable.
+      try {
+        await fbPush('courses_supprimees', { ...c, _cleOrigine: c._id, supprimeeLe: new Date().toISOString(),
+          supprimeePar: (SESSION && (SESSION.name || SESSION.email)) || 'inconnu', supprimeeParRole: (SESSION && SESSION.role) || '—', supprimeeEnGroupe: true });
+      } catch(eArch) { console.warn('Corbeille impossible :', eArch); }
+      if(await fbDelete('courses', c._id)) ok++; else ko++;
     } catch(e) {
       console.warn('Suppression course', c._id, e);
       ko++;
