@@ -132,7 +132,7 @@ function chDroitsSync(me) {
 // Recharger l'app pour reconstruire les menus — jamais au milieu d'une saisie.
 function chRechargerQuandPossible() {
   if (window._chRechargePrevu) return; window._chRechargePrevu = true;
-  try { showToast('🔄 Vos accès ont été mis à jour par MOBILEA'); } catch(e){}
+  try { showToast('🔄 Vos accès ont été mis à jour par ' + (window.nomMarque ? window.nomMarque() : 'MOBILEA')); } catch(e){}
   const essayer = function() {
     const a = document.activeElement;
     const saisie = a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName);
