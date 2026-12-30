@@ -331,6 +331,7 @@ function renderRevenus() {
     const totalReverser = mine.filter(c=>c.payMode==='direct').reduce((s,c)=>s+commOf(c),0);
     const elR = document.getElementById('rev-reverser');
     if(elR) elR.textContent = totalReverser.toFixed(2)+'€';
+    const elRM = document.getElementById('rev-reverser-marque'); if(elRM && window.nomMarque) elRM.textContent = window.nomMarque();   // c71
     tb.innerHTML = recent.map(c=>{
       const mp = myPrice(c);
       const _w = (typeof calcWaitFees==='function') ? calcWaitFees(c) : null;
