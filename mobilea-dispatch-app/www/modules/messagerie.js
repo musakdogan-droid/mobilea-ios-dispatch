@@ -67,11 +67,16 @@ function renderConvList() {
   if(SESSION.role === 'client') {
     // CLIENT — contacts limités selon les règles métier
     // 1. Toujours : Admin + Dispatch
+    if(SESSION.isGClient && SESSION.gcPart === true) {
+      // c73 : le support du client particulier d'un gérant est SON gérant (conversation privée) — ni bureau MOBILEA, ni dispatch.
+      try { const _cg = (typeof window.gmSupportSocContact === 'function') ? window.gmSupportSocContact() : null; if (_cg) contacts.push(_cg); } catch(e) {}
+    } else {
     const adminContact = {id:'admin_support', name:msgNomSupportVu(), role:'Support', icon:'🏢', locked:false};   // client : nom selon la marque (inchangé)
     contacts.push(adminContact);
     D.dispatch_accounts.forEach(d=>{
       contacts.push({id:'dsp_'+d._id, name:d.nom||d.user, role:'Dispatch', icon:'📋', locked:false});
     });
+    }
 
     // 2. Chauffeur — c48 : un fil PAR TRANSFERT, dès que le chauffeur a accepté, jusqu'à la fin du transfert.
     (D.courses||[]).forEach(course=>{
