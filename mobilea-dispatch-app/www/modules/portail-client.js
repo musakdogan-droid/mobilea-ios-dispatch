@@ -116,6 +116,121 @@ function clGcDemandeAnnulation(c) {
     </div>`;
   document.body.appendChild(overlay);
 }
+// ── c75 : « MODIFIER » pour le client particulier d'un gérant ─────────────────────────────────────────────────────────
+// Les règles de la base ne le laissent pas écrire sur un transfert (seulement le créer, ou annuler une demande pas encore
+// attribuée). Sa modification part donc en DEMANDE dans sa conversation privée avec le gérant, avec les valeurs
+// demandées ; le gérant l'applique en un geste (messagerie-gerant.js). Même fenêtre que le client MOBILEA.
+function clGcSoc() { return (SESSION && SESSION.socNom) || gphT('votre transporteur', 'your carrier'); }
+// Ouverture : seulement si la conversation avec le gérant existe (sinon la demande ne pourrait pas partir).
+async function clGcModifierOuvrir(courseId) {
+  const soc = clGcSoc();
+  const contact = function () { showToast(gphT('Pour modifier ce transfert, contactez ' + soc + '.', 'To change this ride, please contact ' + soc + '.'), true); };
+  if (!(SESSION && SESSION.isGClient && SESSION.gcPart === true)) { contact(); return; }
+  const c = (D.courses || []).find(function (x) { return x._id === courseId; });
+  if (c && c.type === 'mad') { showToast(gphT('Pour modifier une mise à disposition, écrivez à ' + soc + ' (Messagerie) ou appelez.', 'To change an hourly hire, please message or call ' + soc + '.'), true); return; }
+  let lien = null;
+  try { lien = ((typeof gmLien === 'function') && gmLien()) || await gChauffeurLienGerant(); } catch (e) { lien = null; }
+  if (!lien) { contact(); return; }
+  window.openEditBooking(courseId, true);
+}
+// La même fenêtre sert au client MOBILEA (il enregistre) et au client d'un gérant (il envoie une demande) : libellés.
+// Pour le client MOBILEA rien n'est touché, sauf à défaire un habillage « demande » resté d'un autre compte (la
+// déconnexion ne recharge pas la page).
+function clGcEditHabiller(gc) {
+  const btn = document.querySelector('#mo-edit-booking button[onclick="submitEditBooking()"]');
+  const box = document.getElementById('edit-prix-box');
+  let info = box ? box.nextElementSibling : null;
+  if (info && info.dataset.ebGc !== '1' && !info.querySelector('.fa-info-circle')) info = null;      // pas le bloc d'information attendu : on n'y touche pas
+  if (!gc) {
+    if (btn && btn.dataset.ebGc === '1') { btn.innerHTML = btn.dataset.ebTexte || ''; btn.dataset.ebGc = ''; }
+    if (info && info.dataset.ebGc === '1') { info.innerHTML = info.dataset.ebTexte || ''; info.dataset.ebGc = ''; }
+    return;
+  }
+  const soc = clGcSoc();
+  if (btn) { if (btn.dataset.ebGc !== '1') btn.dataset.ebTexte = btn.innerHTML; btn.dataset.ebGc = '1'; btn.textContent = gphT('✓ Envoyer la demande', '✓ Send the request'); }
+  if (info) {
+    if (info.dataset.ebGc !== '1') info.dataset.ebTexte = info.innerHTML;
+    info.dataset.ebGc = '1';
+    info.innerHTML = '<i class="fas fa-info-circle" style="color:var(--gold)"></i> ' + E(gphT('Votre demande est envoyée à ' + soc + ', qui vous confirmera la modification. Si le trajet, l\'horaire ou le véhicule change, le prix peut changer : ' + soc + ' vous l\'indiquera.',
+      'Your request is sent to ' + soc + ', who will confirm the change. If the trip, the time or the vehicle changes, the price may change: ' + soc + ' will let you know.'));
+  }
+  if (box) { box.style.display = 'none'; box.dataset.etat = 'sans'; }      // le prix est fixé par le gérant : rien à afficher ici
+}
+// Date d'un transfert → « AAAA-MM-JJTHH:MM » à l'heure locale (format de la fenêtre et des transferts d'un gérant).
+function clGcDtLocal(v) {
+  const s = String(v || '');
+  if (/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(s) && !/(Z|[+-]\d\d:?\d\d)$/i.test(s)) return s.slice(0, 16);
+  const d = new Date(s); if (isNaN(d.getTime())) return '';
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 16);
+}
+function clGcTxt(s) { return String(s == null ? '' : s).replace(/\r\n?/g, '\n').trim(); }      // texte d'un champ, fins de ligne unifiées
+function clGcMentionPayeModif(c) { try { return (typeof stripeCoursePayee === 'function' && stripeCoursePayee(c)) ? '\n💳 Déjà payé par carte : à voir si le prix change' : ''; } catch (e) { return ''; } }
+// Envoi : seulement ce qui change. Rien n'est écrit sur le transfert.
+async function clGcDemandeModification(courseId, v, errEl) {
+  if (clGcDemandeModification.enCours) return;       // double appui : une seule demande
+  clGcDemandeModification.enCours = true;
+  try { await clGcDemandeModifFaire(courseId, v, errEl); } finally { clGcDemandeModification.enCours = false; }
+}
+async function clGcDemandeModifFaire(courseId, v, errEl) {
+  const soc = clGcSoc();
+  const c = (D.courses || []).find(function (x) { return x._id === courseId; });
+  if (!c || ['nouvelle', 'attribuee'].indexOf(c.statut) < 0) { errEl.textContent = gphT('Ce transfert ne peut plus être modifié.', 'This ride can no longer be changed.'); return; }
+  const d = { id: courseId, ref: String(c.ref || '').slice(0, 40) }, lignes = [];
+  // Comparaison sur le texte tel qu'il est dans la fenêtre : un champ que le client n'a pas touché n'est jamais envoyé
+  // (une note longue écrite par le gérant ne doit pas revenir raccourcie par une demande qui ne la concerne pas).
+  const dep = sanitize(v.dep, 200), arr = sanitize(v.arr, 200), vol = clGcTxt(v.vol), notes = clGcTxt(v.notes);
+  if (v.dt !== clGcDtLocal(c.datetime)) {
+    const t = new Date(v.dt).getTime();
+    if (isNaN(t)) { errEl.textContent = gphT('Date invalide.', 'Invalid date.'); return; }
+    if (t < Date.now()) { errEl.textContent = gphT('Cette date est déjà passée.', 'This date is already in the past.'); return; }
+    d.datetime = v.dt; lignes.push('Date et heure : ' + fdt(v.dt));
+  }
+  if (ebNorm(dep) !== ebNorm(c.depart || c.lieu)) { d.depart = dep; lignes.push('Départ : ' + dep); }
+  if (ebNorm(arr) !== ebNorm(c.arrivee)) { d.arrivee = arr; lignes.push('Arrivée : ' + arr); }
+  if (v.pax !== (parseInt(c.pax, 10) || 1)) { d.pax = v.pax; lignes.push('Passagers : ' + v.pax); }
+  if (v.veh !== (c.vehicule || 'berline')) { d.vehicule = v.veh; lignes.push('Véhicule : ' + (EB_NOMS[v.veh] || v.veh)); }
+  if (vol !== clGcTxt(c.vol)) { d.vol = sanitize(vol, 30); lignes.push('Vol / train : ' + (d.vol || '(retiré)')); }
+  if (notes !== clGcTxt(c.notes)) { d.notes = sanitize(notes, 1000); lignes.push('Note : ' + (d.notes || '(retirée)')); }
+  if (!lignes.length) { errEl.textContent = gphT('Aucun changement à envoyer.', 'No change to send.'); return; }
+  // Délai de réservation de la gamme (Sprinter, Classe S…) : même règle que pour le gérant, qui ne pourrait pas l'enregistrer.
+  try { await resaDelaisCharger(); } catch (e) {}
+  try { if (resaRefuse(v.veh, v.dt, c, false)) { errEl.textContent = resaMessage(v.veh, true); return; } } catch (e) {}
+  const texte = '✏️ Demande de modification — ' + (c.ref || '') + (c.datetime ? ' du ' + fdt(c.datetime) : '') + ' (' + (c.depart || c.lieu || '') + ' → ' + (c.arrivee || c.duree || '') + ')\n• ' + lignes.join('\n• ') + clGcMentionPayeModif(c);
+  let ok = false;
+  try { ok = (await window.gmClientEcrire(texte, 'demande_modification', d)) === true; } catch (e) { ok = false; }
+  if (!ok) { errEl.textContent = gphT('Demande non envoyée — appelez ' + soc + '.', 'Request not sent — please call ' + soc + '.'); return; }
+  try { const l = gmLien(); if (l) { l.modifs = l.modifs || {}; l.modifs[courseId] = { msg: '', at: Date.now(), d: d, rep: null }; } } catch (e) {}
+  closeMo('edit-booking');
+  showToast(gphT('✓ Demande de modification envoyée à ' + soc + ' — vous serez prévenu de la suite', '✓ Change request sent to ' + soc + ' — you will be notified'));
+  try { renderClientPortal(); } catch (e) {}
+}
+// Une demande de modification attend-elle encore la réponse du gérant pour ce transfert ?
+function clGcModifEnAttente(c) {
+  try {
+    if (!(SESSION && SESSION.isGClient && SESSION.gcPart === true) || !c || ['nouvelle', 'attribuee'].indexOf(c.statut) < 0) return null;
+    const l = (typeof gmLien === 'function') ? gmLien() : null;
+    if (!l) { try { gmLienRelance(); } catch (e) {} return null; }      // conversation pas encore relevée : en arrière-plan, au plus une fois toutes les 5 min
+    const m = l.modifs && l.modifs[c._id];
+    if (!m || m.rep || !(Date.now() - (m.at || 0) < 7 * 86400000)) return null;
+    return clGcModifConforme(c, m.d) ? null : m;
+  } catch (e) { return null; }
+}
+// Le transfert reflète-t-il déjà la demande ? (le gérant l'a modifié lui-même, sans passer par la demande)
+function clGcModifConforme(c, d) {
+  if (!d || typeof d !== 'object') return false;
+  const k = ['datetime', 'depart', 'arrivee', 'pax', 'vehicule', 'vol', 'notes'].filter(function (x) { return d[x] !== undefined; });
+  if (!k.length) return false;
+  return k.every(function (x) {
+    if (x === 'datetime') return clGcDtLocal(c.datetime) === String(d.datetime).slice(0, 16);
+    if (x === 'pax') return (parseInt(c.pax, 10) || 1) === (parseInt(d.pax, 10) || 1);
+    if (x === 'vehicule') return (c.vehicule || 'berline') === d.vehicule;
+    if (x === 'depart') return ebNorm(c.depart || c.lieu) === ebNorm(d.depart);
+    if (x === 'arrivee') return ebNorm(c.arrivee) === ebNorm(d.arrivee);
+    return clGcTxt(c[x]) === clGcTxt(d[x]);
+  });
+}
+
 // c74 : annulation d'un transfert déjà payé par carte — le gérant doit le savoir.
 function clGcMentionPaye(c) { try { return (typeof stripeCoursePayee === 'function' && stripeCoursePayee(c)) ? ' — 💳 déjà payé par carte : remboursement à voir' : ''; } catch (e) { return ''; } }
 window.clGcDemandeAnnulationEnvoyer = async function(courseId) {
@@ -1331,6 +1446,7 @@ function ebMontrer(c, r, dep, arr, veh) {
 }
 // Recalcul affiché pendant la saisie (véhicule changé : tout de suite ; adresse tapée : après une courte pause).
 async function ebApercuFaire() {
+  if (SESSION && SESSION.isGClient) return;      // c75 : le prix du client d'un gérant est fixé par son gérant
   const id = (document.getElementById('edit-course-id') || {}).value;
   const c = (D.courses || []).find(function (x) { return x._id === id; });
   if (!c) return;
@@ -1362,9 +1478,12 @@ async function ebCoord(idChamp, adresse) {
   return null;
 }
 
-window.openEditBooking = function(courseId) {
+window.openEditBooking = function(courseId, gcPret) {
+  // c75 : client d'un gérant — « Modifier » envoie une DEMANDE à son gérant ; clGcModifierOuvrir vérifie puis rappelle ici.
+  const gc = !!(SESSION && SESSION.isGClient);
+  if(gc && gcPret !== true) { clGcModifierOuvrir(courseId); return; }
   // Garde : un compte partenaire est en lecture seule (pas de modification)
-  if(SESSION.type === 'partner' || window._clientType === 'partner') {
+  if(!gc && (SESSION.type === 'partner' || window._clientType === 'partner')) {
     showToast('Pour modifier une course, contactez MOBILEA (admin/dispatch).', true); return;
   }
   const c = D.courses.find(x => x._id === courseId);
@@ -1417,6 +1536,7 @@ window.openEditBooking = function(courseId) {
     }
   } catch(e){}
   try { resaDelaisCharger(); } catch(e){}
+  try { clGcEditHabiller(gc); } catch(e){}      // c75 : libellés « demande » pour le client d'un gérant, libellés d'origine sinon
   openMo('edit-booking');
   // Activer Places autocomplete sur les nouveaux champs
   setTimeout(function() {
@@ -1442,6 +1562,8 @@ window.submitEditBooking = async function() {
   errEl.textContent = ''; errEl.dataset.prix = '';
 
   if(!dep || !arr || !dt) { errEl.textContent = 'Départ, arrivée et date sont obligatoires'; return; }
+  // c75 : client d'un gérant — rien n'est écrit sur le transfert, la modification part en demande à son gérant.
+  if(SESSION && SESSION.isGClient) { await clGcDemandeModification(courseId, { dep: dep, arr: arr, dt: dt, pax: pax, veh: veh, vol: vol, notes: notes }, errEl); return; }
 
   const c = D.courses.find(x => x._id === courseId);
   if(!c || !['nouvelle','attribuee'].includes(c.statut)) {
@@ -1657,6 +1779,7 @@ window.openClientCourseDetail = function(courseId) {
   let _dejaPayee = false; try { _dejaPayee = stripeCoursePayee(c); } catch(e) {}
   const _payCarte = !estPartenaire && !_dejaPayee && !isTermine && parseFloat(c.prix) > 0 && ['annulee','noshow'].indexOf(c.statut) < 0 && c.paiement_statut !== 'échoué' && c.paiement_statut !== 'en_attente' && !(!c.paiement_statut && c.stripe_payment_intent) && typeof clPayerCourse === 'function';
   const _payeTxt = _dejaPayee ? ('✓ ' + ((typeof gphPayeCarte === 'function' && gphPayeCarte(c)) ? 'Payé par carte' : 'Payé')) : '';
+  let _modifTxt = ''; try { if (clGcModifEnAttente(c)) _modifTxt = E('✏️ Demandée — en attente de la réponse de ' + clGcSoc()); } catch(e) {}     // c75
 
   const row = (label, val) => val ? `<div style="display:flex;justify-content:space-between;padding:11px 0;border-bottom:1px solid #eee;font-size:14px"><span style="color:#777">${label}</span><span style="font-weight:600;text-align:right;max-width:60%">${val}</span></div>` : '';
 
@@ -1681,9 +1804,10 @@ window.openClientCourseDetail = function(courseId) {
       ${row('Référence', c.ref?E(c.ref):'—')}
       ${fmtPrix?row('Montant TTC', fmtPrix):''}
       ${_payeTxt?row('Paiement', _payeTxt):''}
-      ${c.notes?`<div style="margin-top:12px;padding:12px;background:#f7f7f8;border-radius:10px;font-size:13px;color:#555"><strong>Notes :</strong><br>${E(c.notes)}</div>`:''}
+      ${_modifTxt?row('Modification', _modifTxt):''}
+      ${c.notes?`<div style="margin-top:12px;padding:12px;background:#f7f8fb;border-radius:10px;font-size:13px;color:#555"><strong>Notes :</strong><br>${E(c.notes)}</div>`:''}
 
-      ${(c.passagers && c.passagers.length)?`<div style="margin-top:16px;padding:14px;background:#f7f7f8;border-radius:12px">
+      ${(c.passagers && c.passagers.length)?`<div style="margin-top:16px;padding:14px;background:#f7f8fb;border-radius:12px">
         <div style="font-size:12px;color:#999;margin-bottom:10px;font-weight:600">PASSAGERS (${c.passagers.length})</div>
         ${c.passagers.map((p,i)=>{
           const nomComplet = `${p.prenom||''} ${p.nom||''}`.trim() || ('Passager '+(i+1));
@@ -1712,9 +1836,9 @@ window.openClientCourseDetail = function(courseId) {
         }).join('')}
       </div>`:''}
 
-      ${(drvInfo && drvInfo.masque)?`<div style="margin-top:16px;padding:14px;background:#f7f7f8;border-radius:12px;font-size:13px;color:#555;line-height:1.5">
+      ${(drvInfo && drvInfo.masque)?`<div style="margin-top:16px;padding:14px;background:#f7f8fb;border-radius:12px;font-size:13px;color:#555;line-height:1.5">
         <div style="font-size:12px;color:#999;margin-bottom:6px;font-weight:600">VOTRE CHAUFFEUR</div>✅ Chauffeur assigné. ${drvInfo.chat ? 'Il a accepté votre course : vous pouvez déjà lui écrire. ' : ''}Son nom, sa plaque et son téléphone s'afficheront dès qu'il sera en route vers vous.${drvInfo.chat ? `<div style="margin-top:10px"><button onclick="document.getElementById('client-course-detail-ov').remove();openDriverChatFromClient('${drvInfo.cid}','Votre chauffeur')" style="background:#b8860b;border:none;border-radius:10px;padding:10px 14px;color:#fff;font-weight:700;font-size:13px;cursor:pointer">💬 Écrire au chauffeur</button></div>` : ''}</div>`
-      : drvInfo?`<div style="margin-top:16px;padding:14px;background:#f7f7f8;border-radius:12px">
+      : drvInfo?`<div style="margin-top:16px;padding:14px;background:#f7f8fb;border-radius:12px">
         <div style="font-size:12px;color:#999;margin-bottom:8px;font-weight:600">VOTRE CHAUFFEUR</div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
           <div><div style="font-size:14px;font-weight:700">${chPhotoMini(drvInfo.photo, 44)}${E(drvInfo.name)}</div>
@@ -2122,6 +2246,8 @@ function gphHero(c) {
   else if (st === 'en_route') msg = '<div class="gph-msg v"><b>' + E(gphT('Votre chauffeur est en route.', 'Your driver is on the way.')) + '</b>' + (c.etaMinutes ? ' ' + E(gphT('Arrivée estimée dans environ ' + c.etaMinutes + ' min.', 'Estimated arrival in about ' + c.etaMinutes + ' min.')) : '') + '</div>';
   else if (st === 'sur_place') msg = '<div class="gph-msg v"><b>' + E(gphT('Votre chauffeur est arrivé.', 'Your driver has arrived.')) + '</b> ' + E(gphT('Il vous attend au point de prise en charge.', 'He is waiting at the pickup point.')) + '</div>';
   else if (st === 'onboard') msg = '<div class="gph-msg v"><b>' + E(gphT('Bon trajet !', 'Enjoy your ride!')) + '</b></div>';
+  // c75 : demande de modification envoyée au gérant, pas encore traitée.
+  try { if (clGcModifEnAttente(c)) msg += '<div class="gph-msg" id="gph-modif"><b>✏️ ' + E(gphT('Modification demandée.', 'Change requested.')) + '</b> ' + E(gphT('En attente de la réponse de ', 'Waiting for an answer from ') + clGcSoc() + '.') + '</div>'; } catch (e) {}
   // Mêmes conditions que l'ancienne carte du client particulier.
   var canEdit = ['nouvelle', 'attribuee'].indexOf(st) >= 0;
   var canCancel = ['nouvelle', 'en_attente', 'offre_en_cours', 'attribuee', 'acceptee', 'en_route', 'sur_place'].indexOf(st) >= 0;
