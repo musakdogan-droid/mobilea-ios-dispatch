@@ -116,6 +116,8 @@ function clGcDemandeAnnulation(c) {
     </div>`;
   document.body.appendChild(overlay);
 }
+// c74 : annulation d'un transfert déjà payé par carte — le gérant doit le savoir.
+function clGcMentionPaye(c) { try { return (typeof stripeCoursePayee === 'function' && stripeCoursePayee(c)) ? ' — 💳 déjà payé par carte : remboursement à voir' : ''; } catch (e) { return ''; } }
 window.clGcDemandeAnnulationEnvoyer = async function(courseId) {
   const reason = window._selectedCancelReason || 'Non précisé';
   const c = D.courses.find(x=>x._id===courseId);
@@ -123,7 +125,7 @@ window.clGcDemandeAnnulationEnvoyer = async function(courseId) {
   if(!c) return;
   const soc = (SESSION && SESSION.socNom) || 'votre transporteur';
   let ok = false;
-  try { ok = (await window.gmClientEcrire('❌ Demande d\'annulation — ' + (c.ref || '') + (c.datetime ? ' du ' + fdt(c.datetime) : '') + ' : ' + (c.depart||c.lieu||'') + ' → ' + (c.arrivee||c.duree||'') + ' — motif : ' + reason, 'demande_annulation')) === true; } catch(e) { ok = false; }
+  try { ok = (await window.gmClientEcrire('❌ Demande d\'annulation — ' + (c.ref || '') + (c.datetime ? ' du ' + fdt(c.datetime) : '') + ' : ' + (c.depart||c.lieu||'') + ' → ' + (c.arrivee||c.duree||'') + ' — motif : ' + reason + clGcMentionPaye(c), 'demande_annulation')) === true; } catch(e) { ok = false; }
   showToast(ok ? ('✓ Demande d\'annulation envoyée à ' + soc + ' — vous serez prévenu de la suite') : ('Demande non envoyée — appelez ' + soc + '.'), !ok);
 };
 
@@ -158,7 +160,7 @@ window.confirmClientCancel = async function(courseId) {
     updatedAt: new Date().toISOString()
   });
   if(SESSION && SESSION.isGClient) {     // c73 : son gérant est prévenu (aucun journal ni message côté MOBILEA)
-    try { await window.gmClientEcrire('❌ J\'ai annulé ma demande ' + (c.ref || '') + (c.datetime ? ' du ' + fdt(c.datetime) : '') + ' — motif : ' + reason, 'annulation'); } catch(e) {}
+    try { await window.gmClientEcrire('❌ J\'ai annulé ma demande ' + (c.ref || '') + (c.datetime ? ' du ' + fdt(c.datetime) : '') + ' — motif : ' + reason + clGcMentionPaye(c), 'annulation'); } catch(e) {}
   } else
   await addLog(`Course annulée par le client "${c.client||''}" — motif : ${reason}${feeInfo.fee>0?` — frais : ${feeInfo.fee}€ (${feeInfo.reason})`:' — sans frais'}`, courseId);
   // Prévenir le chauffeur si un chauffeur était déjà assigné
@@ -244,6 +246,7 @@ function renderClientPortal() {
   });
   // c73 : client particulier d'un gérant — le prix de ses transferts est rangé à part : affichage seulement, jamais réécrit.
   try { if(SESSION.gcPart === true && window._gcPrixCourses) myCourses.forEach(function(c){ var _p = parseFloat(window._gcPrixCourses[c._id]); if(_p > 0 && !(parseFloat(c.prix) > 0)) c.prix = _p; }); } catch(e){}
+  try { if(SESSION.isGClient && typeof gcPayesAppliquer === 'function') gcPayesAppliquer(myCourses); } catch(e){}     // c74
   // Appliquer les pourboires déclarés (stockés localement) pour l'affichage « merci ».
   try { var _tips=JSON.parse(localStorage.getItem('mobilea_tips')||'{}'); myCourses.forEach(function(c){ var t=(parseFloat(_tips[c._id])||0)+(parseFloat(c.pourboireCarte)||0); if(t>0) c.pourboireClient=t; }); } catch(e){}
   const active=myCourses.filter(c=>!['terminee','annulee','noshow','payee'].includes(c.statut));
@@ -1650,6 +1653,10 @@ window.openClientCourseDetail = function(courseId) {
           : ['nouvelle','en_attente','offre_en_cours','attribuee','acceptee','en_route','sur_place'].includes(c.statut);
   const cliNavAddr = encodeURIComponent(c.depart||c.lieu||'');
   const fmtPrix = c.prix ? new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR'}).format(parseFloat(c.prix)) : null;
+  // c74 : payer par carte depuis le détail (client particulier, transfert pas encore terminé : après, il a pu être réglé à bord) + mention « payé ».
+  let _dejaPayee = false; try { _dejaPayee = stripeCoursePayee(c); } catch(e) {}
+  const _payCarte = !estPartenaire && !_dejaPayee && !isTermine && parseFloat(c.prix) > 0 && ['annulee','noshow'].indexOf(c.statut) < 0 && c.paiement_statut !== 'échoué' && c.paiement_statut !== 'en_attente' && !(!c.paiement_statut && c.stripe_payment_intent) && typeof clPayerCourse === 'function';
+  const _payeTxt = _dejaPayee ? ('✓ ' + ((typeof gphPayeCarte === 'function' && gphPayeCarte(c)) ? 'Payé par carte' : 'Payé')) : '';
 
   const row = (label, val) => val ? `<div style="display:flex;justify-content:space-between;padding:11px 0;border-bottom:1px solid #eee;font-size:14px"><span style="color:#777">${label}</span><span style="font-weight:600;text-align:right;max-width:60%">${val}</span></div>` : '';
 
@@ -1673,6 +1680,7 @@ window.openClientCourseDetail = function(courseId) {
       ${c.vol?row('Vol', E(c.vol)):''}
       ${row('Référence', c.ref?E(c.ref):'—')}
       ${fmtPrix?row('Montant TTC', fmtPrix):''}
+      ${_payeTxt?row('Paiement', _payeTxt):''}
       ${c.notes?`<div style="margin-top:12px;padding:12px;background:#f7f7f8;border-radius:10px;font-size:13px;color:#555"><strong>Notes :</strong><br>${E(c.notes)}</div>`:''}
 
       ${(c.passagers && c.passagers.length)?`<div style="margin-top:16px;padding:14px;background:#f7f7f8;border-radius:12px">
@@ -1727,6 +1735,7 @@ window.openClientCourseDetail = function(courseId) {
       </div>`:''}
 
       <div style="display:flex;gap:8px;margin-top:18px;flex-wrap:wrap">
+        ${_payCarte?`<button onclick="document.getElementById('client-course-detail-ov').remove();clPayerCourse('${c._id}')" style="flex:1 1 100%;padding:13px;background:#eaf1ff;border:1px solid #2563eb55;border-radius:10px;color:#2563eb;font-size:14px;font-weight:700;cursor:pointer">💳 Payer par carte</button>`:''}
         ${isTermine?`<button onclick="generateCourseReceipt('${c._id}')" style="flex:1;padding:13px;background:#eafaef;border:1px solid #34a85355;border-radius:10px;color:#34a853;font-size:14px;font-weight:700;cursor:pointer">🧾 Reçu</button>`:''}
         ${canCancel?`<button onclick="document.getElementById('client-course-detail-ov').remove();openCancelCourseModal('${c._id}')" style="flex:1;padding:13px;background:#fdeaea;border:1px solid #ef444455;border-radius:10px;color:#ef4444;font-size:14px;font-weight:700;cursor:pointer">✕ Annuler</button>`:''}
         <button onclick="document.getElementById('client-course-detail-ov').remove();reproduceCourse('${c._id}')" style="flex:1;padding:13px;background:#faf5e9;border:1px solid #c8a96e55;border-radius:10px;color:#c8a96e;font-size:14px;font-weight:700;cursor:pointer">🔄 Reproduire</button>
@@ -2093,6 +2102,9 @@ function gphChauffeur(c) {
     + (d.cid ? '<button type="button" class="gph-rond m" onclick="openDriverChatFromClient(\'' + JA(d.cid) + '\',\'' + JA(nom) + '\')" aria-label="' + E(gphT('Écrire au chauffeur', 'Message the driver')) + '">' + gphI('bulle', 20) + '</button>' : '')
     + '</div>';
 }
+// c74 : transfert déjà payé — mention claire (le client peut la montrer au chauffeur).
+function gphPayeCarte(c) { return !!c && (c.paiement_mode === 'carte_en_ligne' || c.paiement_methode === 'carte' || c.mode_paiement === 'carte' || !!c.stripe_payment_intent); }
+function gphPaye(c) { return '<div class="gph-msg v"><b>✓ ' + E(gphPayeCarte(c) ? gphT('Payé par carte', 'Paid by card') : gphT('Payé', 'Paid')) + '</b></div>'; }
 // ── Carte « Prochain transfert » ───────────────────────────────────────────
 function gphHero(c) {
   var d = gphDate(c), id = JA(c._id), st = c.statut;
@@ -2119,7 +2131,7 @@ function gphHero(c) {
   var payCarte = !payFail && !payPend && !dejaPayee && parseFloat(c.prix) > 0 && ['annulee', 'noshow'].indexOf(st) < 0;
   var payer = payFail ? '<button type="button" class="gph-bt e" onclick="retryStripePayment(\'' + id + '\')">' + gphI('carte', 20) + E(t('retry_payment')) + '</button>'
     : payPend ? '<button type="button" class="gph-bt p" onclick="retryStripePayment(\'' + id + '\')">' + gphI('carte', 20) + E(t('pay_now')) + '</button>'
-    : (payCarte && typeof clPayerCourse === 'function') ? '<button type="button" class="gph-bt c" onclick="clPayerCourse(\'' + id + '\')">' + gphI('carte', 20) + E(gphT('Payer par carte', 'Pay by card')) + '</button>' : '';
+    : (payCarte && typeof clPayerCourse === 'function') ? '<button type="button" class="gph-bt c" onclick="clPayerCourse(\'' + id + '\')">' + gphI('carte', 20) + E(gphT('Payer par carte', 'Pay by card')) + '</button>' : (dejaPayee ? gphPaye(c) : '');
   var acts = '<button type="button" class="gph-act" onclick="clPartagerCourse(\'' + id + '\')">' + gphI('partage', 20) + E(gphT('Partager', 'Share')) + '</button>';
   if (st !== 'onboard' && (c.depart || c.lieu)) acts += '<button type="button" class="gph-act" onclick="openNav(\'gmaps\',' + (parseFloat(c.pickupLat) || 'null') + ',' + (parseFloat(c.pickupLng) || 'null') + ',\'' + JA(c.depart || c.lieu || '') + '\')">' + gphI('cap', 20) + E(gphT('Rendez-vous', 'Meeting point')) + '</button>';
   if (canEdit) acts += '<button type="button" class="gph-act" onclick="openEditBooking(\'' + id + '\')">' + gphI('crayon', 20) + E(gphT('Modifier', 'Edit')) + '</button>';
@@ -2287,7 +2299,7 @@ window.clGPCompte = function () {
   ov.innerHTML = '<div class="gph-feuille"><div class="gph-ident"><div class="gph-av">' + E(ini) + '</div><div style="min-width:0"><b>' + E(nom || gphT('Mon compte', 'My account')) + '</b><small>' + E((SESSION && SESSION.email) || '') + '</small></div>'
     + '<button type="button" class="gph-fx" onclick="clGPFermer()" aria-label="' + E(gphT('Fermer', 'Close')) + '">' + gphI('croix', 20) + '</button></div>'
     + row('personne', gphT('Mon profil', 'My profile'), ((typeof parrActif === 'function' && parrActif() && !(SESSION && SESSION.isGClient)) ? gphT('Coordonnées, parrainage, trajets récurrents', 'Contact details, referral, recurring rides') : gphT('Coordonnées, trajets récurrents', 'Contact details, recurring rides')), 'clGPFermer();openClientProfil()')
-    + ((SESSION && SESSION.isGClient) ? '' : row('carte', gphT('Moyens de paiement', 'Payment methods'), gphT('Mes cartes bancaires', 'My cards'), 'clGPFermer();openClientCards()'))
+    + ((SESSION && SESSION.isGClient && SESSION.gcCarte !== true) ? '' : row('carte', gphT('Moyens de paiement', 'Payment methods'), gphT('Mes cartes bancaires', 'My cards'), 'clGPFermer();openClientCards()'))
     + (!as.tel ? '' : '<a class="gph-row" href="tel:' + E(as.tel) + '"><span class="ic">' + gphI('tel', 20) + '</span><span class="tx"><b>' + E(gphT('Assistance 24h/24 · 7j/7', 'Support 24/7')) + '</b><small>' + E(as.aff) + '</small></span>' + gphI('fleche', 18) + '</a>')
     + (langues ? '<div class="gph-row" style="cursor:default"><span class="ic">' + gphI('globe', 20) + '</span><span class="tx"><b>' + E(gphT('Langue', 'Language')) + '</b></span><select id="gph-langue" aria-label="' + E(gphT('Langue', 'Language')) + '" onchange="setClientLang(this.value);clGPFermer()">' + langues + '</select></div>' : '')
     + row('bouclier', gphT('Politique de confidentialité', 'Privacy policy'), '', 'mobileaOuvrirConfidentialite()')
