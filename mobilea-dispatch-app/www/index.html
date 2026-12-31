@@ -5175,6 +5175,10 @@ body[data-nuit="1"] .cb-modes button{color:#c9d5ec!important}
 
   async function onPaymentSuccess(paymentIntent) {
     try {
+      // c74 : le client d'un gérant n'écrit pas sur son transfert — c'est le service de paiement qui l'inscrit « payé ».
+      if (typeof SESSION !== 'undefined' && SESSION && SESSION.isGClient) {
+        if (typeof window.gcPaiementConfirmer === 'function') await window.gcPaiementConfirmer(currentCourse.courseId, paymentIntent.id, currentCourse.amount);
+      } else
       await fbUpdate('courses', currentCourse.courseId, {
         paiement_statut: 'payé',
         stripe_payment_intent: paymentIntent.id,
