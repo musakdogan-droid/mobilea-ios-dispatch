@@ -68,6 +68,8 @@ function stripeMesCoursesAPayer() {
 window.clPayerCourse = function(id) {
   const c = (D.courses || []).find(function(x){ return x._id === id; });
   if (!c) return;
+  // c74 : client particulier d'un gérant — fenêtre de paiement de l'application, un transfert à la fois.
+  if (SESSION && SESSION.isGClient) { if (SESSION.gcCarte === true) gcPayerCourse(c); return; }
   const autres = stripeMesCoursesAPayer().filter(function(x){ return x._id !== id; });
   const eur = function(n){ return new Intl.NumberFormat('fr-FR', { style:'currency', currency:'EUR' }).format(n || 0); };
   if (!autres.length) { window.clPayerIds([id]); return; }
@@ -86,6 +88,47 @@ window.clPayerIds = async function(ids) {
   const r = await stripeApi('/checkout', { courseIds: ids });
   if (!r || !r.url) { showToast('⚠️ ' + ((r && r.error) || 'Paiement indisponible'), true); return; }
   stripeOuvrir(r.url);
+};
+// ── CLIENT PARTICULIER D'UN GÉRANT (c74, 31/12/2026) : carte bancaire sur le compte Stripe MOBILEA ──────────
+// Le prix est celui fixé par le gérant (affiché depuis c73). Le service de paiement vérifie tout, et c'est lui qui
+// inscrit le transfert « payé » : le client d'un gérant n'écrit jamais sur son transfert.
+function gcPayerCourse(c) {
+  const montant = parseFloat(c && c.prix) || 0;
+  if (!(montant > 0)) { showToast('Le prix de ce transfert n\'est pas encore fixé', true); return; }
+  if (stripeCoursePayee(c)) { showToast('Ce transfert est déjà payé'); return; }
+  if (typeof openStripePayment !== 'function') { showToast('Paiement par carte indisponible pour le moment', true); return; }
+  openStripePayment({ courseId: c._id, clientName: SESSION.name || SESSION.societe || 'Client', amount: montant, desc: (c.depart || c.lieu || '') + ' → ' + (c.arrivee || '') });
+}
+// Transferts payés à l'instant sur cet appareil : ils restent « payés » à l'écran en attendant que le service les inscrive.
+const GC_PAYES_CLE = 'mobilea_gc_payes';
+function gcPayesLire() { try { const m = JSON.parse(localStorage.getItem(GC_PAYES_CLE) || '{}'); return (m && typeof m === 'object') ? m : {}; } catch (e) { return {}; } }
+function gcPayesAppliquer(courses) {
+  try {
+    const m = gcPayesLire(), now = Date.now(); let change = false;
+    (courses || []).forEach(function (c) {
+      const x = c && m[c._id]; if (!x) return;
+      if (stripeCoursePayee(c) || now - (x.le || 0) > 48 * 3600000) { delete m[c._id]; change = true; return; }
+      c.paiement_statut = 'paye'; c.paiement_mode = 'carte_en_ligne';      // affichage seulement
+    });
+    if (change) localStorage.setItem(GC_PAYES_CLE, JSON.stringify(m));
+  } catch (e) {}
+}
+window.gcPayesAppliquer = gcPayesAppliquer;
+// Appelé par la fenêtre de paiement quand Stripe a confirmé le paiement.
+window.gcPaiementConfirmer = async function (courseId, piId, montant) {
+  try { const m = gcPayesLire(); m[courseId] = { pi: String(piId || ''), le: Date.now() }; localStorage.setItem(GC_PAYES_CLE, JSON.stringify(m)); } catch (e) {}
+  // Le gérant est prévenu dans leur conversation privée, sans faire attendre l'écran de succès.
+  (async function () {
+    try {
+      const c = (D.courses || []).find(function (x) { return x._id === courseId; }) || {};
+      const eur = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' }).format(parseFloat(montant) || 0);
+      if (typeof window.gmClientEcrire === 'function') await window.gmClientEcrire('💳 J\'ai réglé par carte le transfert ' + (c.ref || '') + (c.datetime ? ' du ' + fdt(c.datetime) : '') + ' — ' + eur, 'paiement');
+    } catch (e) {}
+  })();
+  // Le service inscrit le transfert « payé ». S'il tarde (8 s), on n'attend pas : l'avis de Stripe le fera.
+  let r = null;
+  try { r = await Promise.race([stripeApi('/confirmer-paiement', { courseId: courseId, paymentIntentId: piId }), new Promise(function (res) { setTimeout(function () { res(null); }, 8000); })]); } catch (e) {}
+  return r;
 };
 // Après une réservation « sur facture » (partenaire) : proposer la carte.
 window.clProposerCarte = function(courseId, montant) {
