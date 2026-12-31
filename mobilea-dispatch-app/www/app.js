@@ -1000,7 +1000,7 @@ async function fbMessagesChauffeur() {
 // cours. Avant : le client téléchargeait TOUS les messages de tout le monde.
 function msgFilsClient(courses) {
   const key = String((SESSION && (SESSION.uid || SESSION.name)) || 'inconnu').replace(/[^a-zA-Z0-9_-]/g,'_');
-  const fils = ['client_' + key];
+  const fils = (SESSION && SESSION.isGClient && SESSION.gcPart === true) ? [] : ['client_' + key];     // c73 : le client particulier d'un gérant n'a pas de fil avec le bureau MOBILEA
   // c48 (21/12/2026) : un fil PAR TRANSFERT (crs_<id de la course>), ouvert dès que le chauffeur a accepté.
   // Avant : fil drv_<id chauffeur> partagé par tous les clients du chauffeur, jamais vu par le chauffeur.
   (courses || D.courses || []).forEach(function(c){
@@ -1051,6 +1051,7 @@ function msgNonLuPourMoi(m) {
 // échouent, on retombe sur la lecture complète, comme avant.
 async function fbMessagesClient(courses) {
   const fils = msgFilsClient(courses);
+  if(!fils.length) return [];     // c73
   const res = await Promise.all(fils.map(function(cv){ return fbQueryEq('messages', 'conv', cv); }));
   if(res.every(function(r){ return r === null; })) return fbGet('messages');
   return _fusionParId(res).sort(function(a,b){ return new Date(a.at||0) - new Date(b.at||0); });
@@ -1095,7 +1096,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-30-c72';
+const APP_JEU = '2026-12-31-c73';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -2937,6 +2938,8 @@ async function _loadAllCorps() {
       if(SESSION.isGClient) {
         courses = await fbGetCoursesGClient();
         if(courses === null) courses = D.courses || [];
+        try { await gcPrixCharger(); } catch(e) {}     // c73
+        try { gcTypeActualiser(); } catch(e) {}        // c73 : nouvel essai si la lecture du démarrage a manqué
       } else if(SESSION.isPartenaire && SESSION.societe) {
         courses = await fbGetCoursesPartenaire(SESSION.societe);
       } else {
@@ -2945,7 +2948,7 @@ async function _loadAllCorps() {
         courses = await fbGetCoursesClient(_cuid);
         if(courses === null) courses = D.courses || []; // échec réseau : on garde l'existant
       }
-      const messages = SESSION.isGClient ? [] : await fbMessagesClient(courses);
+      const messages = (SESSION.isGClient && !SESSION.gcPart) ? [] : await fbMessagesClient(courses);     // c73 : le client particulier d'un gérant écrit à ses chauffeurs
       D.courses = (courses||[]).sort((a,b) => new Date(b.datetime||0) - new Date(a.datetime||0));
       // Anti-écrasement : garde l'ancien état si fbGet renvoie vide (token expiré, coupure)
       D.messages = (Array.isArray(messages) && messages.length > 0) ? messages : (D.messages || []);
@@ -4044,7 +4047,7 @@ window.nomMarque = nomMarque; window.nomAppReglages = nomAppReglages;
 // (sinon le compte suivant ouvert dans le même onglet garderait les masquages de l'espace client).
 function marqueWebRetour() {
   if (!estMarqueBLWeb()) return;
-  try { document.documentElement.classList.remove('gc-mode', 'gc-prix'); } catch (e) {}
+  try { document.documentElement.classList.remove('gc-mode', 'gc-prix', 'gc-part'); } catch (e) {}
   const txt = function(sel, t){ document.querySelectorAll(sel).forEach(function(e){ e.textContent = t; }); };
   txt('#login .llogo .sub', 'Chauffeur privé'); txt('.sb-sub', 'Chauffeur privé');
   try { document.title = 'Black Limousine'; } catch (e) {}
@@ -4831,6 +4834,8 @@ const ONESIGNAL_PROXY = 'https://push.mobilea-app.com';
 const CHAUFFEUR_AUTH_URL = 'https://comptes.mobilea-app.com';
 
 async function sendPushNotification(title, message, url, targetChauffeurIds, targetTag, opts) {
+  // c73 : le client d'un gérant ne prévient jamais le bureau MOBILEA (son interlocuteur est son gérant).
+  if(targetTag && targetTag.key === 'role' && targetTag.value === 'staff' && typeof SESSION !== 'undefined' && SESSION && SESSION.isGClient) return;
   // Hors connexion : la notification part au retour du réseau.
   if(navigator.onLine === false) { try { queueAction({ id: fbIdLocal(), type: 'appel', path: '_appel', key: 'push', data: [title, message, url, targetChauffeurIds, targetTag, opts] }); } catch(e){} return; }
   // On neutralise l'ancienne URL web qui traine dans de nombreux appels :
@@ -4918,6 +4923,7 @@ function _signalerEchecPush(msg){
 // avec URL est ouverte par iOS dans Safari au lieu de simplement rouvrir l'app
 // (qui affiche déjà l'espace dispatch/admin normalement au relancement).
 async function notifierStaff(title, message, url) {
+  if(typeof SESSION !== 'undefined' && SESSION && SESSION.isGClient) return null;     // c73 : son interlocuteur est son gérant
   return sendPushNotification(title, message, null, null, { key:'role', value:'staff' });
 }
 
@@ -9836,15 +9842,17 @@ function gcEntree() { try { return (new URLSearchParams(location.search).get('gc
 function gcActif() { return !!(SESSION && SESSION.isGClient); }
 window.gcActif = gcActif;
 function gcStyle() {
-  try { document.documentElement.classList.add('gc-mode'); } catch (e) {}
+  try { document.documentElement.classList.add('gc-mode'); document.documentElement.classList.toggle('gc-part', !!(SESSION && SESSION.isGClient && SESSION.gcPart === true)); } catch (e) {}
   if (document.getElementById('gc-style')) return;
   const st = document.createElement('style');
   st.id = 'gc-style';
-  const cache = ['clPayerCourse','retryStripePayment','clPourboire','openDriverChatFromClient','openEditBooking','generateCourseReceipt','clNoterChauffeur','clPartagerCourse','openCancelCourseModal']
-    .map(function (f) { return 'html.gc-mode [onclick*="' + f + '("]'; }).join(',');
+  // c73 : pour un client particulier (gc-part), restent cachés à cette étape : payer par carte, modifier, cartes, code promo.
+  const _sel = function (liste, prefixe) { return liste.map(function (f) { return prefixe + ' [onclick*="' + f + '("]'; }).join(','); };
+  const cache = _sel(['clPourboire','openDriverChatFromClient','generateCourseReceipt','clNoterChauffeur','clPartagerCourse','openCancelCourseModal'], 'html.gc-mode:not(.gc-part)')
+    + ',' + _sel(['clPayerCourse','retryStripePayment','openEditBooking'], 'html.gc-mode') + ',html.gc-mode #tip-carte';
   st.textContent = [
-    'html.gc-mode [data-p="messagerie"],html.gc-mode [data-p="clientcartes"],html.gc-mode [data-p="clientprofil"]{display:none!important}',
-    'html.gc-mode #page-clientportal button[onclick^="gp(\'messagerie\'"]{display:none!important}',
+    'html.gc-mode:not(.gc-part) [data-p="messagerie"],html.gc-mode [data-p="clientcartes"],html.gc-mode:not(.gc-part) [data-p="clientprofil"]{display:none!important}',
+    'html.gc-mode:not(.gc-part) #page-clientportal button[onclick^="gp(\'messagerie\'"]{display:none!important}',
     cache + '{display:none!important}',
     'html.gc-mode:not(.gc-prix) #cb-prix-estimate,html.gc-mode:not(.gc-prix) #cb-prix-detail,html.gc-mode:not(.gc-prix) #cb-recap-prix{display:none!important}',
     'html.gc-mode #cb-prix-wrap,html.gc-mode #cb-final-prix,html.gc-mode #cb-paiement-wrap,html.gc-mode #cb-promo,html.gc-mode #cb-promo-res{display:none!important}',
@@ -9912,8 +9920,56 @@ function gcAccueil() {
   } catch (e) {}
 }
 window.gcAccueil = gcAccueil;
-function gcAppliquer() { if (gcActif()) gcMarque(SESSION.socNom || gcEntree(), SESSION.socTel || ''); }
+function gcAppliquer() { if (gcActif()) { gcMarque(SESSION.socNom || gcEntree(), SESSION.socTel || ''); try { gcTypeActualiser(); } catch (e) {} } }
 window.gcAppliquer = gcAppliquer;
+// c73 (31/12/2026) : un client PARTICULIER d'un gérant a la même application que le client particulier MOBILEA.
+// C'est le gérant qui décide (type « Particulier » de la fiche client, déposé dans le paquet de tarifs : champ part).
+// Paquet ancien, sans ce champ : particulier quand le nom du client est celui de la personne (inscription libre).
+function gcEstParticulier(acces) {
+  try {
+    const t = acces && acces.tarifs;
+    if (t && typeof t.part === 'boolean') return t.part;
+    const n = function (s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().replace(/\s+/g, ' ').toUpperCase(); };
+    const cn = n(acces && acces.clientNom), p = n(acces && acces.prenom), nm = n(acces && acces.nom);
+    return !!cn && !!(p || nm) && (cn === (p + ' ' + nm).trim() || cn === (nm + ' ' + p).trim());
+  } catch (e) { return false; }
+}
+// Session déjà ouverte (avant c73, ou fiche changée par le gérant) : on relit la fiche d'accès une fois au démarrage.
+async function gcTypeActualiser() {
+  try {
+    if (!gcActif() || !SESSION.uid) return;
+    const moi = SESSION.uid;
+    if (window._gcTypeFait === moi || window._gcTypeEnCours) return;     // une lecture réussie par compte et par lancement
+    window._gcTypeEnCours = true;
+    let acces = null;
+    try {
+      const r = await fetch(`${FB_URL}/gclient_acces/${encodeURIComponent(moi)}.json${authParam(await getAuthToken())}`, { cache: 'no-store' });
+      if (r.ok) acces = await r.json();
+    } finally { window._gcTypeEnCours = false; }
+    if (!acces || !acces.cle || !SESSION || SESSION.uid !== moi || !SESSION.isGClient) return;     // lecture manquée : nouvel essai au prochain chargement
+    window._gcTypeFait = moi;
+    const part = gcEstParticulier(acces);
+    if (part === (SESSION.gcPart === true)) { if (SESSION.gcPart === undefined) { SESSION.gcPart = part; try { localStorage.setItem(ADMIN_KEY, JSON.stringify(SESSION)); } catch (e) {} } return; }
+    SESSION.gcPart = part;
+    try { localStorage.setItem(ADMIN_KEY, JSON.stringify(SESSION)); } catch (e) {}
+    try { gcStyle(); } catch (e) {}
+    try { if (typeof clGPSync === 'function') clGPSync(); } catch (e) {}
+    try { await loadAll(); } catch (e) {}
+    try { if (typeof renderClientPortal === 'function') renderClientPortal(); } catch (e) {}
+  } catch (e) {}
+}
+window.gcTypeActualiser = gcTypeActualiser;
+// Prix des transferts d'un client particulier de gérant : rangés hors du transfert (gclient_prix), lecture seule.
+async function gcPrixCharger() {
+  if (!(SESSION && SESSION.gcPart && SESSION.gcle)) { window._gcPrixCourses = null; return; }
+  try {
+    const r = await fetch(`${FB_URL}/gclient_prix/${encodeURIComponent(SESSION.gcle)}.json${authParam(await getAuthToken())}`);
+    if (!r.ok) return;
+    const d = await r.json(), o = {};
+    Object.keys((d && typeof d === 'object') ? d : {}).forEach(function (k) { const p = parseFloat(d[k] && d[k].prix); if (p > 0) o[k] = p; });
+    window._gcPrixCourses = o;
+  } catch (e) {}
+}
 // Connexion d'un client de gérant (rôle « client_gerant » + fiche d'accès).
 async function gcSession(firebaseUid, email) {
   const tok = await getAuthToken();
@@ -9925,6 +9981,7 @@ async function gcSession(firebaseUid, email) {
   const nom = `${acces.prenom || ''} ${acces.nom || ''}`.trim();
   return {
     role: 'client', isPartenaire: true, isGClient: true, partenaireUid: null,
+    gcPart: gcEstParticulier(acces),          // c73 : client particulier → même application que le client MOBILEA
     gcle: String(acces.cle), gerantUid: String(acces.gerant),
     name: nom || String(email || '').split('@')[0],
     uid: firebaseUid, societe: String(acces.clientNom || nom || 'Mon espace'),
@@ -10423,7 +10480,7 @@ window.openClientProfil = function(){
     +   '<button onclick="clSaveProfil()" style="width:100%;background:var(--gold);border:none;border-radius:12px;padding:13px;color:#111;font-weight:800;cursor:pointer;margin-bottom:8px">Enregistrer</button>'
     +   '<p style="color:var(--muted);font-size:11px;text-align:center;margin:0 0 18px">Vos modifications sont transmises à notre équipe pour mise à jour de votre compte.</p>'
     // Parrainage (c59 : caché tant que l'admin ne l'a pas activé)
-    +   '<div id="cpf-parrain-bloc"'+(parrActif()?'':' hidden')+' style="background:linear-gradient(135deg,rgba(200,169,110,0.12),rgba(200,169,110,0.05));border:1px solid rgba(200,169,110,0.3);border-radius:14px;padding:16px;margin-bottom:18px;text-align:center">'
+    +   '<div id="cpf-parrain-bloc"'+((parrActif() && !(SESSION && SESSION.isGClient))?'':' hidden')+' style="background:linear-gradient(135deg,rgba(200,169,110,0.12),rgba(200,169,110,0.05));border:1px solid rgba(200,169,110,0.3);border-radius:14px;padding:16px;margin-bottom:18px;text-align:center">'
     +     '<div style="font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px">🎁 Votre code de parrainage</div>'
     +     '<div style="font-size:26px;font-weight:800;font-family:Inter,sans-serif;color:var(--gold);letter-spacing:.08em;margin-bottom:10px">'+clReferralCode()+'</div>'
     +     '<button onclick="clPartagerParrainage()" style="background:var(--gold);border:none;border-radius:10px;padding:10px 18px;color:#111;font-weight:800;cursor:pointer">📤 Partager</button>'
@@ -10450,8 +10507,8 @@ window.clSaveProfil = async function(){
   var tel=(document.getElementById('cpf-tel').value||'').trim();
   var email=(document.getElementById('cpf-email').value||'').trim();
   try { localStorage.setItem('mobilea_client_profil', JSON.stringify({nom:nom,tel:tel,email:email})); } catch(e){}
-  try { await fbPush('messages', _msgClientVersSupport({ type:'profil_update', client:SESSION.name, clientUser:SESSION.clientUser||'', nom:nom, tel:tel, email:email, to:'staff', createdAt:new Date().toISOString(), lu:false }, '👤 Mise à jour du profil — nom : '+nom+' · tél : '+tel+' · email : '+email)); } catch(e){}
-  try { await sendPushNotification('👤 Mise à jour profil client', (SESSION.name||'Client')+' a modifié ses coordonnées (tel: '+tel+')', null, null, { key:'role', value:'staff' }); } catch(e){}
+  try { await clPousserSupport(_msgClientVersSupport({ type:'profil_update', client:SESSION.name, clientUser:SESSION.clientUser||'', nom:nom, tel:tel, email:email, to:'staff', createdAt:new Date().toISOString(), lu:false }, '👤 Mise à jour du profil — nom : '+nom+' · tél : '+tel+' · email : '+email)); } catch(e){}
+  try { await clNotifierSupport('👤 Mise à jour profil client', (SESSION.name||'Client')+' a modifié ses coordonnées (tel: '+tel+')'); } catch(e){}
   showToast('✓ Profil enregistré — transmis à l\'équipe');
 };
 
@@ -11462,6 +11519,7 @@ window.submitClientBooking=async function(){
       passagerAutre:_bookFor, etapes:(_etapes.length ? _etapes : null), createdAt:new Date().toISOString()
     };
     Object.keys(_gc).forEach(function(k){ if(_gc[k] === null || _gc[k] === undefined) delete _gc[k]; });
+    if(SESSION.gcPart && _corpsCourse.suiviToken) _gc.suiviToken = _corpsCourse.suiviToken;     // c73
     if(_madC) { await cbMadEnvoyer({ base:_gc, gclient:true, jours:_madC, dep:dep, vehTarif:_vehRes, tok:_tokRes }); return; }     // c50
     const _rg = await fetch(`${FB_URL}/courses.json${authParam(_tokRes)}`, {
       method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(_gc)
