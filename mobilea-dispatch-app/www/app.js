@@ -1096,7 +1096,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-31-c74';
+const APP_JEU = '2026-12-31-c75';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -9847,11 +9847,12 @@ function gcStyle() {
   if (document.getElementById('gc-style')) return;
   const st = document.createElement('style');
   st.id = 'gc-style';
-  // c73 : pour un client particulier (gc-part), restent cachés : modifier, code promo.
+  // c73 : pour un client particulier (gc-part), reste caché : code promo.
+  // c75 : « Modifier » s'affiche pour lui — sa modification part en demande à son gérant (portail-client.js).
   // c74 : payer par carte, cartes enregistrées et pourboire par carte s'affichent quand la carte est proposée (gc-carte).
   const _sel = function (liste, prefixe) { return liste.map(function (f) { return prefixe + ' [onclick*="' + f + '("]'; }).join(','); };
   const cache = _sel(['clPourboire','openDriverChatFromClient','generateCourseReceipt','clNoterChauffeur','clPartagerCourse','openCancelCourseModal'], 'html.gc-mode:not(.gc-part)')
-    + ',' + _sel(['clPayerCourse','retryStripePayment'], 'html.gc-mode:not(.gc-carte)') + ',' + _sel(['openEditBooking'], 'html.gc-mode') + ',html.gc-mode:not(.gc-carte) #tip-carte';
+    + ',' + _sel(['clPayerCourse','retryStripePayment'], 'html.gc-mode:not(.gc-carte)') + ',' + _sel(['openEditBooking'], 'html.gc-mode:not(.gc-part)') + ',html.gc-mode:not(.gc-carte) #tip-carte';
   st.textContent = [
     'html.gc-mode:not(.gc-part) [data-p="messagerie"],html.gc-mode:not(.gc-carte) [data-p="clientcartes"],html.gc-mode:not(.gc-part) [data-p="clientprofil"]{display:none!important}',
     'html.gc-mode:not(.gc-part) #page-clientportal button[onclick^="gp(\'messagerie\'"]{display:none!important}',
