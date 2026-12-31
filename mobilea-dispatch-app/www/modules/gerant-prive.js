@@ -1764,6 +1764,12 @@ function gcTarifsPour(clientId) {
   ['eco','berline','van','sprinter','classes','limousine'].forEach(function(k){ const n = gtfMinimum(clientId, k); if (n > 0) min[k] = n; });
   const o = { grille: grille, zones: zones, hz: hz, att: att };
   if (Object.keys(min).length) o.min = min;
+  // c73 : type du client. Fiche « Particulier » → il a la même application que le client particulier MOBILEA.
+  // Sans ce type (fiches créées avant qu'il existe) : la fiche est au nom de la personne elle-même (nom = contact).
+  try {
+    const _f = clientId ? (GP.clients || []).find(function(x){ return x._id === clientId; }) : null;
+    if (_f) { const _n = function(s){ return gNorm(String(s || '')).replace(/\s+/g, ' ').trim(); }; o.part = String(_f.type || '') === 'particulier' || (!!_n(_f.nom) && _n(_f.nom) === _n(_f.contact)); }
+  } catch (e) {}
   return o;
 }
 function gcTarifsPaquet(clientId) {
@@ -2200,7 +2206,7 @@ window.gclEditer = function(id) {
     + deux(f('Téléphone', 'tel', 'tel', 30, '+33 1 23 45 67 89'), f('Email', 'email', 'email', 200, 'contact@societe.com'))
     + f('Email facturation', 'emailFac', 'email', 200, 'compta@societe.com')
     + titre('💶 Facturation')
-    + trois(gChamp('Type', sel('type', [['corporate','🏢 Corporate'],['premium','⭐ Premium'],['standard','Standard']], c.type || 'corporate')),
+    + trois(gChamp('Type', sel('type', [['corporate','🏢 Corporate'],['premium','⭐ Premium'],['standard','Standard'],['particulier','👤 Particulier']], c.type || 'corporate')),
             gChamp('Mode facturation', sel('modeFac', [['mensuel','Mensuel'],['hebdo','Hebdomadaire'],['course','Par course'],['prepaye','Prépayé']], c.modeFac || 'mensuel')),
             gChamp('Délai paiement', sel('delai', [['30','30 jours'],['45','45 jours'],['60','60 jours'],['0','Immédiat']], c.delai != null && c.delai !== '' ? c.delai : '30')))
     + deux(f('Commission (%) — prix chauffeur = prix client − %', 'commission', 'number', 5, 'ex : 20'), f('Référence client interne', 'ref', 'text', 60, 'CLI-001'))
