@@ -48,12 +48,15 @@ function computeCancellationFee(c) {
 
 window.openCancelCourseModal = function(courseId) {
   // Garde : un compte partenaire ne peut pas annuler (lecture seule)
-  if(SESSION.type === 'partner' || window._clientType === 'partner') {
+  if((SESSION.type === 'partner' || window._clientType === 'partner') && !(SESSION && SESSION.gcPart === true)) {
     showToast(SESSION && SESSION.isGClient ? ('Pour annuler une course, contactez ' + (SESSION.socNom || 'votre transporteur') + '.') : 'Pour annuler une course, contactez MOBILEA (admin/dispatch).', true); return;
   }
   const c = D.courses.find(x=>x._id===courseId);
   if(!c) return;
   document.getElementById('cancel-course-overlay')?.remove();
+  // c73 : client particulier d'un gérant. Demande encore sans chauffeur : il l'annule lui-même (comme le client MOBILEA).
+  // Transfert déjà attribué : la base ne le laisse pas l'annuler ; sa demande part chez son gérant, qui confirme.
+  if(SESSION && SESSION.gcPart === true && !(c.statut === 'nouvelle' && !c.chauffeur && !c.chauffeurUid && c.source === 'client_gerant')) { clGcDemandeAnnulation(c); return; }
   // Calcul des frais d'annulation (barème Option B) — uniquement pour les
   // réservations immédiates de particuliers (paiement carte/paypal/à bord).
   const feeInfo = (c.mode_paiement && c.mode_paiement !== 'facture')
@@ -89,6 +92,41 @@ window.openCancelCourseModal = function(courseId) {
   document.body.appendChild(overlay);
 };
 
+// c73 : demande d'annulation d'un transfert déjà attribué, envoyée au gérant (conversation privée).
+function clGcDemandeAnnulation(c) {
+  const soc = (SESSION && SESSION.socNom) || 'votre transporteur';
+  window._selectedCancelReason = '';
+  const overlay = document.createElement('div');
+  overlay.id = 'cancel-course-overlay';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:999999;background:rgba(0,0,0,0.6);display:flex;align-items:flex-end;justify-content:center';
+  overlay.innerHTML = `
+    <div style="background:var(--card);border-radius:20px 20px 0 0;padding:20px;max-width:480px;width:100%;max-height:85vh;overflow-y:auto">
+      <div style="width:36px;height:4px;background:var(--border2);border-radius:2px;margin:0 auto 16px"></div>
+      <div style="font-family:'Inter',sans-serif;font-size:17px;font-weight:800;margin-bottom:4px">Demander l'annulation ?</div>
+      <div style="font-size:12px;color:var(--muted2);margin-bottom:14px">${E(c.depart||c.lieu||'')} → ${E(c.arrivee||c.duree||'')} — ${E(c.datetime ? fdt(c.datetime) : '')}</div>
+      <div style="background:rgba(200,169,110,0.12);border:1px solid rgba(200,169,110,0.4);border-radius:8px;padding:10px 12px;font-size:12px;color:var(--white);margin-bottom:14px">Un chauffeur est déjà prévu pour ce transfert. Votre demande est envoyée à <strong>${E(soc)}</strong>, qui vous confirmera l'annulation.</div>
+      <div style="font-size:12px;color:var(--white2);margin-bottom:8px;font-weight:600">Pourquoi annulez-vous ?</div>
+      <div id="cancel-reasons-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px">
+        ${CANCEL_REASONS.map(r=>`<button onclick="selectCancelReason(this)" data-reason="${E(r)}" style="text-align:left;padding:12px 14px;background:var(--card2);border:1px solid var(--border);border-radius:10px;color:var(--white);font-size:13px;cursor:pointer">${E(r)}</button>`).join('')}
+      </div>
+      <div style="display:flex;gap:10px">
+        <button onclick="document.getElementById('cancel-course-overlay').remove()" style="flex:1;padding:14px;background:var(--card2);border:1px solid var(--border);border-radius:12px;color:var(--white);font-weight:700;font-size:14px;cursor:pointer">Retour</button>
+        <button id="confirm-cancel-btn" disabled onclick="clGcDemandeAnnulationEnvoyer('${JA(c._id)}')" style="flex:1;padding:14px;background:#666;border:none;border-radius:12px;color:#fff;font-weight:700;font-size:14px;cursor:not-allowed">Envoyer la demande</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+}
+window.clGcDemandeAnnulationEnvoyer = async function(courseId) {
+  const reason = window._selectedCancelReason || 'Non précisé';
+  const c = D.courses.find(x=>x._id===courseId);
+  document.getElementById('cancel-course-overlay')?.remove();
+  if(!c) return;
+  const soc = (SESSION && SESSION.socNom) || 'votre transporteur';
+  let ok = false;
+  try { ok = (await window.gmClientEcrire('❌ Demande d\'annulation — ' + (c.ref || '') + (c.datetime ? ' du ' + fdt(c.datetime) : '') + ' : ' + (c.depart||c.lieu||'') + ' → ' + (c.arrivee||c.duree||'') + ' — motif : ' + reason, 'demande_annulation')) === true; } catch(e) { ok = false; }
+  showToast(ok ? ('✓ Demande d\'annulation envoyée à ' + soc + ' — vous serez prévenu de la suite') : ('Demande non envoyée — appelez ' + soc + '.'), !ok);
+};
+
 window.selectCancelReason = function(btn) {
   document.querySelectorAll('#cancel-reasons-list button').forEach(b=>{
     b.style.background='var(--card2)'; b.style.borderColor='var(--border)';
@@ -119,6 +157,9 @@ window.confirmClientCancel = async function(courseId) {
     offerCandidateIds: null, offerIndex: null, offerChauffeurId: null, offerExpiresAt: null,
     updatedAt: new Date().toISOString()
   });
+  if(SESSION && SESSION.isGClient) {     // c73 : son gérant est prévenu (aucun journal ni message côté MOBILEA)
+    try { await window.gmClientEcrire('❌ J\'ai annulé ma demande ' + (c.ref || '') + (c.datetime ? ' du ' + fdt(c.datetime) : '') + ' — motif : ' + reason, 'annulation'); } catch(e) {}
+  } else
   await addLog(`Course annulée par le client "${c.client||''}" — motif : ${reason}${feeInfo.fee>0?` — frais : ${feeInfo.fee}€ (${feeInfo.reason})`:' — sans frais'}`, courseId);
   // Prévenir le chauffeur si un chauffeur était déjà assigné
   if(c.chauffeur) {
@@ -201,6 +242,8 @@ function renderClientPortal() {
     if(c.createdByClient && SESSION.name && c.createdByClient===SESSION.name) return true;
     return false;
   });
+  // c73 : client particulier d'un gérant — le prix de ses transferts est rangé à part : affichage seulement, jamais réécrit.
+  try { if(SESSION.gcPart === true && window._gcPrixCourses) myCourses.forEach(function(c){ var _p = parseFloat(window._gcPrixCourses[c._id]); if(_p > 0 && !(parseFloat(c.prix) > 0)) c.prix = _p; }); } catch(e){}
   // Appliquer les pourboires déclarés (stockés localement) pour l'affichage « merci ».
   try { var _tips=JSON.parse(localStorage.getItem('mobilea_tips')||'{}'); myCourses.forEach(function(c){ var t=(parseFloat(_tips[c._id])||0)+(parseFloat(c.pourboireCarte)||0); if(t>0) c.pourboireClient=t; }); } catch(e){}
   const active=myCourses.filter(c=>!['terminee','annulee','noshow','payee'].includes(c.statut));
@@ -240,10 +283,10 @@ function renderClientPortal() {
     }
     // Retitre la page tableau + options de filtre (une fois)
     const _secTP = document.querySelector('#page-clienthistorique .sec-t');
-    if(_secTP) _secTP.innerHTML = '<i class="fas fa-list"></i> Mes transferts';
+    if(_secTP && !SESSION.gcPart) { if(!_secTP.dataset.origine) _secTP.dataset.origine = _secTP.innerHTML; _secTP.innerHTML = '<i class="fas fa-list"></i> Mes transferts'; }
     const _fltP = document.getElementById('cp-filter');
-    if(_fltP && !_fltP.dataset.partnerOpts){
-      _fltP.dataset.partnerOpts='1';
+    if(_fltP && !_fltP.dataset.partnerOpts && !SESSION.gcPart){
+      _fltP.dataset.partnerOpts='1'; _fltP.dataset.optsOrigine = _fltP.innerHTML;
       _fltP.innerHTML = '<option value="">Tous</option><option value="nouvelle">Demande</option><option value="attribuee">Assignée</option><option value="en_route">En route</option><option value="terminee">Terminés</option><option value="annulee">Annulés</option>';
     }
   } else
@@ -305,7 +348,7 @@ function renderClientPortal() {
         const timeline=`<div style="display:flex;align-items:center;margin-top:10px;overflow-x:auto;padding-bottom:2px">
           ${steps.map((s,i)=>{const done2=i<=currentIdx;const cur=i===currentIdx;return`<div style="display:flex;align-items:center;flex-shrink:0"><div style="display:flex;flex-direction:column;align-items:center;gap:2px"><div style="width:${cur?12:8}px;height:${cur?12:8}px;border-radius:50%;background:${done2?color:'var(--border2)'};${cur?'box-shadow:0 0 0 3px '+color+'44':''}"></div><div style="font-size:8px;color:${done2?'var(--white2)':'var(--muted)'};white-space:nowrap;font-weight:${cur?700:400}">${s.l}</div></div>${i<steps.length-1?`<div style="width:18px;height:2px;background:${i<currentIdx?color:'var(--border2)'};flex-shrink:0;margin-bottom:12px"></div>`:''}</div>`;}).join('')}
         </div>`;
-        const estPartenaire = (SESSION.type === 'partner') && SESSION.source !== 'auto_inscription';
+        const estPartenaire = (SESSION.type === 'partner') && SESSION.source !== 'auto_inscription' && !(SESSION.gcPart === true);
         const canEdit = !estPartenaire && ['nouvelle','attribuee'].includes(c.statut);
         const paymentFailed = c.paiement_statut === 'échoué';
         const paymentPending = c.paiement_statut === 'en_attente' || (!c.paiement_statut && c.stripe_payment_intent);
@@ -338,7 +381,7 @@ function renderClientPortal() {
         </div>` : '';
         const cliNavAddr = encodeURIComponent(c.depart||c.lieu||'');
         // Waze/Maps : inutiles pour un partenaire (il ne conduit pas). On les masque.
-        const clientNavBtn = (cliNavAddr && !SESSION.isPartenaire) ? `<div style="margin-top:10px">
+        const clientNavBtn = (cliNavAddr && (!SESSION.isPartenaire || SESSION.gcPart === true)) ? `<div style="margin-top:10px">
           <div style="font-size:10px;color:var(--muted2);margin-bottom:5px">📍 Rejoindre le point de prise en charge</div>
           <div style="display:flex;gap:8px">
             <button onclick="openNav('waze',${parseFloat(c.pickupLat)||'null'},${parseFloat(c.pickupLng)||'null'},'${JA(c.depart||c.lieu||'')}')" style="flex:1;display:flex;align-items:center;justify-content:center;gap:6px;background:rgba(0,180,255,0.12);border:1px solid rgba(0,180,255,0.4);border-radius:8px;padding:9px;color:#00b4ff;font-size:12px;font-weight:700;cursor:pointer">🗺️ Waze</button>
@@ -450,7 +493,7 @@ window.clPartagerCourse = async function(id){
   var c = (D.courses||[]).find(function(x){return x._id===id;}); if(!c){ showToast('Course introuvable', true); return; }
   var dep=c.depart||c.lieu||'', arr=c.arrivee||'', dt=c.datetime?fdt(c.datetime):'';
   var jeton = (typeof c.suiviToken === 'string' && c.suiviToken.length >= 16) ? c.suiviToken : '';
-  if (!jeton && (c.statut === 'nouvelle' || (SESSION && SESSION.isPartenaire))) {
+  if (!jeton && !(SESSION && SESSION.isGClient) && (c.statut === 'nouvelle' || (SESSION && SESSION.isPartenaire))) {     // c73
     var j = clJetonSuivi(), ok = false;
     try { ok = (await fbUpdate('courses', id, { suiviToken: j })) === true; } catch(e) { ok = false; }
     if (ok) { jeton = j; c.suiviToken = j; }
@@ -459,7 +502,7 @@ window.clPartagerCourse = async function(id){
   if (jeton) {
     txt = 'Votre transfert'+(dt?' du '+dt:'')+' : '+dep+' → '+arr+'\nSuivez votre chauffeur en direct (position et heure d\'arrivée estimée) : '+clSuiviPage()+'#'+jeton;
   } else {
-    txt = 'Ma course MOBILEA'+(dt?' du '+dt:'')+'\n'+dep+' → '+arr;
+    txt = 'Ma course '+_nomCli()+(dt?' du '+dt:'')+'\n'+dep+' → '+arr;
     if(c.chauffeur) txt += '\n🚕 Chauffeur : '+c.chauffeur;
     var drv = (D.chauffeurs||[]).find(function(x){return (x.prenom+(x.nom?' '+x.nom:''))===c.chauffeur;});
     if(drv && drv.gps && drv.gps.lat){ txt += '\n📍 Position du chauffeur : https://www.google.com/maps?q='+drv.gps.lat+','+drv.gps.lng; }
@@ -551,8 +594,8 @@ window.clPourboireValider = async function(id, mode){
   var ov=document.getElementById('tip-overlay'); if(ov) ov.remove();
   try { var t=clTips(); t[id]=montant; localStorage.setItem('mobilea_tips', JSON.stringify(t)); } catch(e){}
   c.pourboireClient = montant;
-  try { await fbPush('messages', _msgClientVersSupport({ type:'pourboire', mode:'especes', courseId:id, ref:c.ref||'', client:SESSION.name, chauffeur:c.chauffeur||'', montant:montant, to:'staff', createdAt:new Date().toISOString(), lu:false }, '💛 Pourboire de '+montant+' € remis en espèces à '+(c.chauffeur||'le chauffeur')+(c.ref?' ('+c.ref+')':''))); } catch(e){}
-  try { await sendPushNotification('💛 Pourboire en espèces', (SESSION.name||'Client')+' indique avoir remis '+montant+' € en espèces à '+(c.chauffeur||'le chauffeur')+(c.ref?' ('+c.ref+')':''), null, null, { key:'role', value:'staff' }); } catch(e){}
+  try { await clPousserSupport(_msgClientVersSupport({ type:'pourboire', mode:'especes', courseId:id, ref:c.ref||'', client:SESSION.name, chauffeur:c.chauffeur||'', montant:montant, to:'staff', createdAt:new Date().toISOString(), lu:false }, '💛 Pourboire de '+montant+' € remis en espèces à '+(c.chauffeur||'le chauffeur')+(c.ref?' ('+c.ref+')':''))); } catch(e){}
+  try { await clNotifierSupport('💛 Pourboire en espèces', (SESSION.name||'Client')+' indique avoir remis '+montant+' € en espèces à '+(c.chauffeur||'le chauffeur')+(c.ref?' ('+c.ref+')':'')); } catch(e){}
   showToast(gphT('💛 Merci ! Votre pourboire de '+montant+' € en espèces est noté.','💛 Thank you! Your '+montant+' € cash tip has been recorded.'));
   try { renderClientPortal(); } catch(e){}
 };
@@ -820,6 +863,18 @@ function _msgClientVersSupport(obj, texte){
   });
 }
 
+// c73 (31/12/2026) : le support du client d'un gérant est SON gérant. Le message est rangé dans leur conversation
+// privée (le bureau MOBILEA ne la lit pas) et le gérant est prévenu. Pour les autres clients, rien ne change.
+async function clPousserSupport(m) {
+  if (SESSION && SESSION.isGClient) return (typeof window.gmClientEcrire === 'function') ? window.gmClientEcrire(m && m.text, m && m.type) : null;
+  return fbPush('messages', m);
+}
+async function clNotifierSupport(titre, corps) {
+  if (SESSION && SESSION.isGClient) return null;      // le gérant est prévenu par gmClientEcrire
+  return sendPushNotification(titre, corps, null, null, { key:'role', value:'staff' });
+}
+window.clPousserSupport = clPousserSupport; window.clNotifierSupport = clNotifierSupport;
+
 // ─── bloc d'origine : lignes 18197 à 18201 de app.js (version du 14/12/2026, 14 modules) ───
 // ── #1 Réserver pour quelqu'un d'autre ───────────────────────────────────
 window.cbToggleOther = function(show){
@@ -866,8 +921,8 @@ window.clNoterValider = async function(id){
   var c = (D.courses||[]).find(function(x){return x._id===id;}) || {};
   var ov=document.getElementById('cl-note-ov'); if(ov) ov.remove();
   try { var r=clRatingsStore(); r[id]={note:note,comment:comment,at:new Date().toISOString()}; localStorage.setItem('mobilea_ratings', JSON.stringify(r)); } catch(e){}
-  try { await fbPush('messages', _msgClientVersSupport({ type:'note_chauffeur', courseId:id, ref:c.ref||'', client:SESSION.name, chauffeur:c.chauffeur||'', note:note, commentaire:comment, to:'staff', createdAt:new Date().toISOString(), lu:false }, '⭐ Note '+note+'/5 pour '+(c.chauffeur||'le chauffeur')+(comment?' — « '+comment+' »':''))); } catch(e){}
-  try { await sendPushNotification('⭐ Avis client', (SESSION.name||'Client')+' note '+(c.chauffeur||'le chauffeur')+' : '+note+'/5'+(comment?' — '+comment:''), null, null, { key:'role', value:'staff' }); } catch(e){}
+  try { await clPousserSupport(_msgClientVersSupport({ type:'note_chauffeur', courseId:id, ref:c.ref||'', client:SESSION.name, chauffeur:c.chauffeur||'', note:note, commentaire:comment, to:'staff', createdAt:new Date().toISOString(), lu:false }, '⭐ Note '+note+'/5 pour '+(c.chauffeur||'le chauffeur')+(comment?' — « '+comment+' »':''))); } catch(e){}
+  try { await clNotifierSupport('⭐ Avis client', (SESSION.name||'Client')+' note '+(c.chauffeur||'le chauffeur')+' : '+note+'/5'+(comment?' — '+comment:'')); } catch(e){}
   showToast('⭐ Merci pour votre note !');
   try { renderClientPortal(); } catch(e){}
 };
@@ -929,8 +984,8 @@ window.clConfirmerSuppressionCompte = async function(){
   // Partenaire : simple demande à l'équipe (sauf client Black Limousine : vraie suppression, c45)
   if(SESSION.isPartenaire && !estBLc){
     if(btn){ btn.disabled=true; btn.textContent='Envoi…'; }
-    try { await fbPush('messages', _msgClientVersSupport({ type:'suppression_compte', client:SESSION.name, clientUser:SESSION.clientUser||'', email:SESSION.email||'', to:'staff', createdAt:new Date().toISOString(), lu:false }, '🗑️ Demande de suppression du compte entreprise ('+(SESSION.societe||SESSION.name||'')+' — '+(SESSION.email||'')+')')); } catch(e){}
-    try { await sendPushNotification('🗑️ Demande de suppression de compte', (SESSION.societe||SESSION.name||'Partenaire')+' demande la suppression de son compte', null, null, { key:'role', value:'staff' }); } catch(e){}
+    try { await clPousserSupport(_msgClientVersSupport({ type:'suppression_compte', client:SESSION.name, clientUser:SESSION.clientUser||'', email:SESSION.email||'', to:'staff', createdAt:new Date().toISOString(), lu:false }, '🗑️ Demande de suppression du compte entreprise ('+(SESSION.societe||SESSION.name||'')+' — '+(SESSION.email||'')+')')); } catch(e){}
+    try { await clNotifierSupport('🗑️ Demande de suppression de compte', (SESSION.societe||SESSION.name||'Partenaire')+' demande la suppression de son compte'); } catch(e){}
     var o=document.getElementById('cl-del-ov'); if(o) o.remove();
     showToast('✓ Demande envoyée — notre équipe vous confirmera la suppression par email');
     return;
@@ -991,7 +1046,7 @@ window.clConfirmerSuppressionCompte = async function(){
     for(var j=0;j<mines.length;j++){ await fbDelete('client_accounts', mines[j]._id); }
   } catch(e){}
   // 4) Prévenir l'équipe (traçabilité)
-  try { await fbPush('messages', _msgClientVersSupport({ type:'suppression_compte', client:SESSION.name, clientUser:SESSION.clientUser||'', email:SESSION.email||'', to:'staff', createdAt:new Date().toISOString(), lu:false }, '🗑️ Le client '+(SESSION.name||'')+' ('+(SESSION.email||'')+') a supprimé son compte.')); } catch(e){}
+  try { await clPousserSupport(_msgClientVersSupport({ type:'suppression_compte', client:SESSION.name, clientUser:SESSION.clientUser||'', email:SESSION.email||'', to:'staff', createdAt:new Date().toISOString(), lu:false }, '🗑️ Le client '+(SESSION.name||'')+' ('+(SESSION.email||'')+') a supprimé son compte.')); } catch(e){}
   // 5) Données locales + désabonnement des notifications
   try { ['mobilea_client_profil','mobilea_recurrences', clFavKey()].forEach(function(k){ localStorage.removeItem(k); }); } catch(e){}
   try { if(typeof window.mobileaUnlinkPush==='function') window.mobileaUnlinkPush(); } catch(e){}
@@ -1588,7 +1643,7 @@ window.openClientCourseDetail = function(courseId) {
   const vehLabel = {berline:'🚗 Berline',eco:'🚙 Éco',van:'🚐 Van',sprinter:'🚌 Sprinter',bus:'🚍 Bus',pmr:'♿ Van PMR',limousine:'🥂 Limousine',classes:'🖤 Classe S'}[c.vehicule]||'🚗 Berline';
   const drvInfo = getDriverContactInfo(c);
   const isTermine = ['terminee','facturee','payee'].includes(c.statut);
-  const estPartenaire = (SESSION.type === 'partner') && SESSION.source !== 'auto_inscription';
+  const estPartenaire = (SESSION.type === 'partner') && SESSION.source !== 'auto_inscription' && !(SESSION.gcPart === true);
   const aCreeLaCourse = c.createdByClient && (c.clientUser === SESSION.uid || (c.createdByClient||'').toLowerCase() === (SESSION.name||'').toLowerCase());
         const canCancel = estPartenaire
           ? (aCreeLaCourse && ['nouvelle','en_attente'].includes(c.statut))  // partenaire : uniquement tant que le dispatch n'a pas pris la main (règles RTDB)
@@ -1663,7 +1718,7 @@ window.openClientCourseDetail = function(courseId) {
         </div>
       </div>`:''}
 
-      ${(cliNavAddr && !SESSION.isPartenaire)?`<div style="margin-top:14px">
+      ${(cliNavAddr && (!SESSION.isPartenaire || SESSION.gcPart === true))?`<div style="margin-top:14px">
         <div style="font-size:11px;color:#999;margin-bottom:6px">📍 Rejoindre le point de prise en charge</div>
         <div style="display:flex;gap:8px">
           <button onclick="openNav('waze',${parseFloat(c.pickupLat)||'null'},${parseFloat(c.pickupLng)||'null'},'${JA(c.depart||c.lieu||'')}')" style="flex:1;display:flex;align-items:center;justify-content:center;gap:6px;background:#eaf7ff;border:1px solid #00b4ff55;border-radius:8px;padding:11px;color:#00b4ff;font-size:13px;font-weight:700;cursor:pointer">🗺️ Waze</button>
@@ -1770,7 +1825,7 @@ window.openClientBooking = function() {  // Reset étape 1
 //  dans la page (masqués) : aucune fonction existante n'est supprimée.
 // ═══════════════════════════════════════════════════════════════════════════
 function clGP() {
-  try { return !!(SESSION && SESSION.role === 'client' && !SESSION.isPartenaire && !SESSION.isGClient && !SESSION.isSecurite); } catch (e) { return false; }
+  try { return !!(SESSION && SESSION.role === 'client' && !SESSION.isSecurite && ((!SESSION.isPartenaire && !SESSION.isGClient) || (SESSION.isGClient && SESSION.gcPart === true))); } catch (e) { return false; }     // c73
 }
 window.clGP = clGP;
 // Texte en français, ou en anglais pour les autres langues du portail client.
@@ -1979,7 +2034,8 @@ function gphEtapes(st) {
 // Numéro d'assistance : celui du bandeau déjà présent dans la page.
 function gphAssistance() {
   var tel = '0033164395554';
-  try { var a = document.querySelector('#page-clientportal > a[href^="tel:"]'); if (a) tel = String(a.getAttribute('href')).replace(/^tel:/, '').replace(/[^\d+]/g, '') || tel; } catch (e) {}
+  if (SESSION && SESSION.isGClient) { tel = String(SESSION.socTel || '').replace(/[^\d+]/g, ''); if (!tel) return { tel: '', aff: '' }; }     // c73
+  else { try { var a = document.querySelector('#page-clientportal > a[href^="tel:"]'); if (a) tel = String(a.getAttribute('href')).replace(/^tel:/, '').replace(/[^\d+]/g, '') || tel; } catch (e) {} }
   var nat = tel.replace(/^(\+|00)33/, '0');
   var aff = /^0\d{9}$/.test(nat) ? nat.replace(/(\d\d)(?=\d)/g, '$1 ') : tel;
   return { tel: tel, aff: aff };
@@ -2131,7 +2187,7 @@ function clGPRendre(mes) {
   var b = '';
   if (aVenir.length > 1) b += '<div class="gph-st">' + E(gphT('Autres transferts à venir', 'Other upcoming rides')) + '</div>' + aVenir.slice(1, 13).map(gphLigne).join('');
   var as = gphAssistance();
-  b += '<a class="gph-aide" href="tel:' + E(as.tel) + '"><span class="ic">' + gphI('tel', 20) + '</span><span class="tx"><b>' + E(gphT('Assistance 24h/24 · 7j/7', 'Support 24/7')) + '</b><small>' + E(as.aff) + '</small></span><span class="ap">' + E(gphT('Appeler', 'Call')) + '</span></a>';
+  if (as.tel) b += '<a class="gph-aide" href="tel:' + E(as.tel) + '"><span class="ic">' + gphI('tel', 20) + '</span><span class="tx"><b>' + E(gphT('Assistance 24h/24 · 7j/7', 'Support 24/7')) + '</b><small>' + E(as.aff) + '</small></span><span class="ap">' + E(gphT('Appeler', 'Call')) + '</span></a>';
   gphPoser(bas, b);
   try { clGPHistorique(mes); } catch (e) {}
 }
@@ -2142,6 +2198,9 @@ function clGPHistorique(mes) {
   var tw = page.querySelector('.tw'); if (!tw) return;
   var box = document.getElementById('gph-hist');
   if (!box) { box = document.createElement('div'); box.id = 'gph-hist'; box.className = 'gph'; box.style.padding = '14px'; tw.parentElement.insertBefore(box, tw); }
+  // c73 : session passée par l'espace pro avant d'être reconnue « particulier » → titre et filtre du particulier.
+  try { var _fl = document.getElementById('cp-filter'); if (_fl && _fl.dataset.partnerOpts && _fl.dataset.optsOrigine) { _fl.innerHTML = _fl.dataset.optsOrigine; delete _fl.dataset.partnerOpts; }
+        var _st = page.querySelector('.sec-t'); if (_st && _st.dataset.origine) { _st.innerHTML = _st.dataset.origine; delete _st.dataset.origine; } } catch (e) {}
   var f = ''; try { f = document.getElementById('cp-filter').value || ''; } catch (e) {}
   var hist = (mes || []).filter(function (c) { return c && ['terminee', 'annulee', 'noshow', 'payee', 'facturee'].indexOf(c.statut) >= 0 && (!f || c.statut === f); })
     .sort(function (a, b) { return String(b.datetime || '').localeCompare(String(a.datetime || '')); });
@@ -2227,9 +2286,9 @@ window.clGPCompte = function () {
   var ov = document.createElement('div'); ov.id = 'gph-compte-ov'; ov.className = 'gph gph-ov'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-label', gphT('Mon compte', 'My account'));
   ov.innerHTML = '<div class="gph-feuille"><div class="gph-ident"><div class="gph-av">' + E(ini) + '</div><div style="min-width:0"><b>' + E(nom || gphT('Mon compte', 'My account')) + '</b><small>' + E((SESSION && SESSION.email) || '') + '</small></div>'
     + '<button type="button" class="gph-fx" onclick="clGPFermer()" aria-label="' + E(gphT('Fermer', 'Close')) + '">' + gphI('croix', 20) + '</button></div>'
-    + row('personne', gphT('Mon profil', 'My profile'), ((typeof parrActif === 'function' && parrActif()) ? gphT('Coordonnées, parrainage, trajets récurrents', 'Contact details, referral, recurring rides') : gphT('Coordonnées, trajets récurrents', 'Contact details, recurring rides')), 'clGPFermer();openClientProfil()')
-    + row('carte', gphT('Moyens de paiement', 'Payment methods'), gphT('Mes cartes bancaires', 'My cards'), 'clGPFermer();openClientCards()')
-    + '<a class="gph-row" href="tel:' + E(as.tel) + '"><span class="ic">' + gphI('tel', 20) + '</span><span class="tx"><b>' + E(gphT('Assistance 24h/24 · 7j/7', 'Support 24/7')) + '</b><small>' + E(as.aff) + '</small></span>' + gphI('fleche', 18) + '</a>'
+    + row('personne', gphT('Mon profil', 'My profile'), ((typeof parrActif === 'function' && parrActif() && !(SESSION && SESSION.isGClient)) ? gphT('Coordonnées, parrainage, trajets récurrents', 'Contact details, referral, recurring rides') : gphT('Coordonnées, trajets récurrents', 'Contact details, recurring rides')), 'clGPFermer();openClientProfil()')
+    + ((SESSION && SESSION.isGClient) ? '' : row('carte', gphT('Moyens de paiement', 'Payment methods'), gphT('Mes cartes bancaires', 'My cards'), 'clGPFermer();openClientCards()'))
+    + (!as.tel ? '' : '<a class="gph-row" href="tel:' + E(as.tel) + '"><span class="ic">' + gphI('tel', 20) + '</span><span class="tx"><b>' + E(gphT('Assistance 24h/24 · 7j/7', 'Support 24/7')) + '</b><small>' + E(as.aff) + '</small></span>' + gphI('fleche', 18) + '</a>')
     + (langues ? '<div class="gph-row" style="cursor:default"><span class="ic">' + gphI('globe', 20) + '</span><span class="tx"><b>' + E(gphT('Langue', 'Language')) + '</b></span><select id="gph-langue" aria-label="' + E(gphT('Langue', 'Language')) + '" onchange="setClientLang(this.value);clGPFermer()">' + langues + '</select></div>' : '')
     + row('bouclier', gphT('Politique de confidentialité', 'Privacy policy'), '', 'mobileaOuvrirConfidentialite()')
     + row('sortie', gphT('Se déconnecter', 'Log out'), '', 'clGPFermer();doLogout()', 'r')
