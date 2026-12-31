@@ -1038,11 +1038,12 @@ window.gaModifierOK = async function(id) {
     } catch(e) { showToast('⚠️ Enregistrement privé refusé — rien n\'a été modifié', true); return; }
   }
   try {
-    await fbUpdate('courses', id, pub);
+    const _okMaj = await fbUpdate('courses', id, pub);
     if (!fige && c.chauffeurId && (pub.datetime !== c.datetime || pub.depart !== (c.depart||'') || pub.arrivee !== (c.arrivee||''))) {
       try { await sendPushNotification('✏️ Transfert modifié', pub.depart + ' → ' + pub.arrivee + ' — ' + new Date(pub.datetime).toLocaleString('fr-FR', { day:'numeric', month:'short', hour:'2-digit', minute:'2-digit' }), null, [c.chauffeurId], null, { courseId: id }); } catch(e) {}
     }
     try { fbInvalidate('courses'); } catch(e) {}
+    try { if (_okMaj === true && typeof gmDemandeFaite === 'function') await gmDemandeFaite(id, pub); } catch(e) {}     // c75 : réponse au client si la fenêtre venait de sa demande
     gSheetFermer('ga-sheet'); gJT('✅ Transfert enregistré', (typeof id === 'string') ? id : '');
   } catch(e) { showToast('Erreur lors de l\'enregistrement', true); }
   try { GA.liste = await gMesTransferts(); } catch(e) {}
