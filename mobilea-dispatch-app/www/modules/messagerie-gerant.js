@@ -19,7 +19,7 @@ window.renderGerantEquipe = async function() {
     .sort(function(a,b){ return String(a.prenom||'').localeCompare(String(b.prenom||''), 'fr'); });
   let err = '';
   try { const _moi = gUid(); GM.fils = (await gRest('GET', 'gerant_msgs/' + _moi)) || {}; gmEquipeEtat(GM.fils, _moi); } catch(e) { GM.fils = {}; err = 'Messagerie indisponible (règles de sécurité pas encore à jour ?).'; }
-  let h = gBandeauPrive('Messagerie privée avec vos chauffeurs — chaque conversation n\'est lisible que par vous et le chauffeur concerné.')
+  let h = gBandeauPrive('Messagerie privée avec vos chauffeurs et vos clients — chaque conversation n\'est lisible que par vous et la personne concernée.')
     + (err ? '<div style="background:var(--red-dim);color:var(--red);border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px">⚠️ ' + E(err) + '</div>' : '');
   if (!GM.equipe.length) h += '<div style="padding:26px 16px;text-align:center;color:var(--muted);font-size:14px;background:var(--card);border-radius:12px">Aucun chauffeur rattaché à votre société.</div>';
   else h += GM.equipe.map(function(ch){
@@ -36,7 +36,45 @@ window.renderGerantEquipe = async function() {
       + (nonLus ? '<span style="background:#dc2626;color:#fff;border-radius:11px;padding:2px 9px;font-size:12px;font-weight:800;flex-shrink:0">' + nonLus + '</span>' : '')
       + '</div>';
   }).join('');
+  // c73 : conversations des CLIENTS du gérant (dans leur application : « <Société> Support »).
+  try {
+    const _ch = {}; tous.forEach(function(ch){ if (ch && ch.uid) _ch[ch.uid] = true; });
+    const _cl = Object.keys(GM.fils || {}).filter(function(u){ return !_ch[u] && u !== gUid() && gArr(GM.fils[u] && GM.fils[u].m).length; })
+      .map(function(u){ const e = gmEtatFil(GM.fils[u], 'g'); return { uid: u, nom: gmNomClient(u), dern: e.dernier, nonLus: e.nonLus }; })
+      .sort(function(a,b){ return ((b.dern && b.dern.at) || 0) - ((a.dern && a.dern.at) || 0); });
+    if (_cl.length) h += '<div style="font-size:12px;font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin:16px 2px 8px">Clients</div>' + _cl.map(function(x){
+      return '<div onclick="gmOuvrirClient(\'' + JA(x.uid) + '\')" style="background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin-bottom:8px;display:flex;align-items:center;gap:12px;cursor:pointer">'
+        + '<div style="width:40px;height:40px;border-radius:50%;background:#101828;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;flex-shrink:0">' + E((x.nom.charAt(0) || '?').toUpperCase()) + '</div>'
+        + '<div style="flex:1;min-width:0"><div style="font-size:15px;font-weight:700;color:var(--white)">' + E(x.nom) + '</div>'
+        + '<div style="font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (x.dern ? E((x.dern.de === 'g' ? 'Vous : ' : '') + (x.dern.t || '')) : 'Aucun message') + '</div></div>'
+        + (x.nonLus ? '<span style="background:#dc2626;color:#fff;border-radius:11px;padding:2px 9px;font-size:12px;font-weight:800;flex-shrink:0">' + x.nonLus + '</span>' : '')
+        + '</div>';
+    }).join('');
+  } catch(e) {}
   root.innerHTML = h;
+};
+// c73 : nom d'un client du gérant (liste privée de ses accès clients ; à défaut, le nom porté par ses messages).
+function gmNomClient(uid) {
+  try { const a = ((typeof GP !== 'undefined' && GP && GP.acces) || []).find(function(x){ return x && x._id === uid; }); const n = a ? ((a.prenom || '') + (a.nom ? ' ' + a.nom : '')).trim() : ''; if (n) return n; } catch(e) {}
+  try { const m = gArr(GM.fils[uid] && GM.fils[uid].m).filter(function(x){ return x.de === 'c' && x.nom; }).sort(function(a,b){ return (b.at||0) - (a.at||0); })[0]; if (m) return String(m.nom).slice(0, 80); } catch(e) {}
+  return 'Client';
+}
+window.gmOuvrirClient = function(uid) {
+  if (!uid || !(SESSION && SESSION.role === 'chauffeur' && SESSION.gerant === true)) return;
+  gmFil({ gUid: gUid(), cUid: String(uid), moi: 'g', titre: gmNomClient(uid), cibleId: null });
+};
+// c73 : message « système » d'un client à son gérant (note, pourboire, profil, annulation…), rangé dans leur
+// conversation privée ; le gérant est prévenu. Refusé par la base si le gérant n'a pas la messagerie : rien n'est envoyé.
+window.gmClientEcrire = async function(texte, type) {
+  if (!(SESSION && SESSION.role === 'client' && SESSION.isGClient && SESSION.gerantUid)) return null;
+  const moi = gUid(), t = sanitize(String(texte || ''), 1000);
+  if (!moi || !t) return null;
+  const m = { de: 'c', t: t, at: Date.now(), nom: SESSION.name || '' };
+  if (type) m.type = String(type).slice(0, 30);
+  await gRest('POST', 'gerant_msgs/' + SESSION.gerantUid + '/' + moi + '/m', m);
+  try { const l = gmLien() || await gChauffeurLienGerant(); if (l && l.gChauffeurId) await sendPushNotification('💬 ' + (SESSION.name || 'Client'), t.slice(0, 140), null, [l.gChauffeurId]); } catch(e) {}
+  try { gChauffeurLienGerant(); } catch(e) {}
+  return true;
 };
 
 // Ouvre un fil. Côté gérant : gmOuvrir(uidChauffeur). Côté chauffeur : gmOuvrirGerant().
@@ -149,15 +187,19 @@ function gmLien() {
 // propre fiche), vérifier que ce gérant a la messagerie d'équipe, puis relever l'état de leur conversation.
 // Un chauffeur sans société (ou de la société MOBILEA) ne déclenche aucune lecture.
 async function gChauffeurLienGerant() {
-  if (!(SESSION && SESSION.role === 'chauffeur') || SESSION.gerant === true) return null;
+  const estClient = !!(SESSION && SESSION.role === 'client' && SESSION.isGClient && SESSION.gcPart === true && SESSION.gerantUid);     // c73
+  if (!estClient && (!(SESSION && SESSION.role === 'chauffeur') || SESSION.gerant === true)) return null;
   const moi = gUid(); if (!moi) return null;
   let lien = gmLien();
   if (!lien) {
     window._gGerantLien = null; GM.lienAt = Date.now();
     const soc = (SESSION.socNom || '').trim();
-    if (!gmSocAUnSupport(soc)) return null;
     let g = null;
+    if (estClient) g = String(SESSION.gerantUid);
+    else {
+    if (!gmSocAUnSupport(soc)) return null;
     try { g = await gRest('GET', 'gerant_par_soc/' + rgSocCle(soc)); } catch(e) { return null; }
+    }
     if (typeof g !== 'string' || !g || g === moi) return null;
     let actif = false;
     try { actif = (await gRest('GET', 'gerant_options/' + g + '/suivi')) === true; } catch(e) { actif = false; }
@@ -210,13 +252,20 @@ async function gmEquipeRafraichir() {
 // Contact à ajouter à la liste de la page Messagerie (null s'il n'y en a pas pour ce compte).
 window.gmSupportSocContact = function() {
   try {
+    if (SESSION && SESSION.role === 'client') {            // c73 : client particulier d'un gérant → conversation privée avec son gérant
+      if (!(SESSION.isGClient && SESSION.gcPart === true)) return null;
+      const lc = gmLien(); if (!lc) { gmLienRelance(); return null; }
+      const dc = lc.dernier;
+      return { id: 'soc_support', name: gmNomSupportSoc(lc.soc), role: 'Support', icon: '🏢', locked: false, toujours: true, soc: true,
+        nonLus: lc.nonLus || 0, apercu: dc ? { text: dc.t || '', at: dc.at || 0, moi: dc.de === 'c' } : null };
+    }
     if (!(SESSION && SESSION.role === 'chauffeur')) return null;
     if (SESSION.gerant === true) {             // le gérant : l'entrée vers les messages de ses chauffeurs
       if (!gOpt('suivi') || !gmSocAUnSupport(SESSION.socNom)) return null;
       gmEquipeRafraichir();
       const de = GM.dernierEquipe;
       return { id: 'soc_equipe', name: gmNomSupportSoc(SESSION.socNom), role: 'Support', icon: '👥', locked: false, toujours: true, soc: true,
-        nonLus: GM.nonLusTotal || 0, apercu: de ? { text: de.t || '', at: de.at || 0, moi: de.de === 'g' } : null, sousTitre: 'Messages de vos chauffeurs' };
+        nonLus: GM.nonLusTotal || 0, apercu: de ? { text: de.t || '', at: de.at || 0, moi: de.de === 'g' } : null, sousTitre: 'Messages de vos chauffeurs et de vos clients' };
     }
     const l = gmLien(); if (!l) { gmLienRelance(); return null; }
     const d = l.dernier;
