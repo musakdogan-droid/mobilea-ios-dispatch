@@ -528,7 +528,7 @@ function gaDessiner() {
       const jourC = GA.filtre === 'attribuer' ? (new Date(c.datetime).toLocaleDateString('fr-FR', { day:'numeric', month:'short' }) + ' ') : '';
       const terms = c.terminaux ? String(c.terminaux).replace(/CDG/g,'') : '';
       const trajet = raccourcirLieu(c.depart || c.lieu || '?') + ' / ' + raccourcirLieu(c.arrivee || '?') + (terms ? ' / ' + terms : '');
-      const quiPaie = ((c.source === 'client_gerant' && c.statut === 'nouvelle') ? '🙋 Demande · ' : '') + ((c._priv && c._priv.clientNom) ? c._priv.clientNom : (c.client || gaNomPassager(c)));
+      const quiPaie = (gaPayeCarte(c) ? '💳 Payé · ' : '') + ((c.source === 'client_gerant' && c.statut === 'nouvelle') ? '🙋 Demande · ' : '') + ((c._priv && c._priv.clientNom) ? c._priv.clientNom : (c.client || gaNomPassager(c)));
       const pax = Math.max((c.passagers && c.passagers.length) || 0, parseInt(c.pax) || 1);
       const special = (!gaActif(c) || (!c.chauffeur && st.lab !== 'À attribuer')) ? st.lab : '';
       const ligne3 = c.chauffeur ? ('<span style="font-weight:600" title="' + E(c.chauffeur) + '">' + E(c.chauffeur) + '</span>' + (special ? ' <span style="opacity:0.8">· ' + E(special) + '</span>' : ''))
@@ -654,6 +654,18 @@ function gaSuiviLigne(c) {
   return o.join(' · ');
 }
 window.gaSuiviBloc = gaSuiviBloc; window.gaSuiviLigne = gaSuiviLigne;
+// c74 (31/12/2026) : transfert payé par carte par le client (inscrit par le service de paiement) ; pourboire par carte.
+function gaPayeCarte(c) { return !!c && ['paye', 'payé', 'en_ligne'].indexOf(c.paiement_statut) >= 0; }
+function gaPayeTexte(c) {
+  const m = parseFloat(c && c.payeMontant) || 0;
+  let le = ''; try { if (c.payeLe) le = ' · le ' + new Date(c.payeLe).toLocaleDateString('fr-FR', { day:'numeric', month:'short' }); } catch (e) {}
+  return '💳 Payé par carte' + (m > 0 ? ' — ' + gEur(m) : '') + le;
+}
+function gaPourboireTexte(c) {
+  const b = parseFloat(c && c.pourboireCarte) || 0; if (!(b > 0)) return '';
+  const n = parseFloat(c.pourboireNet) || 0;
+  return '💛 ' + gEur(b) + (n > 0 ? ' — net ' + gEur(n) + ' pour le chauffeur (frais de carte déduits)' : '');
+}
 window.gaDetail = function(id) {
   const c = gaTrouver(id); if (!c) return;
   const st = gaStatut(c), actif = gaActif(c);
@@ -672,7 +684,8 @@ window.gaDetail = function(id) {
     + ligne('Téléphone', tel ? '<a href="tel:' + E(String(tel).replace(/\s/g,'')) + '" style="color:#1a73e8;text-decoration:none">' + E(tel) + '</a>' : '')
     + ligne('Vol', E(c.vol || pass.vol || ''))
     + ligne('Chauffeur', c.chauffeur ? E(c.chauffeur) + (c.chauffeurTel ? ' · <a href="tel:' + E(String(c.chauffeurTel).replace(/\s/g,'')) + '" style="color:#1a73e8;text-decoration:none">' + E(c.chauffeurTel) + '</a>' : '') : '')
-    + ligne('Paiement', estPaiementABord(c) ? '💵 À bord' : '🧾 En compte')
+    + ligne('Paiement', gaPayeCarte(c) ? gaPayeTexte(c) : (estPaiementABord(c) ? '💵 À bord' : '🧾 En compte'))
+    + ligne('Pourboire par carte', gaPourboireTexte(c))
     + ligne('🌱 CO₂', (function(){ try { const r = co2Course(c, (window._gerantCache || {}).mesVehicules); return (r && r.kg != null) ? co2Fmt(r.kg) + ' CO₂e · ' + String(r.km).replace('.', ',') + ' km à bord' + (r.source === 'estime' ? ' (estimé)' : '') : ''; } catch(e) { return ''; } })())
     + ligne('Notes', E(c.notes || ''))
     + gaSuiviBloc(c)
@@ -919,7 +932,8 @@ window.gaModifier = async function(id) {
     +     '<div>' + gChamp('Prix chauffeur (€)', '<input type="number" id="gam-prixch" step="0.01" min="0" value="' + E(String(c.prixChauffeur != null ? c.prixChauffeur : '')) + '" style="' + G_IN + '">') + '</div>'
     +   '</div>'
     +   (gOpt('clients') ? '<button onclick="gamTarif(true)" style="margin-top:10px;background:none;border:1px dashed #a855f7;border-radius:10px;padding:9px 12px;color:#7e22ce;font-size:13px;font-weight:700;cursor:pointer;width:100%">💶 Appliquer mon tarif</button>' : '')
-    +   gChamp('Paiement', '<select id="gam-pay" style="' + G_IN + '"' + ro + '><option value="compte"' + (estPaiementABord(c) ? '' : ' selected') + '>🧾 En compte (je facture le client)</option><option value="bord"' + (estPaiementABord(c) ? ' selected' : '') + '>💵 À bord (le chauffeur encaisse)</option></select>')
+    +   gChamp('Paiement', '<select id="gam-pay" style="' + G_IN + '"' + ((ro || gaPayeCarte(c)) ? ' disabled' : '') + '><option value="compte"' + (estPaiementABord(c) ? '' : ' selected') + '>🧾 En compte (je facture le client)</option><option value="bord"' + (estPaiementABord(c) ? ' selected' : '') + '>💵 À bord (le chauffeur encaisse)</option></select>')
+    +   (gaPayeCarte(c) ? '<div style="font-size:12px;color:#166534;font-weight:700;margin-top:6px">💳 Déjà payé par carte par le client : le chauffeur n\'a rien à encaisser.</div>' : '')
     + '</div>'
     + '<div style="margin-top:16px">' + gBtn('💾 Enregistrer', 'gaModifierOK(\'' + id + '\')', '#16a34a', true) + '</div>';
   gSheet('ga-sheet', 'Modifier le transfert', h);
@@ -988,7 +1002,8 @@ window.gaModifierOK = async function(id) {
   const prixCl = parseFloat(gVal('gam-prix')) || 0, prixCh = parseFloat(gVal('gam-prixch')) || 0;
   const clientId = gVal('gam-client');
   const cl = clientId ? GP.clients.find(function(x){ return x._id === clientId; }) : null;
-  const bord = fige ? estPaiementABord(c) : (gVal('gam-pay') === 'bord');
+  const dejaCarte = gaPayeCarte(c);      // c74 : payé par carte → le mode de paiement ne change plus
+  const bord = (fige || dejaCarte) ? estPaiementABord(c) : (gVal('gam-pay') === 'bord');
   const pub = { prixChauffeur: prixCh, updatedAt: new Date().toISOString() };
   if (prive) pub.gPrive = true;
   if (!fige) {
@@ -1008,6 +1023,7 @@ window.gaModifierOK = async function(id) {
       client: sanitize(nomPass, 120), tel: sanitize(tel, 30), vol: sanitize(vol, 30), notes: sanitize(gVal('gam-notes'), 1000),
       payMode: bord ? 'direct' : 'simplycab', mode_paiement: bord ? 'onboard' : 'compte'
     });
+    if (dejaCarte) { delete pub.payMode; delete pub.mode_paiement; }
     // Si l'horaire change, les rappels doivent repartir.
     if (pub.datetime !== c.datetime) Object.assign(pub, { rappel_15_env:null, rappel_30_env:null, rappel_60_env:null, rappel_120_env:null, rappelEnvoye:null, rappel30Envoye:null });
   }
