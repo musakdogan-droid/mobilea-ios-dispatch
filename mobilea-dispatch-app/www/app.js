@@ -1096,7 +1096,7 @@ async function fbFicheChauffeurPosition(id) {
 // Version des fichiers de l'application (audit sécurité M1, phase 2) : inscrite
 // sur la fiche du chauffeur avec « lastSeen », pour savoir qui est à jour avant
 // de fermer une règle Firebase. À changer à chaque mise en ligne qui compte.
-const APP_JEU = '2026-12-31-c73';
+const APP_JEU = '2026-12-31-c74';
 // ── UN SEUL APPAREIL PAR COMPTE CHAUFFEUR / GÉRANT (15/12/2026) ─────────────
 // /appareil_actif/<compte> = { id, at, nom } : l'appareil sur lequel le compte
 // est ouvert. Un 2e appareil est refusé à la connexion. Le compte se libère à
@@ -2940,6 +2940,7 @@ async function _loadAllCorps() {
         if(courses === null) courses = D.courses || [];
         try { await gcPrixCharger(); } catch(e) {}     // c73
         try { gcTypeActualiser(); } catch(e) {}        // c73 : nouvel essai si la lecture du démarrage a manqué
+        try { gcCarteActualiser(); } catch(e) {}       // c74 : la carte est-elle proposée à ce client ?
       } else if(SESSION.isPartenaire && SESSION.societe) {
         courses = await fbGetCoursesPartenaire(SESSION.societe);
       } else {
@@ -4047,7 +4048,7 @@ window.nomMarque = nomMarque; window.nomAppReglages = nomAppReglages;
 // (sinon le compte suivant ouvert dans le même onglet garderait les masquages de l'espace client).
 function marqueWebRetour() {
   if (!estMarqueBLWeb()) return;
-  try { document.documentElement.classList.remove('gc-mode', 'gc-prix', 'gc-part'); } catch (e) {}
+  try { document.documentElement.classList.remove('gc-mode', 'gc-prix', 'gc-part', 'gc-carte'); } catch (e) {}
   const txt = function(sel, t){ document.querySelectorAll(sel).forEach(function(e){ e.textContent = t; }); };
   txt('#login .llogo .sub', 'Chauffeur privé'); txt('.sb-sub', 'Chauffeur privé');
   try { document.title = 'Black Limousine'; } catch (e) {}
@@ -9842,16 +9843,17 @@ function gcEntree() { try { return (new URLSearchParams(location.search).get('gc
 function gcActif() { return !!(SESSION && SESSION.isGClient); }
 window.gcActif = gcActif;
 function gcStyle() {
-  try { document.documentElement.classList.add('gc-mode'); document.documentElement.classList.toggle('gc-part', !!(SESSION && SESSION.isGClient && SESSION.gcPart === true)); } catch (e) {}
+  try { document.documentElement.classList.add('gc-mode'); document.documentElement.classList.toggle('gc-part', !!(SESSION && SESSION.isGClient && SESSION.gcPart === true)); document.documentElement.classList.toggle('gc-carte', !!(SESSION && SESSION.isGClient && SESSION.gcPart === true && SESSION.gcCarte === true)); } catch (e) {}
   if (document.getElementById('gc-style')) return;
   const st = document.createElement('style');
   st.id = 'gc-style';
-  // c73 : pour un client particulier (gc-part), restent cachés à cette étape : payer par carte, modifier, cartes, code promo.
+  // c73 : pour un client particulier (gc-part), restent cachés : modifier, code promo.
+  // c74 : payer par carte, cartes enregistrées et pourboire par carte s'affichent quand la carte est proposée (gc-carte).
   const _sel = function (liste, prefixe) { return liste.map(function (f) { return prefixe + ' [onclick*="' + f + '("]'; }).join(','); };
   const cache = _sel(['clPourboire','openDriverChatFromClient','generateCourseReceipt','clNoterChauffeur','clPartagerCourse','openCancelCourseModal'], 'html.gc-mode:not(.gc-part)')
-    + ',' + _sel(['clPayerCourse','retryStripePayment','openEditBooking'], 'html.gc-mode') + ',html.gc-mode #tip-carte';
+    + ',' + _sel(['clPayerCourse','retryStripePayment'], 'html.gc-mode:not(.gc-carte)') + ',' + _sel(['openEditBooking'], 'html.gc-mode') + ',html.gc-mode:not(.gc-carte) #tip-carte';
   st.textContent = [
-    'html.gc-mode:not(.gc-part) [data-p="messagerie"],html.gc-mode [data-p="clientcartes"],html.gc-mode:not(.gc-part) [data-p="clientprofil"]{display:none!important}',
+    'html.gc-mode:not(.gc-part) [data-p="messagerie"],html.gc-mode:not(.gc-carte) [data-p="clientcartes"],html.gc-mode:not(.gc-part) [data-p="clientprofil"]{display:none!important}',
     'html.gc-mode:not(.gc-part) #page-clientportal button[onclick^="gp(\'messagerie\'"]{display:none!important}',
     cache + '{display:none!important}',
     'html.gc-mode:not(.gc-prix) #cb-prix-estimate,html.gc-mode:not(.gc-prix) #cb-prix-detail,html.gc-mode:not(.gc-prix) #cb-recap-prix{display:none!important}',
@@ -9920,7 +9922,7 @@ function gcAccueil() {
   } catch (e) {}
 }
 window.gcAccueil = gcAccueil;
-function gcAppliquer() { if (gcActif()) { gcMarque(SESSION.socNom || gcEntree(), SESSION.socTel || ''); try { gcTypeActualiser(); } catch (e) {} } }
+function gcAppliquer() { if (gcActif()) { gcMarque(SESSION.socNom || gcEntree(), SESSION.socTel || ''); try { gcTypeActualiser(); } catch (e) {} try { gcCarteActualiser(); } catch (e) {} } }
 window.gcAppliquer = gcAppliquer;
 // c73 (31/12/2026) : un client PARTICULIER d'un gérant a la même application que le client particulier MOBILEA.
 // C'est le gérant qui décide (type « Particulier » de la fiche client, déposé dans le paquet de tarifs : champ part).
@@ -9970,6 +9972,32 @@ async function gcPrixCharger() {
     window._gcPrixCourses = o;
   } catch (e) {}
 }
+// c74 (31/12/2026) : carte bancaire pour le client PARTICULIER d'un gérant (compte Stripe MOBILEA, décision du 30/12).
+// C'est le service de paiement qui dit si la carte est proposée (société du gérant autorisée). Tant qu'il n'a pas répondu
+// « oui », rien ne change. Sa réponse est gardée dans la session ; une réponse « non » retire les fonctions carte.
+async function gcCarteActualiser() {
+  try {
+    if (!gcActif() || SESSION.gcPart !== true || !SESSION.uid || typeof stripeApi !== 'function') return;
+    const moi = SESSION.uid;
+    if (window._gcCarteFait === moi || window._gcCarteEnCours) return;                       // une réponse par compte et par lancement
+    const dernier = window._gcCarteEssai;
+    if (dernier && dernier.uid === moi && Date.now() - dernier.le < 600000) return;          // service muet ou ancien : nouvel essai dans 10 min
+    window._gcCarteEnCours = true; window._gcCarteEssai = { uid: moi, le: Date.now() };
+    let r = null;
+    try { r = await stripeApi('/carte-client', {}); } finally { window._gcCarteEnCours = false; }
+    if (!r || !SESSION || SESSION.uid !== moi || !SESSION.isGClient) return;
+    const ancien = /^Not found$|non installé/.test(String(r.error || ''));      // service de paiement d'avant (sans cette fonction) : pas de carte
+    if (r.ok !== true && !ancien) return;                                        // panne : on garde l'affichage, nouvel essai dans 10 min
+    if (r.ok === true) window._gcCarteFait = moi;                                // service d'avant : nouvel essai dans 10 min (il peut être mis à jour entre-temps)
+    const carte = r.ok === true && r.carte === true;
+    if (carte === (SESSION.gcCarte === true)) return;
+    SESSION.gcCarte = carte;
+    try { localStorage.setItem(ADMIN_KEY, JSON.stringify(SESSION)); } catch (e) {}
+    try { gcStyle(); } catch (e) {}
+    try { if (typeof renderClientPortal === 'function') renderClientPortal(); } catch (e) {}
+  } catch (e) {}
+}
+window.gcCarteActualiser = gcCarteActualiser;
 // Connexion d'un client de gérant (rôle « client_gerant » + fiche d'accès).
 async function gcSession(firebaseUid, email) {
   const tok = await getAuthToken();
